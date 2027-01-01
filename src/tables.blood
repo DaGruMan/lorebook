@@ -1,0 +1,93 @@
+/// The forge's stock phrases. `{who}`, `{other}`, `{place}`, `{event}`, `{thread}`, `{faction}` and
+/// `{elsewhere}` are filled from the campaign, and a phrase is only drawn when the campaign can fill it.
+namespace lorebook
+
+pub const MOODS: Vec<str> = ["fight", "talk", "explore", "mystery"]
+
+pub fn troubles(mood: str) -> Vec<str> {
+    match mood {
+        "fight" => [
+            "{who} is cornered at {place} by people who want payment for “{event}”, and they count the party as part of the bill.",
+            "Hired blades have been told to keep everyone out of {place} until {who} has finished a search there.",
+            "Something wounded and frightened has gone to ground at {place}. {who} wants it dead before it can be understood.",
+            "{who} walks into an ambush that was laid for the party.",
+            "Two sides that both lost something in “{event}” meet at {place} on the same night. The party arrives between them.",
+            "A beast is being driven through {place} on purpose, and {who} knows who is holding the other end of the rope.",
+            "The guards at {place} are not guards. They took the uniforms an hour ago.",
+            "Someone sets a fire at {place} to flush {who} out. The party is inside too.",
+            "A duel has been called at {place}. {who} needs a second, and the other side has brought nine.",
+            "Scavengers are stripping {place}. They fight badly until their captain blows a horn.",
+        ],
+        "talk" => [
+            "{who} asks the party to lie for them, in front of witnesses, about “{event}”.",
+            "A hearing is held at {place}. {who} will lose everything unless a stranger speaks well of them.",
+            "{who} offers the party exactly what they need and will not say what it costs until they accept.",
+            "Two old friends at {place} have stopped speaking. {who} begs the party to carry one message each way.",
+            "{who} is drunk, or pretending to be, and is telling all of {place} a version of “{event}” that makes the party the villains.",
+            "An envoy arrives at {place} to buy {who}'s silence, and mistakes the party for the sellers.",
+            "{who} wants to apologise. They are not sure the party knows what for.",
+            "A wedding, a wake or a feast is under way at {place}, and {who} needs the party to keep two guests apart.",
+            "{who} has written the party's names on a contract they have never seen.",
+            "A child at {place} insists that {who} is somebody else entirely, and has details.",
+        ],
+        "explore" => [
+            "Part of {place} has given way overnight. Below it is a room that {who} swears was never there.",
+            "The only safe way through {place} changes with the weather, and {who} has the last good map.",
+            "{who} left markers through {place}. Somebody has been moving them.",
+            "A door at {place} opens only for a person who can describe “{event}” truthfully.",
+            "The birds have left {place}. {who} wants to know how far the silence reaches.",
+            "{who} dropped something down the old well at {place} and will not say what, only that it must come up before dark.",
+            "An abandoned camp at {place} has warm coals, five bedrolls and {who}'s handwriting on the lid of a box.",
+            "Water is rising at {place}, slowly, from the inside.",
+            "A road that isn't on any map leaves {place} tonight. {who} says it was there once before.",
+            "The party finds a shrine at {place} with fresh offerings, one of which belongs to them.",
+        ],
+        _ => [
+            "{who} swears they were at {place} during “{event}”. Three people remember it, all in the same words.",
+            "A body is found at {place} wearing {who}'s ring. {who} is still wearing it too.",
+            "Somebody is leaving small gifts for {who} at {place}. Each one was lost in “{event}”.",
+            "Every clock, bell and candle at {place} has stopped at the same moment, and {who} is the only one who noticed.",
+            "{who} can't remember yesterday. Neither can anyone else at {place}.",
+            "A letter reaches the party at {place}, signed by {who} and dated next week.",
+            "A page has been cut from the records at {place}. {who} paid for the knife.",
+            "{who} is being followed through {place} by someone who looks like one of the party.",
+            "The thing stolen from {place} has been put back, polished.",
+            "People at {place} have begun using a word nobody taught them. {who} turns pale on hearing it.",
+        ],
+    }
+}
+
+pub const TWISTS: Vec<str> = [
+    "{other} arranged all of it, and expected someone else to turn up.",
+    "{other} arrives halfway through and takes the wrong side.",
+    "{who} is protecting {other}, and will take the blame before saying so.",
+    "What {who} says about “{event}” doesn't match what the party saw.",
+    "The real target was never {who}. It was whatever the party brought with them.",
+    "{who} already knows how this ends and is trying to make it end differently.",
+    "There is a second group here with the same plan, and they are better at it.",
+    "The price is fair, the danger is real, and {who} has sent three groups before this one.",
+    "Winning makes “{event}” worse for someone the party likes.",
+    "{who} would stop at once if anybody thought to ask why.",
+    "{faction} have people here already, and they have been told not to interfere.",
+    "All of this is a test set by {faction}, and the party is doing well.",
+    "{faction} are paying both sides to keep it going.",
+    "A witness saw everything and wants something small, strange and quite hard to get.",
+    "{other} is carrying the one thing that would settle this, and has no idea.",
+]
+
+pub const LEADS: Vec<str> = [
+    "It turns up a fresh clue about “{thread}”.",
+    "Somebody involved can name a person who knows more about “{thread}”, for a favour.",
+    "It closes off the easy way to settle “{thread}” and shows a harder one.",
+    "A map, token or ledger from here points to {elsewhere}.",
+    "The losers run for {elsewhere}, and they know the way.",
+    "{who} owes the party now, and is bad at owing people.",
+    "Word of how the party handled this reaches {elsewhere} before they do.",
+    "A deadline nobody mentioned for “{thread}” turns out to be three days away.",
+    "{faction} hear about it by morning and send someone polite.",
+    "Something small the party took from {place} begins to matter.",
+]
+
+/// Used when the notebook has no place or person to offer.
+pub const SPARE_PLACES: Vec<str> = ["a toll bridge at dusk", "an inn with one light on", "a market packing up early", "a crossroads shrine", "a mill with no wind"]
+pub const SPARE_PEOPLE: Vec<str> = ["a courier with the wrong parcel", "a retired soldier", "a pilgrim who counts aloud", "a tax collector, alone", "a healer running from a patient"]

@@ -1,0 +1,189 @@
+/// Questions for Claude. The prompt is built here from the parts of the campaign that matter to
+/// the question, and sent through the Claude Code program if this computer has it. Anyone without
+/// it can copy the same prompt into a chat.
+namespace lorebook
+
+pub const ASKS: str = "data/asks"
+priv const CONTEXT_BYTES: u64 = 90_000
+priv const ENTRY_BYTES: u64 = 6_000
+/// How long Claude gets before the question is given up on.
+pub const ASK_SECONDS: u64 = 300
+
+@derive(std.Json)
+pub struct Ask {
+    /// "story" writes up an encounter, "check" looks for contradictions in one entry, and
+    /// "question" answers `question`.
+    pub kind: str,
+    pub entry: str = "",
+    pub question: str = "",
+    pub encounter: Option<Encounter> = .None,
+}
+
+@derive(std.Json, Eq)
+pub struct Answer {
+    /// "running", "done" or "failed".
+    pub state: str,
+    pub text: str = "",
+}
+
+priv fn about(e: Entry) -> str {
+    let out = "## ${e.name} (${e.kind}"
+    if !e.status.is_empty() { out.push(", ${e.status}") }
+    if e.session > 0 { out.push(", session ${e.session}") }
+    out.push(")\n")
+    if !e.aka.is_empty() { out.push("Also called: ${e.aka}\n") }
+    if !e.summary.is_empty() { out.push("${e.summary}\n") }
+    if !e.body.is_empty() { out.push("${clip(e.body, ENTRY_BYTES)}\n") }
+    out
+}
+
+/// The entries Claude should see, most relevant first, until the space runs out.
+priv fn context(c: Campaign, start: Option<u64>, also: Vec<str>) -> str {
+    let r = relevance(c, c.links(), start)
+    let order: Vec<(u64, u64)> = []
+    for i in 0..c.entries.len() {
+        if c.entries[i].trashed { continue }
+        let score = r.score[i]
+        if start is .Some(s) && s == i { score += 1000 }
+        if also.contains(c.entries[i].id) { score += 500 }
+        order.push((score, i))
+    }
+    order.sort_by { (a: (u64, u64), b: (u64, u64)) -> Ordering => b.0.cmp(a.0) }
+    let out = ""
+    let left: u64 = 0
+    for pair in order {
+        let text = about(c.entries[pair.1])
+        if out.len() + text.len() > CONTEXT_BYTES { left += 1; continue }
+        out.push("$text\n")
+    }
+    if left > 0 { out.push("($left more entries did not fit here. Say so if the answer may depend on them.)\n") }
+    out
+}
+
+pub fn Campaign.prompt(c: Campaign, ask: Ask) -> str fails { Refusal } {
+    let start: Option<u64> = c.index_of(ask.entry)
+    let also: Vec<str> = []
+    let task = match ask.kind {
+        "story" => {
+            let .Some(enc) = ask.encounter else { fail .Invalid("Roll an encounter first.") }
+            let lines = ""
+            for p in enc.parts {
+                lines.push("- ${slot_title(p.slot)}: ${p.text}\n")
+                if p.slot == "where" && p.refs.len() > 0 { start = c.index_of(p.refs[0]) }
+                for id in p.refs { also.push(id.clone()) }
+            }
+            "Turn this rolled outline into an encounter the game master can run tonight.\n\n$lines\nWrite, in this order and under these headings: Read aloud (two or three sentences for the players), What is going on, Who wants what, If the party talks, If the party fights, What it changes afterwards. Keep it under 450 words. Use the outline, and tie it to what has already happened. Name the past events you call back to. Don't give monster statistics or initiative, because those are kept elsewhere.${if ask.question.trim().is_empty() { "" } else { "\n\nThe game master adds: ${ask.question.trim()}" }}"
+        },
+        "check" => {
+            let .Some(i) = start else { fail .Invalid("Open an entry first.") }
+            "Check the entry “${c.entries[i].name}” against everything else in the notes. List each contradiction in names, dates, places, who is alive, or what people know, and quote both sides. Then list up to three things it sets up that haven't been followed through. If nothing is wrong, say so in one line."
+        },
+        "question" => {
+            if ask.question.trim().is_empty() { fail .Invalid("Write a question first.") }
+            ask.question.trim()
+        },
+        _ => fail .Invalid("Unknown kind of question."),
+    }
+    "You are helping a game master run a tabletop roleplaying campaign. Below are their private notes, then their request. Treat the notes as the truth about this world. When you make something up, mark it as a suggestion. Write plainly, with no preamble.\n\n# The campaign\nName: ${c.name}\nThe party: ${c.party}\nTone: ${c.tone}\nLatest session: ${c.latest_session()}\n\n# Notes\n\n${context(c, start, also)}\n# Request\n\n$task\n"
+}
+
+/// The Claude Code program, from `LOREBOOK_CLAUDE` or the usual places.
+pub fn claude_path() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("LOREBOOK_CLAUDE") is .Some(path) {
+        if !path.is_empty() { return .Some(path.clone()) }
+    }
+    std.sys.which("claude", .AllowScripts)
+}
+
+priv fn claude_command(path: str) -> std.sys.Command needs { std.sys.Env } {
+    let lower = std.text.lower(path)
+    if lower.ends_with(".cmd") || lower.ends_with(".bat") {
+        return std.sys.shell_command("\"$path\" -p --tools \"\" --strict-mcp-config --no-session-persistence")
+    }
+    let cmd = std.sys.command(path)
+    for a in ["-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence"] { std.sys.arg(mut cmd, a) }
+    cmd
+}
+
+/// Starts a question in a second copy of this program, so that the notebook stays usable while
+/// Claude thinks. Returns the number to ask about later.
+pub fn start_ask(prompt: str) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
+{
+    std.sys.Fs.make_dir_all(ASKS)?
+    let job = "${std.time.wall_ns() / 1_000_000}"
+    std.sys.write_text("$ASKS/$job.prompt", prompt)?
+    let cmd = std.sys.command(std.sys.Process.self_path()?)
+    std.sys.arg(mut cmd, "ask")
+    std.sys.arg(mut cmd, job)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null,
+        stdout: .Null,
+        stderr: .Null,
+        detached: true,
+        ..std.sys.SpawnOptions.piped()
+    })?
+    match move child.detach() {
+        .Ok(_) => (),
+        .Err(e) => {
+            let std.sys.IoDetachError { child: still, error } = move e
+            still.abort()
+            fail error
+        },
+    }
+    job
+}
+
+pub fn is_job(job: str) -> bool {
+    if job.is_empty() || job.len() > 20 { return false }
+    for i in 0..job.len() {
+        if job.byte(i) < '0' || job.byte(i) > '9' { return false }
+    }
+    true
+}
+
+pub fn read_answer(job: str) -> Answer needs { std.sys.Fs, std.sys.Clock } {
+    if !is_job(job) { return Answer { state: "failed", text: "No such question." } }
+    let text: Option<str> = try std.sys.Fs.read_text("$ASKS/$job.json")
+    if text is .Some(t) {
+        return std.json.decode<Answer>(t) ?? Answer { state: "failed", text: "The answer could not be read." }
+    }
+    let began = std.num.parse_u64(job) ?? 0
+    let now = (std.time.wall_ns() / 1_000_000).to_u64()
+    if now > began + (ASK_SECONDS + 15) * 1000 {
+        return Answer { state: "failed", text: "Claude took too long, or was stopped. Try again." }
+    }
+    Answer { state: "running" }
+}
+
+/// The second copy's whole job: put the prompt to Claude and leave the answer in a file.
+pub fn run_ask(job: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    if !is_job(job) { return }
+    let prompt = std.sys.Fs.read_text("$ASKS/$job.prompt")?
+    let answer = match claude_path() {
+        .None => Answer { state: "failed", text: "Claude Code isn't installed on this computer. Use Copy prompt instead." },
+        .Some(path) => match (try put_to_claude(path, prompt)) {
+            .Ok(out) => {
+                if out.status == (std.sys.Exit.Code { code: 0 }) && !out.stdout.trim().is_empty() {
+                    Answer { state: "done", text: out.stdout.trim() }
+                } else {
+                    let said = if out.stderr.trim().is_empty() { out.stdout.trim() } else { out.stderr.trim() }
+                    Answer { state: "failed", text: if said.is_empty() { "Claude stopped without answering." } else { "Claude said: ${clip(said, 600)}" } }
+                }
+            },
+            .Err(e) => Answer { state: "failed", text: if e.kind is std.sys.IoKind.TimedOut { "Claude took too long. Try again." } else { "Claude could not be started ($e)." } },
+        },
+    }
+    std.sys.write_text("$ASKS/$job.json", std.json.encode(answer))?
+    std.sys.Fs.remove("$ASKS/$job.prompt")?
+}
+
+priv fn put_to_claude(path: str, prompt: str) -> std.sys.Output needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let cmd = claude_command(path)
+    std.sys.in_dir(mut cmd, ASKS)
+    std.sys.timeout(mut cmd, ASK_SECONDS * 1_000_000_000)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    // Claude may refuse at once and stop reading. What it said then matters more than the failed write.
+    let _ = try child.write_all(prompt)
+    child.close()?
+}

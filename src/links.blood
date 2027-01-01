@@ -1,0 +1,104 @@
+/// Finds which entries mention which, by reading the text. Nobody has to add a link by hand.
+namespace lorebook
+
+/// Entry `source` mentions entry `to`, `count` times.
+@derive(std.Json, Eq, Show)
+pub struct Link {
+    pub source: str,
+    pub to: str,
+    pub count: u64,
+}
+
+priv struct Name {
+    words: Vec<str>,
+    entry: u64,
+}
+
+/// The words of `s`, lowercased. An apostrophe ends a word, so "Mara's" still finds Mara.
+pub fn words_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..=s.len() {
+        let inside = i < s.len() && is_word_byte(s, i)
+        if inside { continue }
+        if i > start { out.push(std.text.lower(s[start..i])) }
+        start = i + 1
+    }
+    out
+}
+
+/// Letters, digits and every non-ASCII letter. Curly quotes, dashes and ellipses (bytes E2 80 xx)
+/// separate words, as their plain versions do.
+priv fn is_word_byte(s: str, i: u64) -> bool {
+    let b = s.byte(i)
+    if b < 128 { return std.text.is_ascii_alpha(b) || (b >= '0' && b <= '9') }
+    let lead = i
+    while lead > 0 && s.byte(lead) >= 128 && s.byte(lead) < 192 { lead -= 1 }
+    !(s.byte(lead) == 0xE2 && lead + 1 < s.len() && s.byte(lead + 1) == 0x80)
+}
+
+/// Files `name` under its first word, with and without a leading "the".
+priv fn add_name(mut by_first: Map<str, Vec<Name>>, name: str, entry: u64) {
+    let words = words_of(name)
+    if words.len() > 1 && words[0] == "the" { words = words.slice(1, words.len()) }
+    if words.is_empty() || (words.len() == 1 && words[0].len() < 3) { return }
+    let first = words[0].clone()
+    let row = by_first.remove(first) ?? []
+    row.push(Name { words: move words, entry })
+    by_first.insert(move first, move row)
+}
+
+priv fn matches_at(text: Vec<str>, at: u64, words: Vec<str>) -> bool {
+    if at + words.len() > text.len() { return false }
+    for k in 0..words.len() {
+        if text[at + k] != words[k] { return false }
+    }
+    true
+}
+
+/// Every mention in the notebook. Where names overlap the longest wins, so "Mara Vell" is not
+/// also counted as "Mara". Entries in the bin take no part.
+pub fn Campaign.links(c: Campaign) -> Vec<Link> {
+    let by_first: Map<str, Vec<Name>> = Map.new<str, Vec<Name>>()
+    for i in 0..c.entries.len() {
+        if c.entries[i].trashed { continue }
+        add_name(mut by_first, c.entries[i].name, i)
+        for other in c.entries[i].aka.split(",") { add_name(mut by_first, other, i) }
+    }
+    let out: Vec<Link> = []
+    for i in 0..c.entries.len() {
+        if c.entries[i].trashed { continue }
+        let text = words_of("${c.entries[i].summary}\n${c.entries[i].body}")
+        let counts: Vec<(u64, u64)> = []
+        let at: u64 = 0
+        while at < text.len() {
+            let longest: u64 = 0
+            let hits: Vec<u64> = []
+            if by_first.get_view(text[at]) is .Some(names) {
+                for n in names {
+                    let size = n.words.len()
+                    if size < longest || !matches_at(text, at, n.words) { continue }
+                    if size > longest { hits.clear() }
+                    longest = size
+                    if !hits.contains(n.entry) { hits.push(n.entry) }
+                }
+            }
+            for h in hits {
+                if h == i { continue }
+                let known = false
+                for pair in mut counts {
+                    if pair.0 == h { 
+                        pair.1 += 1
+                        known = true
+                    }
+                }
+                if !known { counts.push((h, 1)) }
+            }
+            at += std.num.max(longest, 1)
+        }
+        for pair in counts {
+            out.push(Link { source: c.entries[i].id.clone(), to: c.entries[pair.0].id.clone(), count: pair.1 })
+        }
+    }
+    out
+}

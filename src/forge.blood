@@ -1,0 +1,400 @@
+/// The encounter forge: rolls an encounter out of what the campaign already holds. It favours
+/// what is linked to the place, what came up lately, and what hasn't just been used.
+namespace lorebook
+
+pub const SLOTS: Vec<str> = ["where", "who", "echo", "trouble", "twist", "leads"]
+
+/// One line of an encounter. `template` keeps the unfilled phrase, so a line the person held can
+/// be filled again when another line changes. `refs` are the entries it draws on.
+@derive(std.Json, Eq)
+pub struct Part {
+    pub slot: str,
+    pub template: str = "",
+    pub text: str = "",
+    pub why: str = "",
+    pub refs: Vec<str> = [],
+}
+
+@derive(std.Json)
+pub struct ForgeAsk {
+    /// A place's id, or "" to let the forge choose.
+    pub place: str = "",
+    /// One of [[MOODS]], or anything else for a random one.
+    pub mood: str = "any",
+    /// Lines to hold on to.
+    pub keep: Vec<Part> = [],
+    pub seed: u64 = 0,
+}
+
+@derive(std.Json, Eq)
+pub struct Encounter {
+    pub title: str,
+    pub mood: str,
+    pub parts: Vec<Part>,
+}
+
+/// How close each entry is to one place, and what is fresh at the table.
+priv struct Relevance {
+    score: Vec<u64>,
+    steps: Vec<u64>,
+    fresh: Vec<bool>,
+    used: Vec<bool>,
+}
+
+priv const FAR: u64 = 9
+
+/// Steps between entries along mentions, in either direction, up to two away from `start`.
+priv fn steps_from(c: Campaign, links: Vec<Link>, start: Option<u64>) -> Vec<u64> {
+    let steps: Vec<u64> = Vec.filled(c.entries.len(), FAR)
+    let .Some(origin) = start else { return steps }
+    steps[origin] = 0
+    for round in 0..2 {
+        for l in links {
+            let .Some(a) = c.index_of(l.source) else { continue }
+            let .Some(b) = c.index_of(l.to) else { continue }
+            if steps[a] == round && steps[b] > round + 1 { steps[b] = round + 1 }
+            if steps[b] == round && steps[a] > round + 1 { steps[a] = round + 1 }
+        }
+    }
+    steps
+}
+
+priv fn relevance(c: Campaign, links: Vec<Link>, place: Option<u64>) -> Relevance {
+    let n = c.entries.len()
+    let latest = c.latest_session()
+    let steps = steps_from(c, links, place)
+    let fresh: Vec<bool> = Vec.filled(n, false)
+    let used: Vec<bool> = Vec.filled(n, false)
+    // The three newest encounters count as just used.
+    let recent: Vec<str> = []
+    let i = n
+    while i > 0 && recent.len() < 3 {
+        i -= 1
+        if c.entries[i].kind == "encounter" && !c.entries[i].trashed { recent.push(c.entries[i].id.clone()) }
+    }
+    for l in links {
+        let .Some(a) = c.index_of(l.source) else { continue }
+        let .Some(b) = c.index_of(l.to) else { continue }
+        if latest > 0 && c.entries[a].session == latest { fresh[b] = true }
+        if recent.contains(l.source) { used[b] = true }
+    }
+    let score: Vec<u64> = []
+    for k in 0..n {
+        let s: u64 = 2
+        if steps[k] == 1 { s += 12 }
+        if steps[k] == 2 { s += 5 }
+        if fresh[k] { s += 6 }
+        let when = c.entries[k].session
+        if when > 0 && latest - when < 3 { s += 6 - 2 * (latest - when) }
+        if used[k] { s = (s + 3) / 4 }
+        score.push(s)
+    }
+    Relevance { score, steps, fresh, used }
+}
+
+priv fn pick_weighted(mut rng: std.rand.Rng, pool: Vec<u64>, score: Vec<u64>) -> Option<u64> {
+    let total: u64 = 0
+    for i in pool { total += score[i] }
+    if total == 0 { return .None }
+    let roll = rng.below(total)
+    for i in pool {
+        if roll < score[i] { return .Some(i) }
+        roll -= score[i]
+    }
+    .None
+}
+
+priv fn pool_of(c: Campaign, kinds: Vec<str>, skip: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..c.entries.len() {
+        if c.entries[i].trashed || !kinds.contains(c.entries[i].kind) || skip.contains(i) { continue }
+        let status = c.entries[i].status
+        if status == "dead" || status == "resolved" || status == "planned" { continue }
+        out.push(i)
+    }
+    out
+}
+
+priv fn kept(ask: ForgeAsk, slot: str) -> Option<Part> {
+    for p in ask.keep {
+        if p.slot == slot { return .Some(p.clone()) }
+    }
+    .None
+}
+
+/// The entry of one of `kinds` that a held line already points at.
+priv fn kept_entry(c: Campaign, held: Option<Part>, kinds: Vec<str>) -> Option<u64> {
+    let .Some(p) = held else { return .None }
+    for id in p.refs {
+        let .Some(i) = c.index_of(id) else { continue }
+        if !c.entries[i].trashed && kinds.contains(c.entries[i].kind) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn why_line(c: Campaign, r: Relevance, i: u64, place: Option<u64>) -> str {
+    let bits: Vec<str> = []
+    if place is .Some(p) {
+        if r.steps[i] == 1 { bits.push("tied to ${c.entries[p].name} in your notes") }
+        if r.steps[i] == 2 { bits.push("one step away from ${c.entries[p].name}") }
+    }
+    if r.fresh[i] {
+        bits.push("came up in session ${c.latest_session()}")
+    } else if c.entries[i].session > 0 {
+        bits.push("from session ${c.entries[i].session}")
+    }
+    if bits.is_empty() { bits.push("hasn't come up lately") }
+    let line = std.text.join(bits, ", ")
+    "${std.text.upper(line[0..1])}${line[1..line.len()]}."
+}
+
+/// Every place an entry can go in a phrase, with the campaign's answer for it.
+priv struct Fill {
+    who: str,
+    place: str,
+    event: str = "",
+    thread: str = "",
+    other: str = "",
+    elsewhere: str = "",
+    faction: str = "",
+}
+
+priv fn Fill.pairs(f: Fill) -> Vec<(str, str)> {
+    [
+        ("{who}", f.who.clone()),
+        ("{place}", f.place.clone()),
+        ("{event}", f.event.clone()),
+        ("{thread}", f.thread.clone()),
+        ("{other}", f.other.clone()),
+        ("{elsewhere}", f.elsewhere.clone()),
+        ("{faction}", f.faction.clone()),
+    ]
+}
+
+priv fn Fill.can(f: Fill, template: str) -> bool {
+    for p in f.pairs() {
+        if p.1.is_empty() && template.contains(p.0) { return false }
+    }
+    true
+}
+
+priv fn Fill.render(f: Fill, template: str) -> str {
+    let out = template.clone()
+    for p in f.pairs() { out = out.replace(p.0, p.1) }
+    if out.is_empty() { return out }
+    let end = out.floor_char_boundary(1)
+    if end == 0 { return out }
+    "${std.text.upper(out[0..1])}${out[1..out.len()]}"
+}
+
+/// A phrase the campaign can fill: the held one if it still fits, otherwise a new one. Phrases
+/// that use more of the campaign are likelier.
+priv fn choose_phrase(mut rng: std.rand.Rng, held: Option<Part>, options: Vec<str>, f: Fill) -> str {
+    if held is .Some(p) {
+        if !p.template.is_empty() && f.can(p.template) { return p.template.clone() }
+    }
+    let fits: Vec<u64> = []
+    let weight: Vec<u64> = []
+    for i in 0..options.len() {
+        let w: u64 = 1
+        for key in ["{event}", "{thread}", "{other}", "{elsewhere}", "{faction}"] {
+            if options[i].contains(key) { w += 2 }
+        }
+        weight.push(w)
+        if f.can(options[i]) { fits.push(i) }
+    }
+    match pick_weighted(mut rng, fits, weight) {
+        .Some(i) => options[i].clone(),
+        .None => "{who} is waiting at {place}, and will not say for whom.",
+    }
+}
+
+priv fn sentences(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let start: u64 = 0
+        for i in 0..line.len() {
+            let b = line.byte(i)
+            let last = i + 1 == line.len()
+            let stop = (b == '.' || b == '!' || b == '?') && (last || line.byte(i + 1) == ' ')
+            if stop || last {
+                let s = line[start..i + 1].trim()
+                start = i + 1
+                if s.len() >= 12 && !s.starts_with("#") { out.push(s) }
+            }
+        }
+    }
+    out
+}
+
+/// The line of an entry worth quoting back: one that names the person or the place if there is
+/// one, else its summary, else its opening line.
+pub fn excerpt(e: Entry, names: Vec<str>) -> str {
+    let lines = sentences(e.body)
+    let best = e.summary.trim()
+    for s in lines {
+        let words = words_of(s)
+        for name in names {
+            let wanted = words_of(name)
+            if wanted.is_empty() { continue }
+            for at in 0..words.len() {
+                if matches_at(words, at, wanted) { return clip(s, 260) }
+            }
+        }
+    }
+    if best.is_empty() && lines.len() > 0 { best = lines[0].clone() }
+    clip(best, 260)
+}
+
+pub fn clip(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    "${s[0..s.floor_char_boundary(max)]}…"
+}
+
+priv fn part_for(slot: str, c: Campaign, i: u64, why: str) -> Part {
+    let e = c.entries[i]
+    let text = if e.summary.trim().is_empty() { e.name.clone() } else { "${e.name}. ${clip(e.summary.trim(), 220)}" }
+    Part { slot: slot.clone(), text, why: why.clone(), refs: [e.id.clone()] }
+}
+
+priv fn spare_part(mut rng: std.rand.Rng, slot: str, held: Option<Part>, options: Vec<str>, why: str) -> Part {
+    let text = if held is .Some(p) && !p.template.is_empty() {
+        p.template.clone()
+    } else {
+        options[rng.below(options.len())].clone()
+    }
+    Part { slot: slot.clone(), template: text.clone(), text, why: why.clone() }
+}
+
+/// Rolls an encounter. The same campaign, ask and seed always give the same one.
+pub fn Campaign.forge(c: Campaign, ask: ForgeAsk) -> Encounter {
+    let rng = std.rand.seeded(ask.seed)
+    let links = c.links()
+    let nothing: Vec<u64> = []
+    let mood = if MOODS.contains(ask.mood) { ask.mood.clone() } else { MOODS[rng.below(MOODS.len())].clone() }
+
+    // Where: asked for, held, or rolled from the places that matter most just now.
+    let held_where = kept(ask, "where")
+    let place: Option<u64> = c.index_of(ask.place)
+    if place is .Some(i) {
+        if c.entries[i].kind != "place" || c.entries[i].trashed { place = .None }
+    }
+    let asked = place is .Some(_)
+    if place is .None { place = kept_entry(c, held_where, ["place"]) }
+    let overall = relevance(c, links, .None)
+    if place is .None && !(held_where is .Some(_)) {
+        place = pick_weighted(mut rng, pool_of(c, ["place"], nothing), overall.score)
+    }
+    let near = relevance(c, links, place)
+    let where_part = match place {
+        .Some(i) => part_for("where", c, i, if asked { "You chose it." } else { why_line(c, overall, i, .None) }),
+        .None => spare_part(mut rng, "where", held_where, SPARE_PLACES, "Your notes have no places to offer yet."),
+    }
+
+    // Who: a living person if there is one, else a faction.
+    let held_who = kept(ask, "who")
+    let who = kept_entry(c, held_who, ["npc", "faction"])
+    if who is .None && !(held_who is .Some(_)) {
+        who = pick_weighted(mut rng, pool_of(c, ["npc"], nothing), near.score)
+        if who is .None { who = pick_weighted(mut rng, pool_of(c, ["faction"], nothing), near.score) }
+    }
+    let who_part = match who {
+        .Some(i) => part_for("who", c, i, why_line(c, near, i, place)),
+        .None => spare_part(mut rng, "who", held_who, SPARE_PEOPLE, "Your notes have nobody to offer yet."),
+    }
+
+    let f = Fill {
+        who: if who is .Some(i) { c.entries[i].name.clone() } else { who_part.text.clone() },
+        place: if place is .Some(i) { c.entries[i].name.clone() } else { where_part.text.clone() },
+    }
+
+    // Echo: something that already happened, closest to this person and place.
+    let past = kept_entry(c, kept(ask, "echo"), ["event", "session", "encounter", "lore"])
+    let by_who = relevance(c, links, who)
+    if past is .None {
+        let pool = pool_of(c, ["event", "session", "encounter"], nothing)
+        if pool.is_empty() { pool = pool_of(c, ["lore"], nothing) }
+        let both: Vec<u64> = []
+        for i in 0..c.entries.len() { both.push(near.score[i] + by_who.score[i]) }
+        past = pick_weighted(mut rng, pool, both)
+    }
+    let echo_part = match past {
+        .Some(i) => {
+            f.event = c.entries[i].name.clone()
+            let quote = excerpt(c.entries[i], [f.who.clone(), f.place.clone()])
+            let text = if quote.is_empty() { c.entries[i].name.clone() } else { "${c.entries[i].name}: “$quote”" }
+            Part { slot: "echo", text, why: why_line(c, near, i, place), refs: [c.entries[i].id.clone()] }
+        },
+        .None => Part { slot: "echo", text: "Nothing yet. Write up a session or an event and the forge will start calling back to it." },
+    }
+
+    // Supporting cast for the twist, and where it goes next.
+    let taken: Vec<u64> = []
+    if who is .Some(i) { taken.push(i) }
+    if place is .Some(i) { taken.push(i) }
+    let held_twist = kept(ask, "twist")
+    let other = kept_entry(c, held_twist, ["npc"])
+    if other is .Some(i) && taken.contains(i) { other = .None }
+    if other is .None { other = pick_weighted(mut rng, pool_of(c, ["npc"], taken), by_who.score) }
+    let held_leads = kept(ask, "leads")
+    let thread = kept_entry(c, held_leads, ["thread"])
+    if thread is .None { thread = pick_weighted(mut rng, pool_of(c, ["thread"], taken), near.score) }
+    let elsewhere = kept_entry(c, held_leads, ["place"])
+    if elsewhere is .Some(i) && taken.contains(i) { elsewhere = .None }
+    if elsewhere is .None { elsewhere = pick_weighted(mut rng, pool_of(c, ["place"], taken), near.score) }
+    let faction = kept_entry(c, held_twist, ["faction"])
+    if faction is .None { faction = kept_entry(c, held_leads, ["faction"]) }
+    if faction is .Some(i) && taken.contains(i) { faction = .None }
+    if faction is .None { faction = pick_weighted(mut rng, pool_of(c, ["faction"], taken), near.score) }
+    if faction is .Some(i) { f.faction = c.entries[i].name.clone() }
+    if other is .Some(i) { f.other = c.entries[i].name.clone() }
+    if thread is .Some(i) { f.thread = c.entries[i].name.clone() }
+    if elsewhere is .Some(i) { f.elsewhere = c.entries[i].name.clone() }
+
+    let trouble = choose_phrase(mut rng, kept(ask, "trouble"), troubles(mood), f)
+    let twist = choose_phrase(mut rng, held_twist, TWISTS, f)
+    let leads = choose_phrase(mut rng, held_leads, LEADS, f)
+    let twist_refs: Vec<str> = []
+    if other is .Some(i) && twist.contains("{other}") { twist_refs.push(c.entries[i].id.clone()) }
+    let lead_refs: Vec<str> = []
+    if faction is .Some(i) && twist.contains("{faction}") { twist_refs.push(c.entries[i].id.clone()) }
+    if faction is .Some(i) && leads.contains("{faction}") { lead_refs.push(c.entries[i].id.clone()) }
+    if thread is .Some(i) && leads.contains("{thread}") { lead_refs.push(c.entries[i].id.clone()) }
+    if elsewhere is .Some(i) && leads.contains("{elsewhere}") { lead_refs.push(c.entries[i].id.clone()) }
+
+    Encounter {
+        title: "${Fill.render(f, "{who}")} at ${f.place}",
+        mood,
+        parts: [
+            move where_part,
+            move who_part,
+            move echo_part,
+            Part { slot: "trouble", text: f.render(trouble), template: trouble },
+            Part { slot: "twist", text: f.render(twist), template: twist, refs: twist_refs },
+            Part { slot: "leads", text: f.render(leads), template: leads, refs: lead_refs },
+        ],
+    }
+}
+
+pub fn slot_title(slot: str) -> str {
+    match slot {
+        "where" => "Where",
+        "who" => "Who",
+        "echo" => "What came before",
+        "trouble" => "The trouble",
+        "twist" => "The twist",
+        _ => "Where it leads",
+    }
+}
+
+/// The encounter as a notebook entry, so that later rolls and links take it into account.
+pub fn Encounter.to_entry(enc: Encounter, story: str) -> Entry {
+    let body = ""
+    let summary = ""
+    for p in enc.parts {
+        if p.slot == "trouble" { summary = p.text.clone() }
+        body.push("${slot_title(p.slot)}: ${p.text}\n\n")
+    }
+    if !story.trim().is_empty() { body.push(story.trim()) }
+    Entry { kind: "encounter", name: clip(enc.title, 190), summary, body: body.trim(), status: "planned" }
+}

@@ -1,0 +1,176 @@
+namespace lorebook
+
+fn entry(kind: str, name: str, body: str) -> Entry {
+    Entry { kind: kind.clone(), name: name.clone(), body: body.clone() }
+}
+
+fn sample() -> Campaign fails { Refusal } {
+    let c = Campaign { name: "Test" }
+    c.add(entry("place", "The Salt Crown", "An inn run by Mara Vell."))?
+    c.add(Entry { kind: "npc", name: "Mara Vell", aka: "Mara, the innkeeper", summary: "Keeps the inn.", status: "alive" })?
+    c.add(Entry { kind: "npc", name: "Old Tam", status: "dead" })?
+    c.add(Entry { kind: "event", name: "The Harbor Fire", session: 1, body: "The docks burned. Mara's brother never came home. Nobody was blamed." })?
+    c.add(Entry { kind: "thread", name: "Who lit the fire?", status: "open" })?
+    c.add(Entry { kind: "thread", name: "The missing ledger", status: "resolved" })?
+    c.add(Entry { kind: "session", name: "Session 2", session: 2, body: "We slept at the salt crown." })?
+    c.add(Entry { kind: "npc", name: "Binned Bob", trashed: true })?
+    c.add(entry("place", "Lantern Skerry", ""))?
+    c.add(Entry { kind: "npc", name: "Ferrin", status: "alive" })?
+    c.add(Entry { kind: "faction", name: "The Lamplighters" })?
+    c
+}
+
+fn has_link(links: Vec<Link>, source: str, to: str) -> bool {
+    for l in links {
+        if l.source == source && l.to == to { return true }
+    }
+    false
+}
+
+fn part(enc: Encounter, slot: str) -> Part {
+    for p in enc.parts {
+        if p.slot == slot { return p.clone() }
+    }
+    Part { slot: "" }
+}
+
+test "links come from names, other names, any case, and possessives" {
+    let c = sample()?
+    let links = c.links()
+    assert has_link(links, "e1", "e2")
+    assert has_link(links, "e4", "e2")
+    assert has_link(links, "e7", "e1")
+    assert !has_link(links, "e2", "e1")
+}
+
+test "the longest name wins and parts of words don't count" {
+    let c = Campaign {}
+    c.add(entry("npc", "Mara", ""))?
+    c.add(entry("npc", "Mara Vell", ""))?
+    c.add(entry("lore", "Note", "Mara Vell sailed. The marathon was long."))?
+    let links = c.links()
+    assert links.len() == 1
+    assert links[0].to == "e2"
+}
+
+test "curly quotes and accents" {
+    assert words_of("Élodie’s “Keep”—gone…") == ["élodie", "s", "keep", "gone"]
+}
+
+test "a stale save is refused and nothing changes" {
+    let c = sample()?
+    let first = c.entries[1].clone()
+    let second = first.clone()
+    first.summary = "New"
+    c.update(move first)?
+    let refused = try { c.update(move second)?; false } catch { Refusal.Stale => true, _ => false }
+    assert refused
+    assert c.entries[1].summary == "New"
+    assert c.entries[1].rev == 2
+}
+
+test "a name is required, and the kind must be known" {
+    let c = Campaign {}
+    assert try { c.add(entry("npc", "  ", ""))?; false } catch { Refusal.Invalid(_) => true, _ => false }
+    assert try { c.add(entry("dragon", "Smaug", ""))?; false } catch { Refusal.Invalid(_) => true, _ => false }
+    assert c.entries.is_empty()
+}
+
+test "a file with clashing ids is refused" {
+    let c = sample()?
+    c.check()?
+    let twin = c.entries[0].clone()
+    c.entries.push(move twin)
+    assert try { c.check()?; false } catch { Refusal.Invalid(_) => true, _ => false }
+}
+
+test "the forge never casts the dead, the resolved or the binned" {
+    let c = sample()?
+    for seed in 0..300 {
+        let enc = c.forge(ForgeAsk { seed })
+        assert enc.parts.len() == 6
+        for p in enc.parts {
+            assert !p.refs.contains("e3")
+            assert !p.refs.contains("e6")
+            assert !p.refs.contains("e8")
+            assert !p.text.contains("{")
+            assert !p.text.contains("“”")
+            assert !p.text.is_empty()
+        }
+        assert part(enc, "who").refs != part(enc, "twist").refs || part(enc, "twist").refs.is_empty()
+    }
+}
+
+test "the forge favours people tied to the chosen place" {
+    let c = sample()?
+    let mara: u64 = 0
+    for seed in 0..400 {
+        let enc = c.forge(ForgeAsk { place: "e1", seed })
+        assert part(enc, "where").refs[0] == "e1"
+        if part(enc, "who").refs[0] == "e2" { mara += 1 }
+    }
+    // Ferrin has no ties there, so an even roll would give Mara about 200.
+    assert mara > 300
+}
+
+test "the echo quotes the line about the person in the scene" {
+    let c = sample()?
+    assert excerpt(c.entries[3], ["Mara"]) == "Mara's brother never came home."
+    assert excerpt(c.entries[3], ["Ferrin"]) == "The docks burned."
+}
+
+test "held lines stay, and are refilled when the cast changes" {
+    let c = sample()?
+    let changed = false
+    let first = c.forge(ForgeAsk { mood: "talk", seed: 4 })
+    for seed in 5..60 {
+        let next = c.forge(ForgeAsk { mood: "talk", seed, keep: [part(first, "where"), part(first, "trouble")] })
+        assert part(next, "where").refs == part(first, "where").refs
+        assert part(next, "trouble").template == part(first, "trouble").template
+        if part(next, "who").refs != part(first, "who").refs {
+            changed = true
+            let name = c.entries[c.index_of(part(next, "who").refs[0]) ?? 0].name.clone()
+            if part(next, "trouble").template.contains("{who}") { assert part(next, "trouble").text.contains(name) }
+        }
+    }
+    assert changed
+}
+
+test "an empty notebook still gives a whole encounter" {
+    let c = Campaign {}
+    for mood in MOODS {
+        for seed in 0..40 {
+            let enc = c.forge(ForgeAsk { mood: mood.clone(), seed })
+            for p in enc.parts {
+                assert !p.text.contains("{")
+                assert !p.text.is_empty()
+            }
+        }
+    }
+}
+
+test "the same seed gives the same encounter" {
+    let c = sample()?
+    assert c.forge(ForgeAsk { seed: 99 }) == c.forge(ForgeAsk { seed: 99 })
+}
+
+test "someone just used is less likely to be cast again" {
+    let c = sample()?
+    let before: u64 = 0
+    let after: u64 = 0
+    for seed in 0..400 {
+        if part(c.forge(ForgeAsk { place: "e9", seed }), "who").refs[0] == "e10" { before += 1 }
+    }
+    c.add(Entry { kind: "encounter", name: "Ferrin at the docks", body: "Ferrin fought.", status: "played" })?
+    for seed in 0..400 {
+        if part(c.forge(ForgeAsk { place: "e9", seed }), "who").refs[0] == "e10" { after += 1 }
+    }
+    assert after < before
+}
+
+test "Markdown leaves out the bin" {
+    let c = sample()?
+    let md = c.to_markdown()
+    assert md.contains("### Mara Vell")
+    assert !md.contains("Binned Bob")
+}

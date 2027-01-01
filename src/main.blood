@@ -1,0 +1,34 @@
+namespace lorebook
+
+/// `lorebook` serves the notebook. `lorebook ask N` is how it puts question N to Claude.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() == 2 && args[0] == "ask" {
+            return try {
+                run_ask(args[1])?
+                0u8
+            } catch { _ => 1u8 }
+        }
+        try {
+            if !std.sys.Fs.exists("web/index.html")? {
+                std.sys.Stdio.eprintln("Lorebook can't find its web folder. Start it from the folder it came in.")
+                return 1
+            }
+            if std.sys.Fs.exists(ASKS)? { std.sys.Fs.remove_tree(ASKS)? }
+            let options = http.ServeOptions { config: http.Config { max_body: 33_554_432 } }
+            provide { Lorebook } {
+                std.sys.Stdio.eprintln("Lorebook is open at http://127.0.0.1:$PORT")
+                std.sys.Stdio.eprintln("Your campaign is saved in $FILE. Close this window to stop.")
+                http.serve_with(PORT, options, |_ms: u64| -> http.TickAction { http.TickAction.Continue })?
+            }
+            0u8
+        } catch {
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("Lorebook couldn't start ($kind $path). Is it already open in another window?")
+                1u8
+            },
+            _ => 1u8,
+        }
+    }
+}

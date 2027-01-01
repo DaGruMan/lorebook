@@ -1,0 +1,131 @@
+/// What a campaign is made of, and the rules for changing one.
+namespace lorebook
+
+pub const KINDS: Vec<str> = ["session", "npc", "place", "faction", "event", "lore", "thread", "encounter"]
+
+/// One page of the notebook. `kind` is one of [[KINDS]].
+@derive(std.Json, Eq)
+pub struct Entry {
+    pub id: str = "",
+    pub kind: str,
+    pub name: str,
+    /// Other names the notes use, separated by commas.
+    pub aka: str = "",
+    pub summary: str = "",
+    pub body: str = "",
+    /// npc: alive, missing, dead. thread: open, resolved. encounter: planned, played.
+    pub status: str = "",
+    /// The session it happened in, or 0.
+    pub session: u64 = 0,
+    /// Goes up by one on each save, so a stale tab can't overwrite newer text.
+    pub rev: u64 = 0,
+    pub trashed: bool = false,
+}
+
+@derive(std.Json, Eq)
+pub struct Campaign {
+    pub version: u64 = 1,
+    pub name: str = "",
+    pub party: str = "",
+    pub tone: str = "",
+    pub next_id: u64 = 1,
+    pub entries: Vec<Entry> = [],
+}
+
+/// Why a change was refused, in words for the person.
+@derive(Show, Eq)
+pub enum Refusal {
+    Invalid(str),
+    Missing,
+    Stale,
+}
+
+pub fn Campaign.index_of(c: Campaign, id: str) -> Option<u64> {
+    for i in 0..c.entries.len() {
+        if c.entries[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn check_entry(e: Entry) fails { Refusal } {
+    if !KINDS.contains(e.kind) { fail .Invalid("Unknown kind of entry.") }
+    if e.name.trim().is_empty() { fail .Invalid("Give it a name first.") }
+    if e.name.len() > 200 { fail .Invalid("That name is too long.") }
+}
+
+/// Adds `e` under a new id and returns its position.
+pub fn Campaign.add(mut c: Campaign, move e: Entry) -> u64 fails { Refusal } {
+    check_entry(e)?
+    e.id = "e${c.next_id}"
+    e.rev = 1
+    c.next_id += 1
+    c.entries.push(move e)
+    c.entries.len() - 1
+}
+
+/// Replaces the entry with the same id. Fails `Stale` when `e` was edited from an older copy.
+pub fn Campaign.update(mut c: Campaign, move e: Entry) -> u64 fails { Refusal } {
+    check_entry(e)?
+    let .Some(i) = c.index_of(e.id) else { fail .Missing }
+    if c.entries[i].rev != e.rev { fail .Stale }
+    e.rev += 1
+    c.entries[i] = move e
+    i
+}
+
+/// Checks a whole campaign before it replaces the saved one.
+pub fn Campaign.check(c: Campaign) fails { Refusal } {
+    if c.version != 1 { fail .Invalid("This file was made by a different version of Lorebook.") }
+    let seen: Set<str> = Set.new<str>()
+    for e in c.entries {
+        check_entry(e)?
+        if e.id.is_empty() || !seen.insert(e.id.clone()) { fail .Invalid("Two entries share an id, or one has none.") }
+        if std.text.starts_with(e.id, "e") {
+            let n = std.num.parse_u64(e.id[1..e.id.len()]) ?? 0
+            if n >= c.next_id { fail .Invalid("The file's next_id is lower than an id already in use.") }
+        }
+    }
+}
+
+/// The highest session number in the notes.
+pub fn Campaign.latest_session(c: Campaign) -> u64 {
+    let top: u64 = 0
+    for e in c.entries {
+        if !e.trashed && e.session > top { top = e.session }
+    }
+    top
+}
+
+pub fn kind_title(kind: str) -> str {
+    match kind {
+        "session" => "Sessions",
+        "npc" => "People",
+        "place" => "Places",
+        "faction" => "Factions",
+        "event" => "Events",
+        "lore" => "Lore",
+        "thread" => "Loose threads",
+        _ => "Encounters",
+    }
+}
+
+/// The whole notebook as Markdown, for reading anywhere else.
+pub fn Campaign.to_markdown(c: Campaign) -> str {
+    let out = "# ${if c.name.is_empty() { "Campaign" } else { c.name }}\n"
+    if !c.party.is_empty() { out.push("\n**The party:** ${c.party}\n") }
+    if !c.tone.is_empty() { out.push("\n**Tone:** ${c.tone}\n") }
+    for kind in KINDS {
+        let first = true
+        for e in c.entries {
+            if e.trashed || e.kind != kind { continue }
+            if first { out.push("\n## ${kind_title(kind)}\n") }
+            first = false
+            out.push("\n### ${e.name}\n")
+            if e.session > 0 { out.push("\n*Session ${e.session}*\n") }
+            if !e.status.is_empty() { out.push("\n*${e.status}*\n") }
+            if !e.summary.is_empty() { out.push("\n${e.summary}\n") }
+            if !e.body.is_empty() { out.push("\n${e.body}\n") }
+        }
+    }
+    out
+}

@@ -1,0 +1,218 @@
+/// The web side of Lorebook. It listens on this computer only and answers only its own page.
+namespace lorebook
+
+pub const PORT: u16 = 3400
+
+@derive(std.Json)
+pub struct Notebook {
+    pub campaign: Campaign,
+    pub links: Vec<Link>,
+    pub claude: bool,
+}
+
+@derive(std.Json)
+pub struct Saved {
+    pub entry: Entry,
+    pub links: Vec<Link>,
+}
+
+@derive(std.Json)
+pub struct About {
+    pub name: str,
+    pub party: str,
+    pub tone: str,
+}
+
+@derive(std.Json)
+pub struct Keep {
+    pub encounter: Encounter,
+    pub story: str = "",
+}
+
+@derive(std.Json)
+pub struct Prompt { pub prompt: str }
+
+@derive(std.Json)
+pub struct Job { pub job: str }
+
+/// Anything that stops a request, with the status and the words to show.
+@derive(Show)
+pub struct Trouble {
+    pub status: u16,
+    pub message: str,
+}
+
+priv fn of_refusal(r: Refusal) -> Trouble {
+    match r {
+        .Invalid(why) => Trouble { status: 400, message: why.clone() },
+        .Missing => Trouble { status: 404, message: "That entry isn't in the notebook any more." },
+        .Stale => Trouble { status: 409, message: "This entry was changed in another tab. Reload to see the newer text." },
+    }
+}
+
+priv fn open_book() -> Campaign needs { std.sys.Fs } fails { Trouble } {
+    load() catch {
+        Unreadable { reason } => fail Trouble { status: 500, message: "$reason Nothing has been changed. Older copies are in $BACKUPS." },
+        std.sys.IoError { path, kind } => fail Trouble { status: 500, message: "Couldn't read $path ($kind)." },
+    }
+}
+
+priv fn store(c: Campaign) needs { std.sys.Fs, std.sys.Clock } fails { Trouble } {
+    save(c) catch { e => fail Trouble { status: 500, message: "Couldn't save to disk: $e. Copy your text somewhere safe." } }
+}
+
+priv fn body<T: std.Json>(req: http.Request) -> T fails { Trouble } {
+    std.json.decode_bytes<T>(req.body_bytes()) catch {
+        bad => fail Trouble { status: 400, message: "Couldn't read that: ${bad.format_in(req.body_bytes())}" },
+    }
+}
+
+priv fn saved(c: Campaign, i: u64) -> http.Response {
+    http.Response.json(200, Saved { entry: c.entries[i].clone(), links: c.links() })
+}
+
+/// Only pages served from here may talk to the notebook: the name asked for must be this
+/// computer, which stops other sites pointing their own address at it, and a change must carry a
+/// header that another site's page isn't allowed to send.
+pub fn allowed(req: http.Request, changes: bool) -> bool {
+    let host = req.header("Host") ?? ""
+    if host != "127.0.0.1:$PORT" && host != "localhost:$PORT" { return false }
+    !changes || req.header("X-Lorebook") is .Some(_)
+}
+
+priv fn page(name: str, kind: str) -> http.Response needs { std.sys.Fs } {
+    let bytes: Option<Vec<u8>> = try std.sys.Fs.read("web/$name")
+    match move bytes {
+        .Some(b) => http.Response.bytes(200, move b)
+            .with_content_type(kind)
+            .with_header("Cache-Control", if kind == "font/woff2" { "max-age=604800" } else { "no-cache" }),
+        .None => http.Response.text(404, "Not found. Start Lorebook from its own folder."),
+    }
+}
+
+priv fn font(req: http.Request) -> http.Response needs { std.sys.Fs } {
+    let name = req.param(0) ?? ""
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let plain = std.text.is_ascii_alpha(b) || (b >= '0' && b <= '9') || b == '-' || b == '.'
+        if !plain { return http.Response.status(404) }
+    }
+    if name == "fonts.css" { return page("fonts/fonts.css", "text/css; charset=utf-8") }
+    if !name.ends_with(".woff2") { return http.Response.status(404) }
+    page("fonts/$name", "font/woff2")
+}
+
+priv fn answer(req: http.Request) -> http.Response
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process } fails { Trouble }
+{
+    match req.route_id() {
+        0u32 => page("index.html", "text/html; charset=utf-8"),
+        1u32 => page("app.js", "text/javascript; charset=utf-8"),
+        2u32 => page("style.css", "text/css; charset=utf-8"),
+        3u32 => font(req),
+        4u32 => {
+            let c = open_book()?
+            let links = c.links()
+            http.Response.json(200, Notebook { campaign: move c, links, claude: claude_path() is .Some(_) })
+        },
+        5u32 => {
+            let c = open_book()?
+            let e = body<Entry>(req)?
+            let i = c.add(move e) catch { r => fail of_refusal(r) }
+            store(c)?
+            saved(c, i)
+        },
+        6u32 => {
+            let c = open_book()?
+            let e = body<Entry>(req)?
+            e.id = req.param(0) ?? ""
+            let i = c.update(move e) catch { r => fail of_refusal(r) }
+            store(c)?
+            saved(c, i)
+        },
+        7u32 => {
+            let c = open_book()?
+            let about = body<About>(req)?
+            c.name = about.name.trim()
+            c.party = about.party.trim()
+            c.tone = about.tone.trim()
+            store(c)?
+            http.Response.json(200, about)
+        },
+        8u32 => http.Response.json(200, open_book()?.forge(body<ForgeAsk>(req)?)),
+        9u32 => {
+            let c = open_book()?
+            let keep = body<Keep>(req)?
+            let i = c.add(keep.encounter.to_entry(keep.story)) catch { r => fail of_refusal(r) }
+            store(c)?
+            saved(c, i)
+        },
+        10u32 => {
+            let c = open_book()?
+            let ask = body<Ask>(req)?
+            let text = c.prompt(ask) catch { r => fail of_refusal(r) }
+            http.Response.json(200, Prompt { prompt: text })
+        },
+        11u32 => {
+            let c = open_book()?
+            let ask = body<Ask>(req)?
+            let text = c.prompt(ask) catch { r => fail of_refusal(r) }
+            let job = start_ask(text) catch { e => fail Trouble { status: 500, message: "Couldn't start Claude: $e." } }
+            http.Response.json(202, Job { job })
+        },
+        12u32 => http.Response.json(200, read_answer(req.param(0) ?? "")),
+        13u32 => http.Response.json(200, open_book()?)
+            .with_header("Content-Disposition", "attachment; filename=\"campaign.json\""),
+        14u32 => http.Response.text(200, open_book()?.to_markdown())
+            .with_content_type("text/markdown; charset=utf-8")
+            .with_header("Content-Disposition", "attachment; filename=\"campaign.md\""),
+        15u32 => {
+            let c = body<Campaign>(req)?
+            c.check() catch { r => fail of_refusal(r) }
+            back_up("before-restore-${stamp()}.json", true) catch {
+                e => fail Trouble { status: 500, message: "Couldn't back up the current campaign first, so nothing was replaced: $e." },
+            }
+            store(c)?
+            http.Response.no_content()
+        },
+        16u32 => page("sample.json", "application/json"),
+        _ => http.Response.status(404),
+    }
+}
+
+/// Every route, in the order [[answer]] numbers them.
+pub layer Lorebook: http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let all: Vec<http.Endpoint> = [
+            http.get_route("/"),
+            http.get_route("/app.js"),
+            http.get_route("/style.css"),
+            http.get_route("/fonts/{name}"),
+            http.get_route("/api/campaign"),
+            http.post_route("/api/entries"),
+            http.put_route("/api/entries/{id}"),
+            http.put_route("/api/about"),
+            http.post_route("/api/forge"),
+            http.post_route("/api/forge/keep"),
+            http.post_route("/api/prompt"),
+            http.post_route("/api/ask"),
+            http.get_route("/api/ask/{job}"),
+            http.get_route("/api/export.json"),
+            http.get_route("/api/export.md"),
+            http.post_route("/api/restore"),
+            http.get_route("/sample.json"),
+        ]
+        for i in 0..all.len() { b.add_endpoint(all[i], i.to_u32())? }
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) { return res }
+        let changes = !(req.method() is http.Method.Get)
+        if !allowed(req, changes) { return http.Response.error_json(403, "refused", "Open Lorebook at http://127.0.0.1:$PORT") }
+        let res: http.Response = answer(req) catch {
+            Trouble { status, message } => http.Response.error_json(status, "trouble", message),
+        }
+        res.with_header("X-Content-Type-Options", "nosniff")
+            .with_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    }
+}
