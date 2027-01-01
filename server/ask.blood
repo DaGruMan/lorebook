@@ -6,9 +6,10 @@ pub const ASKS: str = "data/asks"
 /// How long Claude gets before the question is given up on.
 pub const ASK_SECONDS: u64 = 300
 
-/// The Claude Code program, from `LOREBOOK_CLAUDE` or the usual places.
+/// The Claude Code program, from `LOREBOOK_CLAUDE` or the usual places. `off` means never.
 pub fn claude_path() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     if std.sys.Env.var("LOREBOOK_CLAUDE") is .Some(path) {
+        if path == "off" { return .None }
         if !path.is_empty() { return .Some(path.clone()) }
     }
     std.sys.which("claude", .AllowScripts)
@@ -80,7 +81,7 @@ pub fn run_ask(job: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fail
     if !is_job(job) { return }
     let prompt = std.sys.Fs.read_text("$ASKS/$job.prompt")?
     let answer = match claude_path() {
-        .None => book.Answer { state: "failed", text: "Claude Code isn't installed on this computer. Use Copy prompt instead." },
+        .None => book.Answer { state: "failed", text: "Claude Code isn't set up where Lorebook runs. Use Copy prompt instead." },
         .Some(path) => match (try put_to_claude(path, prompt)) {
             .Ok(out) => {
                 if out.status == (std.sys.Exit.Code { code: 0 }) && !out.stdout.trim().is_empty() {

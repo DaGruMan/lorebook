@@ -1,0 +1,12 @@
+# The web server knocks here.
+[Unit]
+Description=The way in to Lorebook
+
+[Socket]
+ListenStream=/run/lorebook-door.sock
+SocketUser=root
+SocketGroup=www-data
+SocketMode=0660
+
+[Install]
+WantedBy=sockets.target

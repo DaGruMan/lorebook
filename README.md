@@ -14,6 +14,8 @@ tools; Blood calls its Windows support experimental, and Lorebook has not been r
 
 Then open <http://127.0.0.1:3400>. It listens on your own computer only, and has no login.
 
+To run it on a Linux server instead, behind a password, see [`deploy/`](deploy/README.md).
+
 ## Your campaign
 
 Everything is in `data/campaign.json`, which is plain text. Each day's first change copies the old file to
@@ -23,7 +25,7 @@ Everything is in `data/campaign.json`, which is plain text. Each day's first cha
 
 "Write it up", "Ask" and "Check" use Claude Code if `claude` is installed and signed in on the computer, with all its
 tools switched off. They send your notes, or the most relevant 90 KB of them, to Claude. Everything else works without
-it, and Copy prompt gives you the same text to paste into a chat. Set `LOREBOOK_CLAUDE` to use a program elsewhere.
+it, and Copy prompt gives you the same text to paste into a chat. Set `LOREBOOK_CLAUDE` to use a program elsewhere, or to `off`.
 
 ## The code
 
@@ -37,6 +39,7 @@ Everything is Blood, including the page, which runs in the browser as WebAssembl
 | `server/` | The file on disk, the web server, and running Claude |
 | `libs/mentions` | Library: finds known names in a text, and names nobody has recorded yet |
 | `libs/drafts` | Library: saves while someone types, one save at a time, and tries again after a failure |
+| `deploy/` | Running it on a server: the locked-down service, the web server in front, and removing it again |
 | `web/` | Styles, fonts and the sample campaign |
 
 `blood test` runs all the tests, the page's included, without a browser. Blood and blood-web both break things between

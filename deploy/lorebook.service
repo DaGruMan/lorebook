@@ -1,0 +1,57 @@
+# Lorebook itself. It gets a network of its own with nothing else in it, so it can't reach the
+# internet, a database, or any other program on the server. lorebook-door is the only way in.
+[Unit]
+Description=Lorebook campaign notebook
+
+[Service]
+User=lorebook
+Group=lorebook
+WorkingDirectory=/opt/lorebook
+ExecStart=/opt/lorebook/lorebook
+EnvironmentFile=/etc/lorebook.env
+Restart=on-failure
+RestartSec=2
+
+StateDirectory=lorebook
+StateDirectoryMode=0700
+UMask=0077
+
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_INET
+ProtectSystem=strict
+# Only these show up at all. Every other folder, other sites' included, is absent.
+TemporaryFileSystem=/:ro
+BindReadOnlyPaths=/opt/lorebook /usr /lib /lib64
+BindPaths=/var/lib/lorebook
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+PrivateUsers=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectHome=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+# It must never starve whatever else the server does.
+MemoryMax=300M
+MemorySwapMax=0
+TasksMax=64
+CPUQuota=50%
+
+[Install]
+WantedBy=multi-user.target

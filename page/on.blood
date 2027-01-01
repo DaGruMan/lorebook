@@ -5,7 +5,7 @@ namespace page
 /// Where the browser keeps text that hasn't reached the server yet.
 priv const UNSAVED: str = "lorebook-unsaved"
 pub const PICKER: str = "restore-file"
-priv const NO_CLAUDE: str = "Claude Code isn't installed on this computer, so use Copy prompt and paste it into any Claude chat."
+priv const NO_CLAUDE: str = "Claude Code isn't set up where Lorebook runs, so use Copy prompt and paste it into any Claude chat."
 
 priv fn said(text: str) -> Note { Note { text: text.clone(), bad: false } }
 priv fn wrong(text: str) -> Note { Note { text: text.clone(), bad: true } }
