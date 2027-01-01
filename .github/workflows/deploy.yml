@@ -1,0 +1,77 @@
+# Tests every pull request, and puts every merge to main live.
+#
+# The deploy job is the only one that sees the key, and it runs no code from the packages we build with. GitHub gives
+# its secrets only to main (the "live" environment), never to a pull request. On the server the key can run
+# deploy/receive.sh and nothing else.
+#
+# Needs, in the "live" environment: DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS, DEPLOY_TARGET (root@server) and DEPLOY_HOST (the
+# web address). Until they are there, the deploy job says so and does nothing.
+name: Test and deploy
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: { BLOOD_CALLS: "off" }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with: { persist-credentials: false }
+      - name: Blood 0.0.30
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang lld
+          f=blood-0.0.30-linux-x86_64.tar.gz
+          curl -fsSL --retry 3 -o "/tmp/$f" "https://github.com/anomalyco/blood/releases/download/v0.0.30/$f"
+          echo "634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab  /tmp/$f" | tee /tmp/sums | sha256sum -c
+          sed -i 's#/tmp/##' /tmp/sums
+          curl -fsSL --retry 3 -o /tmp/install.sh https://raw.githubusercontent.com/anomalyco/blood/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/tools/install/install.sh
+          sh /tmp/install.sh --version 0.0.30 --archive "/tmp/$f" --checksums /tmp/sums
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: for f in build.sh deploy/*.sh; do bash -n "$f"; done
+      - run: blood test
+      - run: ./build.sh
+      - run: tar czf lorebook.tgz --owner=0 --group=0 deploy lorebook web
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: lorebook, path: lorebook.tgz, retention-days: 7 }
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: live
+    concurrency: { group: live, cancel-in-progress: false }
+    env:
+      READY: ${{ secrets.DEPLOY_SSH_KEY != '' && secrets.DEPLOY_KNOWN_HOSTS != '' && secrets.DEPLOY_TARGET != '' && secrets.DEPLOY_HOST != '' }}
+    steps:
+      - if: env.READY != 'true'
+        run: echo "::notice::Not deployed. The live environment has no deploy key yet."
+      - if: env.READY == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: lorebook }
+      - name: Deploy
+        if: env.READY == 'true'
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          TARGET: ${{ secrets.DEPLOY_TARGET }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$tip" != "$GITHUB_SHA" ]; then echo "::notice::Not deployed: main has moved on, and its own run deploys that."; exit 0; fi
+          umask 077
+          printf '%s\n' "$KEY" | tr -d '\r' > "$RUNNER_TEMP/key"
+          printf '%s\n' "$KNOWN" | tr -d '\r' > "$RUNNER_TEMP/known"
+          trap 'rm -f "$RUNNER_TEMP/key"' EXIT
+          ssh -i "$RUNNER_TEMP/key" -o UserKnownHostsFile="$RUNNER_TEMP/known" -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            -o IdentitiesOnly=yes "$TARGET" "deploy $GITHUB_SHA" < lorebook.tgz
+      - name: Look at it from outside
+        if: env.READY == 'true'
+        env: { HOST: "${{ secrets.DEPLOY_HOST }}" }
+        run: |
+          code() { curl -s -o /dev/null -m 15 --retry 3 -w '%{http_code}' "https://$HOST$1" || true; }
+          [ "$(code /demo/)" = 200 ] || { echo "The demo doesn't answer."; exit 1; }
+          [ "$(code /)" = 401 ] && [ "$(code /api/shelf)" = 401 ] || { echo "The notebook doesn't ask for its password."; exit 1; }

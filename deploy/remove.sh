@@ -8,4 +8,6 @@ systemctl disable --now lorebook-door.socket lorebook-door.service lorebook.serv
 rm -f /etc/systemd/system/lorebook.service /etc/systemd/system/lorebook-door.s* /etc/lorebook.env /root/lorebook-login.txt /run/lorebook-door.sock
 systemctl daemon-reload
 rm -rf /opt/lorebook /opt/lorebook.old /opt/lorebook.new
-echo "Removed. The campaign is still in /var/lib/lorebook, and the certificate is still with certbot."
+rm -rf /usr/local/lib/lorebook /usr/local/sbin/lorebook-deploy
+[ ! -e /root/.ssh/authorized_keys ] || sed -i '/ github-actions-deploy-lorebook$/d' /root/.ssh/authorized_keys
+echo "Removed. The campaign is still in /var/lib/lorebook, its copies in /root/lorebook-backups, and the certificate is still with certbot."
