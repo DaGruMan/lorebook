@@ -1,0 +1,172 @@
+/// Dungeons: rooms on a grid, each joined to its nearest neighbor and a few joined twice.
+namespace atlas
+
+priv const COLS: i64 = 50
+priv const ROWS: i64 = 35
+priv const SQUARE: i64 = 20
+priv const ROCK: u64 = 0
+priv const PASSAGE: u64 = 1
+
+priv struct Room { x: i64, y: i64, w: i64, h: i64 }
+
+priv fn Room.middle(r: Room) -> (i64, i64) { (r.x + r.w / 2, r.y + r.h / 2) }
+
+priv fn cell(x: i64, y: i64) -> u64 { (y * COLS + x).to_u64() }
+
+priv fn what_is(floor: Vec<u64>, x: i64, y: i64) -> u64 {
+    if x < 0 || y < 0 || x >= COLS || y >= ROWS { ROCK } else { floor[cell(x, y)] }
+}
+
+priv const THEMES: Vec<(str, str)> = [
+    ("Crypt", "An old burial place"), ("Vault", "A treasury somebody sealed from the inside"), ("Mine", "A mine that was left in a hurry"),
+    ("Cellars", "The cellars of a house that is no longer there"), ("Temple", "A temple to something nobody names"), ("Prison", "A prison with its doors open"),
+    ("Warren", "Tunnels dug by many small hands"), ("Cistern", "Waterworks older than the town above"),
+]
+
+priv const ROOM_KINDS: Vec<(str, str)> = [
+    ("Guardroom", "A table on its side, and cards still dealt for four."), ("Shrine", "The offerings are fresh."), ("Flooded hall", "Black water to the knee. Something has worn a path through the silt."),
+    ("Storeroom", "Barrels, all empty but one."), ("Sleeping quarters", "Nine beds. Eight are made."), ("Workshop", "Half a door, with the tools laid out to finish it."),
+    ("Collapsed gallery", "A way through, for anyone who leaves their pack behind."), ("Library", "The books have been sorted by color."), ("Burial niche", "One of the names has been scratched out."),
+    ("Kitchen", "The coals are warm."), ("Cells", "Locked, with the key on the inside."), ("Well room", "A rope goes down, and it is taut."),
+    ("Trophy hall", "An empty mount, with a plate that has today's date on it."), ("Meeting room", "Twelve chairs around a map of the town above."), ("Armory", "The weapons are wood, painted to look like steel."),
+    ("Fungus garden", "Rows too straight to be natural."), ("Chapel", "The statue faces the wall."), ("Counting room", "Scales, weights, and a single gold tooth."),
+    ("Echoing chamber", "Whatever is said here comes back in another order."), ("Pit", "Bones at the bottom, and a ladder that looks new."),
+]
+
+priv fn dungeon(mut rng: std.rand.Rng) -> Map {
+    let theme = THEMES[rng.below(THEMES.len())].clone()
+    let word = folk.one_of(mut rng, ["Drowned", "Hollow", "Silent", "Ninth", "Forgotten", "Crooked", "Weeping", "Lower", "Lightless", "Thirsty", "Patient", "Sunken"])
+    let wanted = 7 + rng.below(4)
+    let rooms: Vec<Room> = []
+    let tries: u64 = 0
+    while rooms.len() < wanted && tries < 400 {
+        tries += 1
+        let w = between(mut rng, 5, 11)
+        let h = between(mut rng, 4, 8)
+        let r = Room { x: between(mut rng, 2, COLS - w - 2), y: between(mut rng, 2, ROWS - h - 2), w, h }
+        let clear = true
+        for o in rooms {
+            if r.x < o.x + o.w + 3 && o.x < r.x + r.w + 3 && r.y < o.y + o.h + 3 && o.y < r.y + r.h + 3 { clear = false }
+        }
+        if clear { rooms.push(r) }
+    }
+    // The way in is the lowest room, and numbers count up with the distance from it.
+    rooms.sort_by { (a: Room, b: Room) -> Ordering => (b.y + b.h).cmp(a.y + a.h) }
+    let door = rooms[0].middle()
+    rooms.sort_by { (a: Room, b: Room) -> Ordering => distance(a.middle(), door).cmp(distance(b.middle(), door)) }
+
+    let floor: Vec<u64> = Vec.filled((COLS * ROWS).to_u64(), ROCK)
+    for i in 0..rooms.len() {
+        let r = rooms[i]
+        // Some rooms have their corners cut, and some of those are nearly round.
+        let cut = if rng.below(3) > 0 { 0 } else if r.w >= 7 && r.h >= 6 { 2 } else { 1 }
+        for y in 0..r.h {
+            for x in 0..r.w {
+                let side = std.num.min(x, r.w - 1 - x)
+                let end = std.num.min(y, r.h - 1 - y)
+                if side + end >= cut { floor[cell(r.x + x, r.y + y)] = i + 2 }
+            }
+        }
+    }
+
+    let ways: Vec<(u64, u64)> = []
+    for i in 1..rooms.len() {
+        let best: u64 = 0
+        for k in 0..i {
+            if distance(rooms[i].middle(), rooms[k].middle()) < distance(rooms[i].middle(), rooms[best].middle()) { best = k }
+        }
+        ways.push((i, best))
+    }
+    let extra = 1 + rng.below(3)
+    for _n in 0..extra {
+        let a = rng.below(rooms.len())
+        let b = rng.below(rooms.len())
+        if a != b && !ways.contains((a, b)) && !ways.contains((b, a)) { ways.push((a, b)) }
+    }
+
+    // Each passage goes along one way and then the other. Where it enters or leaves a room, a door.
+    let doors: Set<str> = Set.new<str>()
+    let gaps: Vec<(i64, i64, i64, i64)> = []
+    for way in ways {
+        let at = rooms[way.0].middle()
+        let to = rooms[way.1].middle()
+        let across = rng.below(2) == 0
+        while at != to {
+            let next = at
+            if (across && at.0 != to.0) || at.1 == to.1 {
+                next.0 += if to.0 > at.0 { 1 } else { -1 }
+            } else {
+                next.1 += if to.1 > at.1 { 1 } else { -1 }
+            }
+            if floor[cell(next.0, next.1)] == ROCK { floor[cell(next.0, next.1)] = PASSAGE }
+            if floor[cell(at.0, at.1)] != floor[cell(next.0, next.1)] {
+                let low = (std.num.min(at.0, next.0), std.num.min(at.1, next.1))
+                if doors.insert("${low.0} ${low.1} ${at.0 == next.0}") { gaps.push((at.0, at.1, next.0, next.1)) }
+            }
+            at = next
+        }
+    }
+
+    let fill = ""
+    let lines = ""
+    let walls = ""
+    for y in 0..ROWS + 1 {
+        for x in 0..COLS + 1 {
+            let here = what_is(floor, x, y)
+            let px = x * SQUARE
+            let py = y * SQUARE
+            if here != ROCK {
+                fill.push("M$px ${py}h20v20h-20z")
+            }
+            let left = what_is(floor, x - 1, y)
+            let up = what_is(floor, x, y - 1)
+            if here != left {
+                if !doors.contains("${x - 1} $y false") { walls.push("M$px ${py}v20") }
+            } else if here != ROCK {
+                lines.push("M$px ${py}v20")
+            }
+            if here != up {
+                if !doors.contains("$x ${y - 1} true") { walls.push("M$px ${py}h20") }
+            } else if here != ROCK {
+                lines.push("M$px ${py}h20")
+            }
+        }
+    }
+    let m = Map { kind: "dungeon", name: "The $word ${theme.0}", about: "${theme.1}, with ${rooms.len()} rooms." }
+    // The rock around the rooms, then the floor, its squares and the walls.
+    m.shapes.push(Shape { d: walls.clone(), stroke: "#cdb78d", width: 30 })
+    m.shapes.push(Shape { d: fill, fill: "#f8efd8" })
+    m.shapes.push(Shape { d: lines, stroke: "#dccba5", width: 1 })
+    m.shapes.push(Shape { d: walls, stroke: INK.clone(), width: 5 })
+
+    let leaves = ""
+    for g in gaps {
+        // A door across the line between two squares.
+        if g.1 == g.3 {
+            let x = std.num.max(g.0, g.2) * SQUARE
+            leaves.push("M${x - 4} ${g.1 * SQUARE + 2}h8v16h-8z")
+        } else {
+            let y = std.num.max(g.1, g.3) * SQUARE
+            leaves.push("M${g.0 * SQUARE + 2} ${y - 4}h16v8h-16z")
+        }
+    }
+    m.shapes.push(Shape { d: leaves, fill: "#fbf3df", stroke: INK.clone(), width: 2 })
+
+    // Stairs up, in the bottom row of the first room.
+    let first = rooms[0]
+    let sx = (first.x + first.w / 2) * SQUARE
+    let sy = (first.y + first.h - 1) * SQUARE
+    let steps = ""
+    for k in 0i64..5 { steps.push("M${sx + 2 * k} ${sy + 3 + 4 * k}h${20 - 4 * k}") }
+    m.shapes.push(Shape { d: steps, stroke: INK.clone(), width: 2 })
+
+    let kinds = ROOM_KINDS.clone()
+    rng.shuffle(mut kinds)
+    for i in 0..rooms.len() {
+        let r = rooms[i]
+        mark(mut m, r.x * SQUARE + r.w * SQUARE / 2, r.y * SQUARE + r.h * SQUARE / 2 - (if i == 0 { 10 } else { 0 }), i + 1)
+        let k = kinds[i % kinds.len()].clone()
+        m.spots.push(Spot { number: i + 1, name: if i == 0 { "Way in" } else { k.0 }, note: if i == 0 { "Stairs up to the surface." } else { k.1 } })
+    }
+    m
+}

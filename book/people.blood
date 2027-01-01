@@ -1,0 +1,137 @@
+/// Rolls a person for the campaign: a name and a character from the `folk` library, and a tie to
+/// something the notes already hold.
+namespace book
+
+@derive(std.Json)
+pub struct PersonAsk {
+    /// Where they are found: a place's id, or "" to let the campaign choose.
+    pub place: str = "",
+    /// One of [[folk.WALKS]], or anything else for a random one.
+    pub walk: str = "any",
+    /// Lines to hold on to.
+    pub keep: Vec<Part> = [],
+    pub seed: u64 = 0,
+}
+
+@derive(std.Json, Eq)
+pub struct Person {
+    pub name: str,
+    pub parts: Vec<Part>,
+}
+
+priv const TIES: Vec<str> = [
+    "Pays {faction} every month and keeps no record of it.",
+    "Used to work for {faction}. They haven't noticed that {who} left.",
+    "Was there for “{event}”, and tells it differently from everyone else.",
+    "Lost something in “{event}”, and thinks the party has it.",
+    "{other} owes {who} a favor, and crosses the street because of it.",
+    "Is the only person {other} ever apologized to.",
+    "Has been sending letters to {other}. None of them were answered.",
+    "Knows half of the answer to “{thread}”, and doesn't know that it is an answer.",
+    "Has money riding on how “{thread}” turns out.",
+    "Grew up in {elsewhere}, and won't go back while {other} is there.",
+    "Arrived from {elsewhere} a week ago, on foot, at night.",
+    "Is being followed by someone from {faction}, and has started leaving them food.",
+]
+
+priv fn rolled(mut rng: std.rand.Rng, ask: PersonAsk, slot: str, options: Vec<str>) -> Part {
+    // The roll happens either way, so that holding one line leaves the others as they would be.
+    let text = folk.one_of(mut rng, options)
+    if kept(ask.keep, slot) is .Some(p) { return p }
+    Part { slot: slot.clone(), text }
+}
+
+/// Rolls a person. The same campaign, ask and seed always give the same one.
+pub fn Campaign.meet(c: Campaign, ask: PersonAsk) -> Person {
+    let rng = std.rand.seeded(ask.seed)
+    let links = c.links()
+    let nothing: Vec<u64> = []
+
+    let name = ""
+    for _n in 0..20 {
+        name = folk.full_name(mut rng, folk.STYLES[rng.below(folk.STYLES.len())])
+        let known = false
+        for e in c.entries { if std.text.lower(e.name) == std.text.lower(name) { known = true } }
+        if !known { break }
+    }
+    let name_part = kept(ask.keep, "name") ?? Part { slot: "name", text: name }
+    let walk = if folk.WALKS.contains(ask.walk) { ask.walk.clone() } else { folk.one_of(mut rng, folk.WALKS) }
+    let role = rolled(mut rng, ask, "role", folk.roles(walk))
+    let look = rolled(mut rng, ask, "look", folk.LOOKS)
+    let manner = rolled(mut rng, ask, "manner", folk.MANNERS)
+    let want = rolled(mut rng, ask, "want", folk.WANTS)
+    let secret = rolled(mut rng, ask, "secret", folk.SECRETS)
+
+    let place = c.index_of(ask.place)
+    if place is .Some(i) { if c.entries[i].kind != "place" || c.entries[i].trashed { place = .None } }
+    let asked = place is .Some(_)
+    let overall = relevance(c, links, .None)
+    let roll = pick_weighted(mut rng, pool_of(c, ["place"], nothing), overall.score)
+    if place is .None { place = kept_entry(c, kept(ask.keep, "haunt"), ["place"]) }
+    if place is .None { place = roll }
+    let near = relevance(c, links, place)
+
+    let f = Fill { who: name_part.text.clone(), place: if place is .Some(i) { c.entries[i].name.clone() } else { "" } }
+    let taken: Vec<u64> = []
+    if place is .Some(i) { taken.push(i) }
+    let held = kept(ask.keep, "tie")
+    let refs: Vec<(str, u64)> = []
+    for want_kind in [("{faction}", "faction"), ("{event}", "event"), ("{other}", "npc"), ("{thread}", "thread"), ("{elsewhere}", "place")] {
+        let kinds: Vec<str> = [want_kind.1.clone()]
+        let again = kept_entry(c, held, kinds)
+        let fresh = pick_weighted(mut rng, pool_of(c, kinds, taken), near.score)
+        let pick = if again is .Some(_) { again } else { fresh }
+        let .Some(i) = pick else { continue }
+        let called = c.entries[i].name.clone()
+        match want_kind.1 {
+            "faction" => f.faction = called,
+            "event" => f.event = called,
+            "npc" => f.other = called,
+            "thread" => f.thread = called,
+            _ => f.elsewhere = called,
+        }
+        refs.push((want_kind.0.clone(), i))
+    }
+    let parts: Vec<Part> = [move name_part, move role, move look, move manner, move want, move secret]
+    if place is .Some(i) {
+        parts.push(Part { slot: "haunt", text: c.entries[i].name.clone(), why: if asked { "You chose it." } else { why_line(c, overall, i, .None) }, refs: [c.entries[i].id.clone()] })
+    }
+    let fits = false
+    for t in TIES { if f.can(t) { fits = true } }
+    if fits {
+        let phrase = choose_phrase(mut rng, held, TIES, f)
+        let tied: Vec<str> = []
+        let why = ""
+        for r in refs {
+            if !phrase.contains(r.0) { continue }
+            tied.push(c.entries[r.1].id.clone())
+            if why.is_empty() { why = why_line(c, near, r.1, place) }
+        }
+        parts.push(Part { slot: "tie", text: f.render(phrase), template: phrase, why, refs: tied })
+    }
+    Person { name: f.who.clone(), parts }
+}
+
+/// The person as a notebook entry. Their ties link themselves, because they use the names.
+pub fn Person.to_entry(p: Person) -> Entry {
+    let role = ""
+    let look = ""
+    let manner = ""
+    let body = ""
+    for x in p.parts {
+        match x.slot {
+            "name" => (),
+            "role" => role = x.text.clone(),
+            "look" => look = x.text.clone(),
+            "manner" => manner = x.text.clone(),
+            _ => body.push("${slot_title(x.slot)}: ${x.text}\n\n"),
+        }
+    }
+    Entry { kind: "npc", name: clip(p.name, 190), summary: "$role. $look, and $manner.", body: body.trim(), status: "alive" }
+}
+
+/// A rolled map as a place, with what the map shows written out. Towns and woods on it become
+/// names the notebook can offer to add.
+pub fn place_of(m: atlas.Map, recipe: str) -> Entry {
+    Entry { kind: "place", name: m.name.clone(), summary: m.about.clone(), body: m.legend(), map: recipe.clone() }
+}

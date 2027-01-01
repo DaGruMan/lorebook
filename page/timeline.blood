@@ -1,0 +1,74 @@
+/// The timeline: the campaign from its history to the latest session, each moment a way to its page.
+namespace page
+
+pub fn draw_timeline(s: State, mut v: web.View<Msg>) {
+    let c = s.campaign
+    let line = c.timeline()
+    v.div(key: "timeline", id: "timeline", class: "scroll") { v =>
+        v.h2 { v => v.text("Timeline") }
+        if line.is_empty() {
+            v.p(class: "note") { v => v.text("Nothing has happened yet. Sessions and events show up here in order. An event without a session number counts as history.") }
+        }
+        let before = false
+        for st in line {
+            if st.session == 0 { before = true }
+        }
+        v.ol(class: "line") { v =>
+            // There is always a place to put the first bit of history.
+            if !before { draw_stretch(s, book.Stretch { session: 0 }, mut v) }
+            for st in line { draw_stretch(s, st, mut v) }
+        }
+    }
+}
+
+priv fn draw_stretch(s: State, st: book.Stretch, mut v: web.View<Msg>) {
+    let c = s.campaign
+    let key = "${st.session}"
+    v.li(key: key) { v =>
+        v.div(class: "line-head") { v =>
+            match c.index_of(st.entry) {
+                .Some(i) => {
+                    let e = c.entries[i]
+                    v.button_with("session", .Open(e.id.clone()), class: "moment session") { v =>
+                        v.attr("id", "at-${e.id}")
+                        v.el("b") { v => v.text(called(c, e)) }
+                        if !e.date.is_empty() { v.span(class: "when") { v => v.text(e.date) } }
+                        if !e.summary.is_empty() { v.small { v => v.text(e.summary) } }
+                    }
+                },
+                .None => v.h3 { v => v.text(if st.session == 0 { "Before the campaign" } else { "Session ${st.session}" }) },
+            }
+            v.button("add-event", "Add an event", .AskEvent(st.session), class: "link")
+        }
+        v.ul { v =>
+            for i in st.moments {
+                let e = c.entries[i]
+                let class = "moment ${e.kind}"
+                v.li(key: e.id) { v =>
+                    v.button_with("open", .Open(e.id.clone()), class: class) { v =>
+                        v.attr("id", "at-${e.id}")
+                        v.el("b") { v => v.text(e.name) }
+                        if !e.date.is_empty() { v.span(class: "when") { v => v.text(e.date) } }
+                        v.small { v => v.text(told(e)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A character's note is mostly called "Session 3", which says little under session 3.
+priv fn called(c: book.Campaign, e: book.Entry) -> str {
+    if c.index_of(e.owner) is .Some(w) {
+        let plain = std.text.lower(e.name) == "session ${e.session}"
+        return if plain { "${c.entries[w].name}'s note" } else { "${c.entries[w].name}: ${e.name}" }
+    }
+    e.name.clone()
+}
+
+/// The line under a moment's name. An encounter says that it is one.
+priv fn told(e: book.Entry) -> str {
+    let line = if e.summary.is_empty() { book.clip(e.body, 140) } else { e.summary.clone() }
+    if e.kind == "event" || !e.owner.is_empty() { return line }
+    if line.is_empty() { book.kind_name(e.kind) } else { "${book.kind_name(e.kind)}. $line" }
+}

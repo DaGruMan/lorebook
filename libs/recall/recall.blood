@@ -1,0 +1,491 @@
+/// Asks a question of a pile of notes and gets back the passages that best answer it. It looks for
+/// words with the same meaning ("kid" finds "a boy"), forgives a slip in a name, and understands
+/// "at the beginning", "last session" and "in session 3". It quotes and never makes anything up.
+namespace recall
+
+/// One text to look through. `from` and `to` are the first and last session it belongs to, or 0
+/// when nobody knows.
+pub struct Doc {
+    /// Words that describe the text without being in it, such as its title and who wrote it.
+    pub about: str = "",
+    pub text: str,
+    pub from: u64 = 0,
+    pub to: u64 = 0,
+    /// It was written for that session, and not just dated by what else mentions it.
+    pub dated: bool = false,
+}
+
+/// A passage from `docs[doc]`. `covered` says how much of the question it speaks to, out of 100.
+@derive(Eq, Show)
+pub struct Found {
+    pub doc: u64,
+    /// The sentences that match, and what comes right after them.
+    pub core: str,
+    pub after: str,
+    /// Both, with what came before if there is room: enough to read on its own.
+    pub quote: str,
+    pub score: u64,
+    pub covered: u64,
+}
+
+@derive(Copy, Eq, Show)
+pub enum When { Any, Early, Late, First, Last, Session(u64) }
+
+@derive(Show)
+priv struct Term {
+    /// Stems that count as this word, with how well each does, out of 100.
+    alike: Vec<(str, u64)>,
+    /// Names count for more than other words, and words like "met" for less. Out of 100.
+    pull: u64,
+}
+
+pub struct Question {
+    priv terms: Vec<Term>,
+    pub when: When,
+    /// It wants to know who somebody is or what something is called.
+    pub wants_name: bool,
+    /// The words that matter, as they were typed.
+    pub words: Vec<str>,
+}
+
+// ── Words ────────────────────────────────────────────────────────────────────
+
+priv fn is_word_byte(b: u8) -> bool {
+    b >= 128 || std.text.is_ascii_alpha(b) || (b >= '0' && b <= '9')
+}
+
+/// The words of `s` as they are written. An apostrophe ends a word; the curly kind is made plain.
+priv fn words_of(s: str) -> Vec<str> {
+    let t = s.replace("’", "'").replace("‘", "'").replace("“", " ").replace("”", " ").replace("—", " ").replace("–", " ").replace("…", " ")
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..=t.len() {
+        if i < t.len() && is_word_byte(t.byte(i)) { continue }
+        if i > start { out.push(t[start..i].clone()) }
+        start = i + 1
+    }
+    out
+}
+
+priv fn without(w: str, tail: str, put: str) -> str {
+    "${w[0..w.len() - tail.len()]}$put"
+}
+
+/// A word without its ending, so that "burned", "burning" and "burns" are one.
+pub fn stem(word: str) -> str {
+    let w = std.text.lower(word)
+    if w.len() > 4 && w.ends_with("ies") { return without(w, "ies", "y") }
+    if w.len() > 4 && (w.ends_with("ches") || w.ends_with("shes") || w.ends_with("sses") || w.ends_with("xes")) { w = without(w, "es", "") }
+    else if w.len() > 3 && w.ends_with("s") && !w.ends_with("ss") && !w.ends_with("us") && !w.ends_with("is") { w = without(w, "s", "") }
+    if w.len() > 5 && w.ends_with("ing") { w = without(w, "ing", "") }
+    else if w.len() > 4 && w.ends_with("ied") { return without(w, "ied", "y") }
+    else if w.len() > 4 && w.ends_with("ed") { w = without(w, "ed", "") }
+    let n = w.len()
+    if n > 3 && w.byte(n - 1) == w.byte(n - 2) && w.byte(n - 1) != 'l' && w.byte(n - 1) != 's' { w = w[0..n - 1].clone() }
+    if w.len() > 3 && w.ends_with("e") { w = without(w, "e", "") }
+    w
+}
+
+priv const SILENT: str = " a an the and or but if of to in on at by for from with about into out up down off over under than then so as is are was were be been being am do does did done has have had having will would could should can may might must i me my we us our you your he him his she her hers they them their it its this that these those there here what who whom whose which where when why how again also just ever never really actually some any all each every one ones someone somebody anyone anybody something anything name names named call calls called campaign party group guys character characters remember recall tell know happen happens happened thing things stuff time times back get got give gave go went come came s t d ll re ve m don didn doesn isn wasn not no yes please very kind sort exactly across ran run running used use make made say said says "
+
+/// Stems that are in most questions and notes and say little.
+priv const FAINT: str = " meet met found find see saw look new big old "
+
+priv const ALIKE: Vec<str> = [
+    "kid child children boy girl youth lad lass urchin orphan infant baby toddler teenager youngster son daughter",
+    "man guy fellow bloke gentleman",
+    "woman lady",
+    "guard sergeant soldier sentry watchman watch constable",
+    "donkey mule horse pony mount steed",
+    "die died dead death dying perish killed kill slain slay murder murdered fell",
+    "pub tavern inn bar alehouse taproom",
+    "own owns owner keeper keep proprietor innkeeper run ran",
+    "witch hag crone",
+    "wizard mage sorcerer sorceress warlock magician spellcaster",
+    "priest priestess cleric nun monk abbess abbot bishop",
+    "money gold coin coins crowns silver payment cash debt",
+    "owe owes owed debt debts",
+    "pay paid payment cost charge charged price fee toll",
+    "king queen prince princess monarch emperor empress",
+    "duke duchess lord lady baron baroness count countess noble nobles",
+    "blind sight eye eyes",
+    "monster monsters creature beast",
+    "lead leads led leader boss chief head captain commander master ruler rule ruled founder",
+    "secret secretly hidden hide hiding",
+    "burn burned burnt fire arson flame flames torched blaze",
+    "steal steals stole stolen thief thieves rob robbed robber theft pickpocket swiped burgle bandit bandits",
+    "merchant trader shopkeeper seller vendor peddler shop store",
+    "town city village settlement hamlet",
+    "ship boat vessel ferry sloop",
+    "letter note message scroll missive",
+    "sword blade dagger knife weapon axe",
+    "forest wood woods grove",
+    "castle keep fort fortress tower citadel",
+    "jail prison cell dungeon gaol arrested imprisoned locked",
+    "fight fought fighting battle battled attack attacked ambush ambushed combat hit",
+    "meet met meeting meets encounter encountered found find finds met bumped stumbled discovered joined",
+    "gather meet meets hideout base",
+    "impostor imposter double fake false impersonator replaced disguised",
+    "flower flowers blossom bloom rose",
+    "bird crow raven owl hawk",
+    "pet familiar companion animal",
+    "home house manor",
+    "visitor visitors stranger strangers foreigner outsider traveler traveller guest",
+    "wear wears wore worn dressed clothes outfit",
+    "bath baths bathhouse",
+    "grave graves tomb crypt buried burial cemetery graveyard headstone",
+    "sick ill disease plague fever",
+    "poison poisoned venom",
+    "old elder elderly ancient",
+    "brother sister sibling",
+    "father mother parent parents mom dad mum",
+    "wife husband spouse married marry wedding",
+    "map chart",
+    "jewel gem stone gemstone",
+    "door gate entrance",
+    "promise promised oath swear swore vow deal bargain agreed",
+    "favor favour",
+    "gift gave present",
+    "angry furious mad temper hates hate",
+    "scared afraid fear fears frightened",
+    "lie lies lied lying liar liars",
+    "magic magical enchanted cursed spell",
+    "drink drinks ale beer wine",
+    "start started begin began beginning",
+    "escape escaped fled flee",
+    "trap trapped snare",
+    "curse cursed hex",
+    "god goddess deity",
+    "ghost ghosts spirit spirits haunted haunt",
+    "dragon wyrm drake",
+    "close closed shut seal sealed block blocked boarded",
+    "stay staying stayed sleep slept lodge lodging lodgings room rooms camp camped boarding",
+    "pharmacist chemist apothecary healer doctor physician",
+    "smith blacksmith armorer armourer",
+    "cure heal healed remedy antidote",
+    "want wants demand demanded asks",
+    "cook chef baker",
+    "servant maid butler",
+    "assassin killer murderer",
+    "spy spies informant",
+    "cave cavern grotto",
+    "river stream creek",
+    "road path trail",
+    "reward bounty prize",
+    "clue clues evidence",
+    "prophecy vision omen",
+]
+
+/// What `question` is after.
+pub fn read(question: str) -> Question {
+    let raw = words_of(question)
+    let low: Vec<str> = []
+    for w in raw { low.push(std.text.lower(w)) }
+    let line = " ${std.text.join(low, " ")} "
+    let skip: Vec<str> = []
+    let when = time_of(low, line, mut skip)
+    let wants_name = line.contains(" who ") || line.contains(" name ") || line.contains(" named ") || line.contains(" called ") || line.contains(" call ")
+    let terms: Vec<Term> = []
+    let words: Vec<str> = []
+    let seen: Vec<str> = []
+    for i in 0..raw.len() {
+        if SILENT.contains(" ${low[i]} ") || skip.contains(low[i]) { continue }
+        let s = stem(low[i])
+        if seen.contains(s) { continue }
+        let alike: Vec<(str, u64)> = [(s.clone(), 100)]
+        for family in ALIKE {
+            let kin = family.split(" ")
+            let mine = false
+            for k in kin { if k == low[i] || stem(k) == s { mine = true } }
+            if !mine { continue }
+            for k in kin {
+                let other = stem(k)
+                if other != s { alike.push((move other, 65)) }
+            }
+        }
+        seen.push(s.clone())
+        words.push(raw[i].clone())
+        terms.push(Term { alike: move alike, pull: if i > 0 && raw[i] != low[i] { 150 } else if FAINT.contains(" $s ") { 40 } else { 100 } })
+    }
+    Question { terms: move terms, when, wants_name, words: move words }
+}
+
+/// Words about time say when to look, not what to look for. They go into `skip`.
+priv fn time_of(words: Vec<str>, line: str, mut skip: Vec<str>) -> When {
+    for i in 0..words.len() {
+        if words[i] != "session" && words[i] != "sessions" { continue }
+        skip.push(words[i].clone())
+        if i + 1 < words.len() {
+            let n = std.num.parse_u64(words[i + 1]) ?? 0
+            if n > 0 {
+                skip.push(words[i + 1].clone())
+                return .Session(n)
+            }
+        }
+        if i > 0 {
+            let b = words[i - 1]
+            if b == "last" || b == "latest" || b == "previous" { skip.push(b.clone()); return .Last }
+            if b == "first" { skip.push(b.clone()); return .First }
+        }
+    }
+    for w in ["beginning", "start", "outset", "early", "earliest", "opening"] {
+        if line.contains(" $w ") { skip.push(w.clone()); return .Early }
+    }
+    if line.contains(" first met ") || line.contains(" first meet ") || line.contains(" at first ") { skip.push("first"); return .Early }
+    for w in ["recently", "lately", "latest", "recent"] {
+        if line.contains(" $w ") { skip.push(w.clone()); return .Late }
+    }
+    if line.contains(" last time ") { skip.push("last"); return .Last }
+    .Any
+}
+
+// ── Looking ──────────────────────────────────────────────────────────────────
+
+/// The sentences of `text`. A line break ends one too.
+pub fn sentences(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let start: u64 = 0
+        for i in 0..line.len() {
+            let b = line.byte(i)
+            let last = i + 1 == line.len()
+            if !last && !((b == '.' || b == '!' || b == '?') && line.byte(i + 1) == ' ') { continue }
+            let s = line[start..i + 1].trim()
+            start = i + 1
+            if !s.is_empty() { out.push(s) }
+        }
+    }
+    out
+}
+
+/// How well each term is matched by a run of words, out of 100.
+priv fn marks(words: Vec<str>, wanted: Map<str, Vec<(u64, u64)>>, terms: Vec<Term>) -> Vec<u64> {
+    let out: Vec<u64> = Vec.filled(terms.len(), 0)
+    for w in words {
+        let s = stem(w)
+        if wanted.get_view(s) is .Some(hits) {
+            for h in hits { if h.1 > out[h.0] { out[h.0] = h.1 } }
+        }
+        // "wand" also finds "wandmaker".
+        for i in 0..terms.len() {
+            if out[i] < 60 && terms[i].alike[0].0.len() > 3 && s.starts_with(terms[i].alike[0].0) { out[i] = 60 }
+        }
+    }
+    out
+}
+
+/// About 100 × log2(1 + total / with): a word that few texts use says more.
+priv fn rarity(total: u64, with: u64) -> u64 {
+    let x = 1024 + 1024 * total / std.num.max(with, 1)
+    let out: u64 = 0
+    while x >= 2048 { x = x / 2; out += 100 }
+    out + (x - 1024) * 100 / 1024
+}
+
+/// A word nobody wrote may be a name with a slip in it, so the nearest written ones stand in.
+priv fn forgive(mut terms: Vec<Term>, texts: Vec<Vec<Vec<str>>>) {
+    let known: Set<str> = Set.new<str>()
+    let all: Vec<str> = []
+    for t in texts {
+        for line in t {
+            for w in line {
+                let s = stem(w)
+                if known.insert(s.clone()) { all.push(move s) }
+            }
+        }
+    }
+    for i in 0..terms.len() {
+        let found = false
+        for a in terms[i].alike { if known.contains(a.0) { found = true } }
+        let w = terms[i].alike[0].0.clone()
+        if found || w.len() < 4 { continue }
+        let far: u64 = if w.len() > 7 { 2 } else { 1 }
+        for k in all {
+            if k.len() >= 4 && std.text.damerau_levenshtein(w, k, far) is .Some(_) { terms[i].alike.push((k.clone(), 70)) }
+        }
+    }
+}
+
+priv fn in_time(when: When, d: Doc, top: u64) -> u64 {
+    match when {
+        .Any => 100,
+        .Early => if d.from == 0 || top < 2 { 100 } else { 100 + 70 * (top - std.num.min(d.from, top)) / (top - 1) },
+        .Late => if d.to == 0 || top < 2 { 100 } else { 100 + 70 * (std.num.min(d.to, top) - 1) / (top - 1) },
+        .First => if d.from == 1 { 250 } else { 50 },
+        .Last => if d.to == top && top > 0 { 250 } else { 50 },
+        .Session(n) => if n > 0 && d.from <= n && d.to >= n { 250 } else { 50 },
+    }
+}
+
+/// The passages that answer `q` best, at most one from each text and `max` in all.
+pub fn search(docs: Vec<Doc>, move q: Question, max: u64) -> Vec<Found> {
+    let top: u64 = 0
+    for d in docs { top = std.num.max(top, d.to) }
+    if q.terms.is_empty() { return by_time(docs, q.when, top, max) }
+    let lines: Vec<Vec<str>> = []
+    let texts: Vec<Vec<Vec<str>>> = []
+    for d in docs {
+        let own = sentences(d.text)
+        let split: Vec<Vec<str>> = [words_of(d.about)]
+        for s in own { split.push(words_of(s)) }
+        lines.push(move own)
+        texts.push(move split)
+    }
+    forgive(mut q.terms, texts)
+    let n = q.terms.len()
+    let wanted: Map<str, Vec<(u64, u64)>> = Map.new<str, Vec<(u64, u64)>>()
+    for i in 0..n {
+        for a in q.terms[i].alike {
+            let row = wanted.remove(a.0) ?? []
+            row.push((i, a.1))
+            wanted.insert(a.0.clone(), move row)
+        }
+    }
+    // For each text, how each sentence does. The first row is what the text is about.
+    let scores: Vec<Vec<Vec<u64>>> = []
+    let with: Vec<u64> = Vec.filled(n, 0)
+    for t in texts {
+        let rows: Vec<Vec<u64>> = []
+        for line in t { rows.push(marks(line, wanted, q.terms)) }
+        for i in 0..n {
+            let any = false
+            for r in rows { if r[i] > 0 { any = true } }
+            if any { with[i] += 1 }
+        }
+        scores.push(move rows)
+    }
+    let weight: Vec<u64> = []
+    let whole: u64 = 0
+    for i in 0..n {
+        let w = rarity(docs.len(), with[i]) * q.terms[i].pull / 100
+        whole += w
+        weight.push(w)
+    }
+    let out: Vec<Found> = []
+    for k in 0..docs.len() {
+        let best = Found { doc: k, core: "", after: "", quote: "", score: 0, covered: 0 }
+        let rows = scores[k]
+        let count = lines[k].len()
+        let start: u64 = 0
+        let end: u64 = 0
+        for from in 0..std.num.max(count, 1) {
+            for size in 1..4 {
+                if size > 1 && from + size > count { break }
+                let sum: u64 = 0
+                for i in 0..n {
+                    let here: u64 = 0
+                    for j in from..std.num.min(from + size, count) { here = std.num.max(here, rows[j + 1][i]) }
+                    sum += weight[i] * std.num.max(here, rows[0][i] * 8 / 10)
+                }
+                let covered = sum / std.num.max(whole, 1)
+                // Meeting more of the question counts double, and a short passage beats a long one.
+                let score = sum / 100 * (100 + covered) / 100 * (104 - 4 * size) / 100
+                if score <= best.score { continue }
+                best.score = score
+                best.covered = covered
+                start = from
+                end = std.num.min(from + size, count)
+            }
+        }
+        if best.score == 0 { continue }
+        widen(mut best, lines[k], start, end)
+        best.score = best.score * in_time(q.when, docs[k], top) / 100
+        out.push(move best)
+    }
+    out.sort_by { (a: Found, b: Found) -> Ordering => b.score.cmp(a.score) }
+    out.truncate(max)
+    out
+}
+
+priv const ROOM: u64 = 320
+
+/// Fills in the passage and what is around it, while it stays short. "There was a boy" is often
+/// followed by his name.
+priv fn widen(mut f: Found, lines: Vec<str>, from: u64, to: u64) {
+    f.core = std.text.join(lines.slice(from, to), " ")
+    let end = to
+    let size = f.core.len()
+    while end < lines.len() && end < to + 2 && size + lines[end].len() < ROOM {
+        size += lines[end].len()
+        end += 1
+    }
+    f.after = std.text.join(lines.slice(to, end), " ")
+    let start = if end == lines.len() && from > 0 && size + lines[from - 1].len() < ROOM { from - 1 } else { from }
+    f.quote = std.text.join(lines.slice(start, end), " ")
+}
+
+/// "What happened last session?" names nothing to look for, so the time alone decides.
+priv fn by_time(docs: Vec<Doc>, when: When, top: u64, max: u64) -> Vec<Found> {
+    let out: Vec<Found> = []
+    if when == When.Any { return out }
+    for k in 0..docs.len() {
+        if !docs[k].dated || out.len() == max { continue }
+        let soft = (when == When.Early && docs[k].from == 1) || (when == When.Late && docs[k].to == top)
+        if in_time(when, docs[k], top) < 200 && !soft { continue }
+        let lines = sentences(docs[k].text)
+        let f = Found { doc: k, core: "", after: "", quote: "", score: 100, covered: 100 }
+        widen(mut f, lines, 0, std.num.min(1, lines.len()))
+        out.push(move f)
+    }
+    out
+}
+
+// ── Names ────────────────────────────────────────────────────────────────────
+
+priv fn is_big(w: str) -> bool { w.len() > 1 && w.byte(0) >= 'A' && w.byte(0) <= 'Z' }
+
+/// Words that open a sentence before a name without being part of it, as in "Called Nim".
+priv const OPENERS: str = " a an the and but when after before in at on if then who what where why how he she they it we i his her their our my your this that there called named met found saw buried fought bought told asked lost left took gave helped poor dear only even with from for maybe perhaps apparently turns says said "
+
+/// Names a passage uses, in order, with each of them once. Every sentence opens with a capital, so
+/// a lone word there only counts when it is in `known`, which holds lowercase words.
+pub fn names_in(passage: str, known: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in sentences(passage) {
+        let run: Vec<str> = []
+        let lone = false
+        let words: Vec<str> = line.replace("’", "'").split(" ")
+        for i in 0..=words.len() {
+            let ends = true
+            if i < words.len() {
+                let w = words[i].trim_bytes({ b => !is_word_byte(b) })
+                let own = if w.ends_with("'s") { w[0..w.len() - 2].clone() } else { w.clone() }
+                if is_big(own) && !(i == 0 && OPENERS.contains(" ${std.text.lower(own)} ")) {
+                    if i == 0 { lone = !known.contains(std.text.lower(own)) }
+                    run.push(own.clone())
+                    let raw = words[i]
+                    // A comma, a full stop or a possessive closes the name.
+                    ends = raw.ends_with(",") || raw.ends_with(".") || raw.ends_with(";") || raw.ends_with(":") || own != w
+                }
+            }
+            if ends && !run.is_empty() {
+                let name = std.text.join(run, " ")
+                if !(lone && run.len() == 1) && !out.contains(name) { out.push(move name) }
+                run.clear()
+                lone = false
+            }
+        }
+    }
+    out
+}
+
+/// How many different names a passage might hold, counting every doubtful opener.
+pub fn names_at_most(passage: str) -> u64 {
+    let all: Vec<str> = []
+    for line in sentences(passage) {
+        for w in words_of(line) { all.push(std.text.lower(w)) }
+    }
+    names_in(passage, all).len()
+}
+
+/// The name a passage gives outright, as in "his name is Pip" or "a mule named Biscuit".
+pub fn given_name(passage: str) -> Option<str> {
+    let none: Vec<str> = []
+    let low = std.text.lower(passage.replace("’", "'"))
+    for name in names_in(passage, none) {
+        for lead in ["name is ", "name's ", "name was ", "named ", "named it ", "named him ", "named her ", "called ", "called it ", "called her ", "called him ", "goes by ", "led by ", "run by ", "ruled by "] {
+            if low.contains("$lead${std.text.lower(name)}") { return .Some(name.clone()) }
+        }
+    }
+    .None
+}

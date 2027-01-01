@@ -19,7 +19,7 @@ pub fn main() -> u8 {
             let options = http.ServeOptions { config: http.Config { max_body: 33_554_432 } }
             provide { Lorebook } {
                 std.sys.Stdio.eprintln("Lorebook is open at http://127.0.0.1:$PORT")
-                std.sys.Stdio.eprintln("Your campaign is saved in $FILE. Close this window to stop.")
+                std.sys.Stdio.eprintln("Your campaigns are saved in $FILE. Close this window to stop.")
                 http.serve_with(PORT, options, |_ms: u64| -> http.TickAction { http.TickAction.Continue })?
             }
             0u8

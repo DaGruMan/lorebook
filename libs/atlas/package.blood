@@ -1,0 +1,9 @@
+/// Maps of dungeons, towns and regions, drawn from a seed.
+Package {
+    name: "atlas"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "folk" }
+    ]
+}

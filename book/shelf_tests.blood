@@ -1,0 +1,199 @@
+namespace book
+
+fn shelf() -> Shelf fails { Refusal } {
+    let s = Shelf {}
+    s.entitle(Title { name: "First" })?
+    s.entitle(Title { name: "Second" })?
+    s.add(Entry { kind: "character", name: "Tamsin", plays: ["c1"] })?
+    s.add(Entry { kind: "note", name: "Day one", session: 1, campaign: "c1", owner: "e3", body: "We found a boy under the wagon. His name is Pip." })?
+    s.add(Entry { kind: "session", name: "Session 5", session: 5, campaign: "c1", body: "They slept in the watchtower." })?
+    s.add(Entry { kind: "npc", name: "Old Marrow", campaign: "c2", body: "A witch." })?
+    s
+}
+
+fn change(mut s: Shelf, id: str, plays: Vec<str>, campaign: str) fails { Refusal } {
+    let i = s.index_of(id) ?? 0
+    let e = s.entries[i].clone()
+    e.plays = plays.clone()
+    e.campaign = campaign.clone()
+    let _ = s.update(move e)?
+}
+
+test "a character plays in two campaigns, and neither hears what happened in the other" {
+    let s = shelf()?
+    change(mut s, "e3", ["c1", "c2"], "")?
+    s.add(Entry { kind: "note", name: "Winter day one", session: 1, campaign: "c2", owner: "e3", body: "We met a girl at the well. Her name is Nim." })?
+    assert s.campaign("c1").recall("what was the kid's name").name == "Pip"
+    assert s.campaign("c2").recall("what was the kid's name").name == "Nim"
+    assert s.campaign("c1").recall("who is Nim").finds.is_empty()
+    assert !s.campaign("c2").to_markdown().contains("Pip")
+}
+
+test "a note for all of a character's campaigns goes everywhere, without a session" {
+    let s = shelf()?
+    change(mut s, "e3", ["c1", "c2"], "")?
+    s.add(Entry { kind: "note", name: "Home", session: 9, owner: "e3", body: "My sister is named Anneke." })?
+    assert s.campaign("c1").recall("what is the sister's name").name == "Anneke"
+    assert s.campaign("c2").recall("what is the sister's name").name == "Anneke"
+    assert s.campaign("c2").latest_session() == 0
+}
+
+test "what a character wrote in a campaign stays when they leave, and says who wrote it" {
+    let s = shelf()?
+    change(mut s, "e3", ["c2"], "")?
+    let old = s.campaign("c1")
+    assert old.entries.len() == 2
+    let r = old.recall("what was the kid's name")
+    assert r.name == "Pip"
+    assert r.finds[0].label.contains("by Tamsin")
+    assert s.campaign("c2").recall("what was the kid's name").name != "Pip"
+}
+
+test "a character without a campaign keeps what goes everywhere" {
+    let s = shelf()?
+    change(mut s, "e3", [], "")?
+    assert s.campaign("").entries.len() == 1
+    s.add(Entry { kind: "note", name: "Between", owner: "e3" })?
+    assert s.campaign("").entries.len() == 2
+    assert s.campaign("c1").entries.len() == 2
+}
+
+test "only a character's note can move, and a character joins a campaign once" {
+    let s = shelf()?
+    change(mut s, "e6", ["c1"], "c1")?
+    assert s.entries[3].campaign == "c2" && s.entries[3].plays.is_empty()
+    change(mut s, "e4", [], "c2")?
+    assert s.entries[1].campaign == "c2"
+    change(mut s, "e3", ["c1", "c1"], "c1")?
+    assert s.entries[0].plays == ["c1"] && s.entries[0].campaign.is_empty()
+    assert try { change(mut s, "e3", ["c9"], "")?; false } catch { Refusal.Invalid(_) => true, _ => false }
+}
+
+test "an entry needs a campaign, and a note's writer must be a character" {
+    let s = shelf()?
+    assert try { s.add(Entry { kind: "npc", name: "Nobody" })?; false } catch { Refusal.Invalid(_) => true, _ => false }
+    assert try { s.add(Entry { kind: "npc", name: "Nobody", campaign: "c9" })?; false } catch { Refusal.Invalid(_) => true, _ => false }
+    assert try { s.add(Entry { kind: "note", name: "Hm", owner: "e6" })?; false } catch { Refusal.Invalid(_) => true, _ => false }
+    assert s.entries.len() == 4
+}
+
+test "the notes of a character in the bin go with them" {
+    let s = shelf()?
+    s.entries[0].trashed = true
+    assert s.campaign("c1").recall("what was the kid's name").finds.is_empty()
+}
+
+test "a campaign from before the shelf is taken in whole, next to the others" {
+    let s = shelf()?
+    let old = Campaign { name: "Older" }
+    old.add(Entry { kind: "character", name: "Ruk" })?
+    old.add(Entry { kind: "note", name: "Stew", owner: "e1" })?
+    let at = s.take_in(old)?
+    s.check()?
+    let c = s.campaign(s.campaigns[at].id)
+    assert c.entries.len() == 2
+    assert c.entries[1].owner == c.entries[0].id
+    assert c.entries[0].plays == [s.campaigns[at].id.clone()]
+    assert s.campaign("c1").entries.len() == 3
+}
+
+test "a question is answered with its source, or not at all" {
+    let c = shelf()?.campaign("c1")
+    let r = c.recall("what was the name of the kid they ran across at the beginning of the campaign")
+    assert r.name == "Pip" && !r.unsure
+    assert r.finds[0].label == "Tamsin's notes: Day one, session 1"
+    c.entries[1].name = "Session 1"
+    assert c.source_of(1) == "Tamsin's notes: Session 1"
+    assert c.recall("what happened last session").finds[0].entry == "e5"
+    assert c.recall("what is the name of the blacksmith").name.is_empty()
+    assert c.recall("which god does Tamsin worship").unsure
+}
+
+test "a question for Claude carries the characters' notes" {
+    let p = shelf()?.campaign("c1").prompt(Ask { kind: "question", question: "Who is the kid?" })?
+    assert p.contains("Day one (note by Tamsin, session 1)")
+    assert p.contains("The party: Tamsin")
+}
+
+test "who did it is not answered with whoever comes up next" {
+    let c = Campaign {}
+    c.add(Entry { kind: "session", name: "Session 2", session: 2, body: "They burned the ledger. A letter from Captain Renn was waiting." })?
+    c.add(Entry { kind: "npc", name: "Captain Renn" })?
+    let r = c.recall("who burned the ledger")
+    assert r.finds[0].entry == "e1"
+    assert r.name == ""
+}
+
+test "the timeline puts history by year, then each session with what belongs to it" {
+    let c = Campaign {}
+    c.add(Entry { kind: "event", name: "The coronation", date: "3 Frost, 1042" })?
+    c.add(Entry { kind: "event", name: "Nobody knows when" })?
+    c.add(Entry { kind: "event", name: "The flood", date: "Year 980" })?
+    c.add(Entry { kind: "event", name: "The first bell", date: "3,000 years ago" })?
+    c.add(Entry { kind: "note", name: "My view", session: 2, owner: "e9" })?
+    c.add(Entry { kind: "event", name: "The fire", session: 2 })?
+    c.add(Entry { kind: "session", name: "Session 2", session: 2 })?
+    c.add(Entry { kind: "encounter", name: "Ambush", session: 3 })?
+    c.add(Entry { kind: "encounter", name: "Not played yet" })?
+    c.add(Entry { kind: "npc", name: "Mara", session: 7 })?
+    let t = c.timeline()
+    let names: Vec<Vec<str>> = []
+    for s in t {
+        let row: Vec<str> = []
+        for i in s.moments { row.push(c.entries[i].name.clone()) }
+        names.push(move row)
+    }
+    assert names == [["The first bell", "The flood", "The coronation", "Nobody knows when"], ["The fire", "My view"], ["Ambush"]]
+    assert t[1].session == 2 && t[1].entry == "e7"
+    assert t[2].session == 3 && t[2].entry.is_empty()
+}
+
+fn town_of_ties() -> Campaign fails { Refusal } {
+    let c = Campaign {}
+    c.add(Entry { kind: "place", name: "The Salt Crown" })?
+    c.add(Entry { kind: "faction", name: "The Lamplighters" })?
+    c.add(Entry { kind: "npc", name: "Mara Vell", status: "alive" })?
+    c.add(Entry { kind: "npc", name: "Old Tam", status: "dead" })?
+    c.add(Entry { kind: "event", name: "The fire", session: 1 })?
+    c
+}
+
+test "a rolled person is tied to the campaign, and never to the dead" {
+    let c = town_of_ties()?
+    for seed in 0..120 {
+        let p = c.meet(PersonAsk { seed })
+        assert p == c.meet(PersonAsk { seed })
+        let e = p.to_entry()
+        assert p.parts.len() == 8
+        let tie = p.parts[7].clone()
+        assert !tie.refs.is_empty() || tie.text.contains("Salt Crown")
+        for id in tie.refs { assert id != "e4" && e.body.contains(c.entries[c.index_of(id) ?? 0].name) }
+        assert !e.body.contains("{") && !e.body.contains("Old Tam")
+        check_entry(e)?
+    }
+}
+
+test "held lines survive, the place asked for is used, and an empty campaign still has people" {
+    let c = town_of_ties()?
+    let first = c.meet(PersonAsk { seed: 1 })
+    let keep: Vec<Part> = [first.parts[0].clone(), first.parts[7].clone()]
+    let next = c.meet(PersonAsk { seed: 2, keep, place: "e1", walk: "faith" })
+    assert next.name == first.name
+    assert next.parts[7].template == first.parts[7].template
+    assert folk.roles("faith").contains(next.parts[1].text)
+    assert next.parts[6].text == "The Salt Crown" && next.parts[6].why == "You chose it."
+    let alone = Campaign {}.meet(PersonAsk { seed: 3 })
+    assert alone.parts.len() == 6 && !alone.to_entry().name.is_empty()
+}
+
+test "a map is kept as a place, and only a place can have one" {
+    let s = shelf()?
+    let m = atlas.draw("dungeon", 9)
+    let e = place_of(m, atlas.recipe("dungeon", 9))
+    e.campaign = "c1"
+    let i = s.add(e.clone())?
+    assert s.entries[i].map == "dungeon1:9" && s.entries[i].body.contains("1. Way in")
+    e.map = "dungeon1:9\" onload=\"x"
+    assert try { s.add(e.clone())?; false } catch { Refusal.Invalid(_) => true, _ => false }
+    assert try { s.add(Entry { kind: "npc", name: "Atlas", campaign: "c1", map: "town1:1" })?; false } catch { Refusal.Invalid(_) => true, _ => false }
+}

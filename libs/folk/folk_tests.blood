@@ -1,0 +1,25 @@
+namespace folk
+
+test "the same seed gives the same people, and names look like names" {
+    let a = std.rand.seeded(7)
+    let b = std.rand.seeded(7)
+    let seen: Set<str> = Set.new<str>()
+    for i in 0..500 {
+        let style = STYLES[i % STYLES.len()]
+        let name = full_name(mut a, style)
+        assert name == full_name(mut b, style)
+        let _ = seen.insert(name.clone())
+        let parts = name.split(" ")
+        assert parts.len() == 2
+        for p in parts {
+            assert p.len() >= 2 && p.len() <= 18
+            assert std.text.upper(p[0..1]) == p[0..1].clone()
+            assert std.text.lower(p[1..p.len()]) == p[1..p.len()].clone()
+        }
+    }
+    assert seen.len() > 450
+}
+
+test "every walk of life has people in it" {
+    for w in WALKS { assert roles(w).len() >= 10 && !walk_title(w).is_empty() }
+}

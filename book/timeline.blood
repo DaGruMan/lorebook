@@ -1,0 +1,79 @@
+/// The campaign in order: what happened before it, then session by session.
+namespace book
+
+/// What a timeline is made of.
+priv const TIMED: Vec<str> = ["session", "event", "encounter", "note"]
+
+/// One session, or what came before the first one (`session` 0). `entry` is the session's own
+/// entry, or "" if nobody has written it up. `moments` are positions in the campaign's entries.
+@derive(Eq, Show)
+pub struct Stretch {
+    pub session: u64,
+    pub entry: str = "",
+    pub moments: Vec<u64> = [],
+}
+
+/// Events, played encounters and the characters' notes, under the session they belong to.
+/// History comes oldest first, by the year in its date, and then whatever has no date.
+pub fn Campaign.timeline(c: Campaign) -> Vec<Stretch> {
+    let out: Vec<Stretch> = []
+    for n in c.sessions() { out.push(Stretch { session: n }) }
+    for i in 0..c.entries.len() {
+        let e = c.entries[i]
+        if e.trashed || !TIMED.contains(e.kind) { continue }
+        if e.session == 0 && e.kind != "event" { continue }
+        for k in 0..out.len() {
+            if out[k].session != e.session { continue }
+            if e.kind == "session" && out[k].entry.is_empty() { out[k].entry = e.id.clone() } else { out[k].moments.push(i) }
+        }
+    }
+    for k in 0..out.len() {
+        // Sorting keeps the order they were written in where this finds no difference.
+        out[k].moments.sort_by { (a: u64, b: u64) -> Ordering =>
+            let x = c.entries[a]
+            let y = c.entries[b]
+            if x.kind != y.kind { return rank(x.kind).cmp(rank(y.kind)) }
+            if x.session > 0 { return Ordering.Equal }
+            year_of(x.date).cmp(year_of(y.date))
+        }
+    }
+    out
+}
+
+priv fn rank(kind: str) -> u64 {
+    match kind { "session" => 0, "event" => 1, "encounter" => 2, _ => 3 }
+}
+
+/// Every session number in use, in order, and 0 if there is any history.
+priv fn Campaign.sessions(c: Campaign) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for e in c.entries {
+        if e.trashed || (e.session == 0 && e.kind != "event") { continue }
+        if !TIMED.contains(e.kind) { continue }
+        if !out.contains(e.session) { out.push(e.session) }
+    }
+    out.sort_by { (a: u64, b: u64) -> Ordering => a.cmp(b) }
+    out
+}
+
+/// A number that grows with time. The last number in a date is taken for its year, and "300 years
+/// ago" counts back from now. A date without a number comes last.
+pub fn year_of(date: str) -> i64 {
+    let last: i64 = 0
+    let some = false
+    let inside = false
+    for i in 0..date.len() {
+        let b = date.byte(i)
+        if b >= '0' && b <= '9' {
+            let digit = (b - '0').to_i64()
+            last = if inside { std.num.min(last * 10 + digit, 1_000_000_000) } else { digit }
+            inside = true
+            some = true
+        } else if b != ',' || !inside || i + 1 == date.len() || date.byte(i + 1) < '0' || date.byte(i + 1) > '9' {
+            inside = false
+        }
+    }
+    if !some { return 2_000_000_000 }
+    let low = std.text.lower(date)
+    if low.contains(" ago") || low.contains(" before") || low.contains(" bc") || low.starts_with("-") { -last } else { last }
+}

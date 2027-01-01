@@ -1,0 +1,47 @@
+namespace atlas
+
+test "the same recipe gives the same map, and another seed gives another" {
+    for kind in KINDS {
+        let a = draw(kind, 5)
+        let b = from_recipe(recipe(kind, 5)) ?? Map { kind: "", name: "", about: "" }
+        assert a == b
+        assert a.to_svg("x") != draw(kind, 6).to_svg("x")
+    }
+}
+
+test "only a recipe is a recipe" {
+    assert is_recipe("town1:42")
+    for bad in ["", "town:42", "town1:", "town1:x", "castle1:4", "town2:4", "town1:4\"/><script>"] {
+        assert !is_recipe(bad)
+        assert from_recipe(bad) is .None
+    }
+}
+
+test "every map is complete, and its words stay on the paper" {
+    for kind in KINDS {
+        for seed in 0..40 {
+            let m = draw(kind, seed)
+            assert !m.name.is_empty() && m.shapes.len() > 5
+            let fewest: u64 = if kind == "region" { 3 } else if kind == "town" { 6 } else { 5 }
+            assert m.spots.len() >= fewest
+            for l in m.labels { assert l.x > 0 && l.x < WIDTH && l.y > 0 && l.y < HEIGHT }
+            if kind != "region" {
+                for i in 0..m.spots.len() { assert m.spots[i].number == i + 1 }
+                assert m.labels.len() == m.spots.len()
+            }
+        }
+    }
+}
+
+/// Saved maps are kept as recipes. If this fails, maps in people's notebooks have changed: either
+/// undo what changed them, or raise EDITION and keep the old way of drawing for old recipes.
+test "maps come out as they always have" {
+    let marks: Vec<u64> = []
+    for kind in KINDS {
+        let sum: u64 = 7
+        let svg = draw(kind, 2027).to_svg("")
+        for i in 0..svg.len() { sum = (sum * 31 + svg.byte(i).to_u64()) % 1_000_000_007 }
+        marks.push(sum)
+    }
+    assert marks == [436707981, 19074756, 762323694]
+}

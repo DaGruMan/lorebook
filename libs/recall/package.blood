@@ -1,0 +1,6 @@
+/// Finds the passage in a pile of notes that answers a question. No AI and no network.
+Package {
+    name: "recall"
+    src: "."
+    caps: []
+}

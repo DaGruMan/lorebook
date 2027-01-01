@@ -110,13 +110,15 @@ priv fn pool_of(c: Campaign, kinds: Vec<str>, skip: Vec<u64>) -> Vec<u64> {
         if c.entries[i].trashed || !kinds.contains(c.entries[i].kind) || skip.contains(i) { continue }
         let status = c.entries[i].status
         if status == "dead" || status == "resolved" || status == "planned" { continue }
+        // A note only calls back to something that happened if it is from a session.
+        if c.entries[i].kind == "note" && c.entries[i].session == 0 { continue }
         out.push(i)
     }
     out
 }
 
-priv fn kept(ask: ForgeAsk, slot: str) -> Option<Part> {
-    for p in ask.keep {
+priv fn kept(keep: Vec<Part>, slot: str) -> Option<Part> {
+    for p in keep {
         if p.slot == slot { return .Some(p.clone()) }
     }
     .None
@@ -171,14 +173,14 @@ priv fn Fill.pairs(f: Fill) -> Vec<(str, str)> {
     ]
 }
 
-priv fn Fill.can(f: Fill, template: str) -> bool {
+fn Fill.can(f: Fill, template: str) -> bool {
     for p in f.pairs() {
         if p.1.is_empty() && template.contains(p.0) { return false }
     }
     true
 }
 
-priv fn Fill.render(f: Fill, template: str) -> str {
+fn Fill.render(f: Fill, template: str) -> str {
     let out = template.clone()
     for p in f.pairs() { out = out.replace(p.0, p.1) }
     if out.is_empty() { return out }
@@ -274,7 +276,7 @@ pub fn Campaign.forge(c: Campaign, ask: ForgeAsk) -> Encounter {
     let mood = if MOODS.contains(ask.mood) { ask.mood.clone() } else { MOODS[rng.below(MOODS.len())].clone() }
 
     // Where: asked for, held, or rolled from the places that matter most just now.
-    let held_where = kept(ask, "where")
+    let held_where = kept(ask.keep, "where")
     let place: Option<u64> = c.index_of(ask.place)
     if place is .Some(i) {
         if c.entries[i].kind != "place" || c.entries[i].trashed { place = .None }
@@ -292,7 +294,7 @@ pub fn Campaign.forge(c: Campaign, ask: ForgeAsk) -> Encounter {
     }
 
     // Who: a living person if there is one, else a faction.
-    let held_who = kept(ask, "who")
+    let held_who = kept(ask.keep, "who")
     let who = kept_entry(c, held_who, ["npc", "faction"])
     if who is .None && !(held_who is .Some(_)) {
         who = pick_weighted(mut rng, pool_of(c, ["npc"], nothing), near.score)
@@ -309,10 +311,10 @@ pub fn Campaign.forge(c: Campaign, ask: ForgeAsk) -> Encounter {
     }
 
     // Echo: something that already happened, closest to this person and place.
-    let past = kept_entry(c, kept(ask, "echo"), ["event", "session", "encounter", "lore"])
+    let past = kept_entry(c, kept(ask.keep, "echo"), ["event", "session", "encounter", "note", "lore"])
     let by_who = relevance(c, links, who)
     if past is .None {
-        let pool = pool_of(c, ["event", "session", "encounter"], nothing)
+        let pool = pool_of(c, ["event", "session", "encounter", "note"], nothing)
         if pool.is_empty() { pool = pool_of(c, ["lore"], nothing) }
         let both: Vec<u64> = []
         for i in 0..c.entries.len() { both.push(near.score[i] + by_who.score[i]) }
@@ -332,11 +334,11 @@ pub fn Campaign.forge(c: Campaign, ask: ForgeAsk) -> Encounter {
     let taken: Vec<u64> = []
     if who is .Some(i) { taken.push(i) }
     if place is .Some(i) { taken.push(i) }
-    let held_twist = kept(ask, "twist")
+    let held_twist = kept(ask.keep, "twist")
     let other = kept_entry(c, held_twist, ["npc"])
     if other is .Some(i) && taken.contains(i) { other = .None }
     if other is .None { other = pick_weighted(mut rng, pool_of(c, ["npc"], taken), by_who.score) }
-    let held_leads = kept(ask, "leads")
+    let held_leads = kept(ask.keep, "leads")
     let thread = kept_entry(c, held_leads, ["thread"])
     if thread is .None { thread = pick_weighted(mut rng, pool_of(c, ["thread"], taken), near.score) }
     let elsewhere = kept_entry(c, held_leads, ["place"])
@@ -351,7 +353,7 @@ pub fn Campaign.forge(c: Campaign, ask: ForgeAsk) -> Encounter {
     if thread is .Some(i) { f.thread = c.entries[i].name.clone() }
     if elsewhere is .Some(i) { f.elsewhere = c.entries[i].name.clone() }
 
-    let trouble = choose_phrase(mut rng, kept(ask, "trouble"), troubles(mood), f)
+    let trouble = choose_phrase(mut rng, kept(ask.keep, "trouble"), troubles(mood), f)
     let twist = choose_phrase(mut rng, held_twist, TWISTS, f)
     let leads = choose_phrase(mut rng, held_leads, LEADS, f)
     let twist_refs: Vec<str> = []
@@ -383,6 +385,14 @@ pub fn slot_title(slot: str) -> str {
         "echo" => "What came before",
         "trouble" => "The trouble",
         "twist" => "The twist",
+        "name" => "Name",
+        "role" => "Who they are",
+        "look" => "You notice",
+        "manner" => "How they act",
+        "want" => "What they want",
+        "secret" => "Their secret",
+        "haunt" => "Where to find them",
+        "tie" => "Tie to the campaign",
         _ => "Where it leads",
     }
 }

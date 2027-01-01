@@ -7,6 +7,10 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
     v.div(class: "app") { v =>
         v.attr("data-view", view)
         draw_mast(s, mut v)
+        if s.home {
+            draw_home(s, mut v)
+            return
+        }
         v.nav(class: "views", label: "Panels") { v =>
             draw_tab(s.panel == Panel.List, "go-list", "Notebook", .List, mut v)
             draw_tab(s.panel == Panel.Write, "go-write", "Write", .Write, mut v)
@@ -31,15 +35,108 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
 }
 
 priv fn draw_mast(s: State, mut v: web.View<Msg>) {
-    let name = if s.phase != Phase.Open { "Lorebook" } else if s.campaign.name.is_empty() { "Name your campaign" } else { s.campaign.name }
     v.header(class: "mast") { v =>
-        v.button_with("about-open", .AskAbout, class: "title", title: "Name, party and tone") { v =>
-            v.span(class: "campaign") { v => v.text(name) }
-            v.span(class: "pencil", decorative: true) { v => v.text("✎") }
+        if s.home {
+            v.h1(class: "title") { v => v.text("Lorebook") }
+        } else {
+            v.button("go-home", "‹ All", .Home, class: "link all", title: "All campaigns and characters")
+            if s.here.is_empty() {
+                v.h1(class: "title") { v => v.span(class: "campaign") { v => v.text("Not in a campaign") } }
+            } else {
+                v.button_with("about-open", .AskTitle(s.here.clone()), class: "title", title: "Name, party and tone") { v =>
+                    v.span(class: "campaign") { v => v.text(s.shelf.title_of(s.here)) }
+                    v.span(class: "pencil", decorative: true) { v => v.text("✎") }
+                }
+            }
         }
         v.p(id: "saved", class: if s.saved.bad { "saved bad" } else { "saved" }, role: "status") { v => v.text(s.saved.text) }
-        v.button("files-open", "Files", .AskFiles, class: "btn quiet")
+        if s.home && s.phase == Phase.Open { v.button("files-open", "Files", .AskFiles, class: "btn quiet") }
     }
+}
+
+// ── All campaigns and characters ─────────────────────────────────────────────
+
+priv fn draw_home(s: State, mut v: web.View<Msg>) {
+    v.main(class: "home scroll", key: "home") { v =>
+        match s.phase {
+            .Loading => { draw_empty("Opening the notebook…", "", mut v); return },
+            .Broken => { draw_empty("The notebook didn't open", s.trouble, mut v); return },
+            .Open => (),
+        }
+        v.div(class: "home-head") { v =>
+            v.h2 { v => v.text("Campaigns") }
+            v.button("new-campaign", "New campaign", .AskTitle(""), class: "btn gold")
+        }
+        let away: u64 = 0
+        let open: u64 = 0
+        v.div(class: "cards", key: "campaigns") { v =>
+            for t in s.shelf.campaigns {
+                if t.away { away += 1; continue }
+                open += 1
+                v.button_with(t.id, .Enter(t.id.clone()), class: "card") { v =>
+                    v.el("b") { v => v.text(s.shelf.title_of(t.id)) }
+                    v.small { v => v.text(sum_up(s, t.id)) }
+                }
+            }
+        }
+        if open == 0 {
+            v.p { v => v.text("Start with a campaign, then add its characters and the notes you have. Or look at one that's already going.") }
+            v.button("sample", "Look around a sample campaign", .LookAround, class: "btn quiet")
+        }
+        v.div(class: "home-head") { v =>
+            v.h2 { v => v.text("Characters") }
+            v.button("new-character", "New character", .AskNew("character", ""), class: "btn gold")
+        }
+        let any = false
+        v.div(class: "cards", key: "characters") { v =>
+            for e in s.shelf.entries {
+                if e.kind != "character" || e.trashed { continue }
+                any = true
+                v.button_with(e.id, .Open(e.id.clone()), class: "card") { v =>
+                    v.el("b") { v => v.text(e.name) }
+                    if !e.summary.is_empty() { v.span { v => v.text(e.summary) } }
+                    v.small { v => v.text(if e.plays.is_empty() { "Not in a campaign" } else { "In ${titles(s, e.plays)}" }) }
+                }
+            }
+        }
+        if !any { v.p(class: "note") { v => v.text("A character keeps their own notes, and can play in more than one campaign.") } }
+        if away > 0 {
+            v.h2 { v => v.text("Put away") }
+            v.div(key: "away") { v =>
+                for t in s.shelf.campaigns {
+                    if !t.away { continue }
+                    v.div(class: "away", key: t.id) { v =>
+                        v.span { v => v.text(s.shelf.title_of(t.id)) }
+                        v.button("back", "Bring back", .PutAway(t.id.clone()), class: "link")
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn titles(s: State, ids: Vec<str>) -> str {
+    let names: Vec<str> = []
+    for id in ids { names.push(s.shelf.title_of(id)) }
+    std.text.join(names, ", ")
+}
+
+priv fn counted(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
+
+priv fn sum_up(s: State, id: str) -> str {
+    let sessions: u64 = 0
+    let others: u64 = 0
+    let party: Vec<str> = []
+    for e in s.shelf.entries {
+        if e.trashed || !(e.campaign == id || e.plays.contains(id)) { continue }
+        match e.kind {
+            "session" => sessions += 1,
+            "character" => party.push(e.name.clone()),
+            _ => others += 1,
+        }
+    }
+    let out = "${counted(sessions, "session", "sessions")}, ${counted(others, "other entry", "other entries")}"
+    if party.is_empty() { out } else { "$out. With ${std.text.join(party, ", ")}." }
 }
 
 priv fn draw_tab(on: bool, key: str, label: str, to: Panel, mut v: web.View<Msg>) {
@@ -63,6 +160,9 @@ priv fn draw_list(s: State, mut v: web.View<Msg>) {
         v.field("search", "Search everything", s.search, kind: .Search, placeholder: "Search everything") { move t => .Search(t) }
         v.button("new-open", "New", .AskNew("", ""), class: "btn gold")
     }
+    if !s.here.is_empty() {
+        v.button("go-timeline", "Timeline", .Timeline, class: if s.timeline { "item to-timeline on" } else { "item to-timeline" })
+    }
     v.div(class: "scroll", key: "entries") { v =>
         let wanted = std.text.lower(s.search.trim())
         let shown = false
@@ -70,12 +170,12 @@ priv fn draw_list(s: State, mut v: web.View<Msg>) {
             let rows = rows_of(s, kind, wanted)
             if rows.is_empty() { continue }
             shown = true
-            draw_group(s, kind, book.kind_title(kind), rows, !wanted.is_empty(), mut v)
+            draw_group(s, kind, book.kind_title(kind), rows, wanted, mut v)
         }
         let binned = rows_of(s, "bin", wanted)
         if !binned.is_empty() {
             shown = true
-            draw_group(s, "bin", "Bin", binned, !wanted.is_empty(), mut v)
+            draw_group(s, "bin", "Bin", binned, wanted, mut v)
         }
         if !shown && s.phase == Phase.Open {
             v.p(class: "note") { v =>
@@ -91,14 +191,38 @@ priv fn matches(e: book.Entry, wanted: str) -> bool {
         || std.text.lower(e.summary).contains(wanted) || std.text.lower(e.body).contains(wanted)
 }
 
-/// The entries of one kind that a search leaves, or those in the bin. Sessions come newest first,
+/// What a character wrote that shows up in the open campaign, newest session first.
+priv fn notes_by(s: State, writer: str, wanted: str) -> Vec<u64> {
+    let rows = all_by(s, writer, wanted)
+    rows.retain({ i => s.shelf.holds(s.here, s.shelf.entries[i]) })
+    rows
+}
+
+priv fn all_by(s: State, writer: str, wanted: str) -> Vec<u64> {
+    let rows: Vec<u64> = []
+    let all = s.shelf.entries
+    for i in 0..all.len() {
+        if all[i].owner == writer && !all[i].trashed && matches(all[i], wanted) { rows.push(i) }
+    }
+    rows.sort_by { (a: u64, b: u64) -> Ordering => all[b].session.cmp(all[a].session) }
+    rows
+}
+
+/// The open campaign's entries of one kind that a search leaves, or those in the bin. A
+/// character stays if one of their notes does. A character's notes are listed under them, unless
+/// they have left and only the notes are still here. Sessions come newest first,
 /// events and encounters in the order they were written, and the rest by name.
 priv fn rows_of(s: State, kind: str, wanted: str) -> Vec<u64> {
     let rows: Vec<u64> = []
-    let all = s.campaign.entries
+    let all = s.shelf.entries
     for i in 0..all.len() {
         let here = if kind == "bin" { all[i].trashed } else { !all[i].trashed && all[i].kind == kind }
-        if here && matches(all[i], wanted) { rows.push(i) }
+        if !here || !s.shelf.holds(s.here, all[i]) { continue }
+        if kind == "note" && s.shelf.index_of(all[i].owner) is .Some(w) {
+            if s.shelf.holds(s.here, all[w]) { continue }
+        }
+        let fits = matches(all[i], wanted) || (kind == "character" && !notes_by(s, all[i].id, wanted).is_empty())
+        if fits { rows.push(i) }
     }
     match kind {
         "session" => rows.sort_by { (a: u64, b: u64) -> Ordering => all[b].session.cmp(all[a].session) },
@@ -108,7 +232,8 @@ priv fn rows_of(s: State, kind: str, wanted: str) -> Vec<u64> {
     rows
 }
 
-priv fn draw_group(s: State, kind: str, title: str, rows: Vec<u64>, searching: bool, mut v: web.View<Msg>) {
+priv fn draw_group(s: State, kind: str, title: str, rows: Vec<u64>, wanted: str, mut v: web.View<Msg>) {
+    let searching = !wanted.is_empty()
     let open = searching || !s.folded.contains(kind)
     v.div(key: kind) { v =>
         v.button_with("fold", .Fold(kind.clone()), class: "group") { v =>
@@ -117,14 +242,22 @@ priv fn draw_group(s: State, kind: str, title: str, rows: Vec<u64>, searching: b
             v.span { v => v.text("${rows.len()}") }
         }
         if open {
-            for i in rows { draw_row(s, s.campaign.entries[i], mut v) }
+            for i in rows {
+                let e = s.shelf.entries[i]
+                draw_row(s, e, false, mut v)
+                if e.kind != "character" || kind == "bin" { continue }
+                // Their notes show while one of them, or the character, is open.
+                let near = s.current == e.id || (s.open_at() is .Some(o) && s.shelf.entries[o].owner == e.id)
+                if !near && !searching { continue }
+                for n in notes_by(s, e.id, wanted) { draw_row(s, s.shelf.entries[n], true, mut v) }
+            }
         }
     }
 }
 
-priv fn draw_row(s: State, e: book.Entry, mut v: web.View<Msg>) {
+priv fn draw_row(s: State, e: book.Entry, under: bool, mut v: web.View<Msg>) {
     let over = e.status == "dead" || e.status == "resolved"
-    let class = if e.id == s.current { if over { "item on gone" } else { "item on" } } else if over { "item gone" } else { "item" }
+    let class = "item${if e.id == s.current && !s.timeline { " on" } else { "" }}${if over { " gone" } else { "" }}${if under { " under" } else { "" }}"
     v.button_with(e.id, .Open(e.id.clone()), class: class) { v =>
         v.text(e.name)
         if !e.summary.is_empty() { v.small { v => v.text(e.summary) } }
@@ -138,8 +271,10 @@ priv fn draw_write(s: State, mut v: web.View<Msg>) {
         .Loading => draw_empty("Opening the notebook…", "", mut v),
         .Broken => draw_empty("The notebook didn't open", s.trouble, mut v),
         .Open => {
-            if s.open_at() is .Some(i) {
-                draw_editor(s.campaign.entries[i], mut v)
+            if s.timeline {
+                draw_timeline(s, mut v)
+            } else if s.open_at() is .Some(i) {
+                draw_editor(s, s.shelf.entries[i], mut v)
             } else if s.is_empty() {
                 draw_welcome(mut v)
             } else {
@@ -159,10 +294,10 @@ priv fn draw_empty(title: str, text: str, mut v: web.View<Msg>) {
 priv fn draw_welcome(mut v: web.View<Msg>) {
     v.div(class: "empty scroll", key: "welcome") { v =>
         v.h2 { v => v.text("An empty notebook") }
-        v.p { v => v.text("Start with what you know: a place the party has been, someone they met there, and a few lines about your last session. Names link themselves as you write.") }
+        v.p { v => v.text("Start with what you know: who the characters are, and a few lines about your last session. Names link themselves as you write, and you can ask about anything you've written.") }
         v.div(class: "row") { v =>
-            v.button("own", "Add a place", .AskNew("place", ""), class: "btn gold")
-            v.button("sample", "Look around a sample campaign", .LookAround, class: "btn quiet")
+            v.button("own", "Add a character", .AskNew("character", ""), class: "btn gold")
+            v.button("first", "Write up a session", .AskNew("session", ""), class: "btn quiet")
         }
     }
 }
@@ -172,11 +307,18 @@ priv fn upper_first(t: str) -> str {
 }
 
 /// Keyed by entry, so that the cursor, the scroll position and undo start afresh with each one.
-priv fn draw_editor(e: book.Entry, mut v: web.View<Msg>) {
+priv fn draw_editor(s: State, e: book.Entry, mut v: web.View<Msg>) {
     let choices = book.statuses(e.kind)
     v.div(key: e.id, id: "editor", class: "scroll") { v =>
         v.div(class: "editor-top") { v =>
-            v.span(class: "kind") { v => v.text(book.kind_name(e.kind)) }
+            if s.shelf.index_of(e.owner) is .Some(w) {
+                v.button("writer", "${s.shelf.entries[w].name}'s note", .Open(e.owner.clone()), class: "kind link")
+            } else {
+                v.span(class: "kind") { v => v.text(book.kind_name(e.kind)) }
+            }
+            if (e.kind == "session" || e.kind == "event") && !s.here.is_empty() {
+                v.button("see-timeline", "See it on the timeline", .Timeline, class: "link")
+            }
             v.button("bin", if e.trashed { "Take out of the bin" } else { "Put in the bin" }, .Bin, class: "link")
         }
         v.field("f-name", "Name", e.name, class: "name", autocomplete: "off", attrs: [("maxlength", "200")]) { move t => .Edit(.Name, t) }
@@ -197,22 +339,106 @@ priv fn draw_editor(e: book.Entry, mut v: web.View<Msg>) {
                     }
                 }
             }
+            // A note that goes everywhere has no session: each campaign counts its own.
+            if e.kind == "character" || e.campaign.is_empty() { return }
             v.label(class: "small") { v =>
                 v.text("Session ")
                 let n = if e.session == 0 { "" } else { "${e.session}" }
                 v.field("f-session", "", n, kind: .Number, inputmode: "numeric", attrs: [("min", "0"), ("max", "9999")]) { move t => .Edit(.Session, t) }
             }
         }
+        if e.kind == "session" || e.kind == "event" || e.kind == "encounter" {
+            v.label(key: "date") { v =>
+                v.text("Date in the world ")
+                v.field("f-date", "", e.date, autocomplete: "off", placeholder: if e.kind == "event" { "12 Harvest, 1042, or 300 years ago" } else { "12 Harvest, 1042" }, attrs: [("maxlength", "200")]) { move t => .Edit(.Date, t) }
+            }
+        }
+        if s.shelf.index_of(e.owner) is .Some(w) {
+            v.label(key: "belongs") { v =>
+                v.text("Belongs to ")
+                v.select(key: "f-campaign") { v =>
+                    v.on_change { move t => .Edit(.Campaign, t) }
+                    draw_places(s, s.shelf.entries[w], e.campaign, mut v)
+                }
+            }
+        }
+        if e.kind == "character" {
+            v.el("fieldset", key: "plays", class: "plays") { v =>
+                v.el("legend") { v => v.text("Plays in") }
+                for t in s.shelf.campaigns {
+                    let on = e.plays.contains(t.id)
+                    if t.away && !on { continue }
+                    v.label(key: t.id) { v =>
+                        v.checkbox("join", "", on) { on => .Join(t.id.clone(), on) }
+                        v.text(s.shelf.title_of(t.id))
+                    }
+                }
+                if s.shelf.campaigns.is_empty() { v.p(class: "note") { v => v.text("There are no campaigns yet.") } }
+            }
+            v.label(key: "player") { v =>
+                v.text("Played by ")
+                v.field("f-player", "", e.player, autocomplete: "off") { move t => .Edit(.Player, t) }
+            }
+        }
         v.label { v =>
             v.text("In one line ")
             v.field("f-summary", "", e.summary, autocomplete: "off", attrs: [("id", "f-summary")]) { move t => .Edit(.Summary, t) }
         }
+        if s.shown is .Some(d) && d.recipe == e.map {
+            v.div(key: "map-box", class: "map-box") { v =>
+                draw_map(d, mut v)
+                v.button("drop-map", "Take the map off this page", .DropMap, class: "link")
+            }
+        }
+        if e.kind == "character" { draw_notes(s, e, mut v) }
         v.label(class: "grow") { v =>
-            v.text("Notes ")
+            v.text(if e.kind != "character" { "Notes " } else if e.plays.len() > 1 { "About them, in all their campaigns " } else { "About them " })
             v.field("f-body", "", e.body, kind: .Area, attrs: [("spellcheck", "true")],
                 placeholder: "Write freely. When you use the name of anyone or anywhere in the notebook, the link makes itself.",
             ) { move t => .Edit(.Body, t) }
         }
+    }
+}
+
+/// The campaigns a character's note can belong to, `at` included even if they have left it.
+priv fn draw_places(s: State, writer: book.Entry, at: str, mut v: web.View<Msg>) {
+    for t in s.shelf.campaigns {
+        if t.id == at || writer.plays.contains(t.id) { v.option(t.id, s.shelf.title_of(t.id), t.id == at) }
+    }
+    v.option("", "All their campaigns", at.is_empty())
+}
+
+/// The notes a character has written, and where to write another. The open campaign's come
+/// first, then those that go everywhere, then the other campaigns'.
+priv fn draw_notes(s: State, e: book.Entry, mut v: web.View<Msg>) {
+    let none = ""
+    let rows = all_by(s, e.id, none)
+    let places: Vec<str> = [s.here.clone()]
+    if !s.here.is_empty() { places.push("") }
+    for t in s.shelf.campaigns { if t.id != s.here { places.push(t.id.clone()) } }
+    v.div(class: "their-notes", key: "their-notes") { v =>
+        v.div(class: "home-head") { v =>
+            v.h3 { v => v.text("${e.name}'s notes") }
+            v.button("add-note", "Add a note", .AskNote(e.id.clone()), class: "btn")
+        }
+        for place in places {
+            let some = false
+            for i in rows { if s.shelf.entries[i].campaign == place { some = true } }
+            if !some { continue }
+            let key = "in-$place"
+            v.div(key: key) { v =>
+                v.p(class: "place") { v => v.text(if place.is_empty() { "All their campaigns" } else { s.shelf.title_of(place) }) }
+                for i in rows {
+                    let n = s.shelf.entries[i]
+                    if n.campaign != place { continue }
+                    v.button_with(n.id, .Open(n.id.clone()), class: "ref") { v =>
+                        v.text(n.name)
+                        v.small { v => v.text(if n.summary.is_empty() { book.clip(n.body, 110) } else { n.summary.clone() }) }
+                    }
+                }
+            }
+        }
+        if rows.is_empty() { v.p(class: "note") { v => v.text("Nothing yet. A note can belong to one campaign, or go with them to all of theirs.") } }
     }
 }
 
@@ -221,17 +447,35 @@ priv fn draw_editor(e: book.Entry, mut v: web.View<Msg>) {
 priv fn draw_new(s: State, mut v: web.View<Msg>) {
     v.el("dialog", key: box_key(.New), label: "New entry") { v =>
         v.form("new", "", { move _f => .Create }) { v =>
-            v.h2 { v => v.text("New entry") }
-            v.label { v =>
-                v.text("What is it? ")
-                v.select(key: "new-kind") { v =>
-                    v.on_change { move t => .NewKind(t) }
-                    for k in book.KINDS { v.option(k, book.kind_name(k), k == s.new_kind) }
+            let writer = s.shelf.index_of(s.new_owner)
+            let only = s.home || s.here.is_empty()
+            v.h2 { v =>
+                v.text(match writer {
+                    .Some(w) => "A note by ${s.shelf.entries[w].name}",
+                    .None => if only { "New character" } else { "New entry" },
+                })
+            }
+            if writer is .None && !only {
+                v.label { v =>
+                    v.text("What is it? ")
+                    v.select(key: "new-kind") { v =>
+                        v.on_change { move t => .NewKind(t) }
+                        for k in book.KINDS { v.option(k, book.kind_name(k), k == s.new_kind) }
+                    }
                 }
             }
             v.label { v =>
                 v.text("Name ")
                 v.field("new-name", "", s.new_name, autocomplete: "off", attrs: [("id", "new-name"), ("maxlength", "200")]) { move t => .NewName(t) }
+            }
+            if writer is .Some(w) && !s.shelf.entries[w].plays.is_empty() {
+                v.label { v =>
+                    v.text("Belongs to ")
+                    v.select(key: "new-place") { v =>
+                        v.on_change { move t => .NewPlace(t) }
+                        draw_places(s, s.shelf.entries[w], s.new_place, mut v)
+                    }
+                }
             }
             draw_problem(s.new_note, mut v)
             draw_ends("Add it", .New, mut v)
@@ -241,11 +485,11 @@ priv fn draw_new(s: State, mut v: web.View<Msg>) {
 
 priv fn draw_about(s: State, mut v: web.View<Msg>) {
     v.el("dialog", key: box_key(.About), label: "The campaign") { v =>
-        v.form("about", "", { move _f => .SaveAbout }) { v =>
-            v.h2 { v => v.text("The campaign") }
+        v.form("about", "", { move _f => .SaveTitle }) { v =>
+            v.h2 { v => v.text(if s.about.id.is_empty() { "New campaign" } else { "The campaign" }) }
             v.label { v =>
                 v.text("Name ")
-                v.field("a-name", "", s.about.name, autocomplete: "off") { move t => .About(.Name, t) }
+                v.field("a-name", "", s.about.name, autocomplete: "off", attrs: [("id", "a-name"), ("maxlength", "200")]) { move t => .About(.Name, t) }
             }
             v.label { v =>
                 v.text("The party ")
@@ -257,7 +501,10 @@ priv fn draw_about(s: State, mut v: web.View<Msg>) {
             }
             v.p(class: "note") { v => v.text("The party and tone are only used in what you send to Claude.") }
             draw_problem(s.about_note, mut v)
-            draw_ends("Save", .About, mut v)
+            draw_ends(if s.about.id.is_empty() { "Start it" } else { "Save" }, .About, mut v)
+            if !s.about.id.is_empty() {
+                v.button("put-away", "Put this campaign away", .PutAway(s.about.id.clone()), class: "link", title: "Keeps everything. You can bring it back.")
+            }
         }
     }
 }
@@ -266,21 +513,23 @@ priv fn draw_files(s: State, mut v: web.View<Msg>) {
     v.el("dialog", key: box_key(.Files), label: "Files") { v =>
         v.h2 { v => v.text("Files") }
         v.p { v =>
-            v.text("Your campaign is one readable file, ")
-            v.code { v => v.text("data/campaign.json") }
+            v.text("Everything is in one readable file, ")
+            v.code { v => v.text("data/lorebook.json") }
             v.text(". A copy is kept for each day you make changes.")
         }
         v.div(class: "stack") { v =>
-            v.link("/api/export.md", class: "btn") { v =>
-                v.attr("download", "")
-                v.text("Download to read (.md)")
+            for t in s.shelf.campaigns {
+                v.link("/api/export/${t.id}", class: "btn", key: t.id) { v =>
+                    v.attr("download", "")
+                    v.text("${s.shelf.title_of(t.id)}, to read (.md)")
+                }
             }
             v.link("/api/export.json", class: "btn") { v =>
                 v.attr("download", "")
-                v.text("Download a full copy (.json)")
+                v.text("A copy of everything (.json)")
             }
             v.label(class: "btn file") { v =>
-                v.text("Replace this campaign from a copy")
+                v.text("Put back a copy")
                 v.el("input", id: PICKER) { v =>
                     v.attr("type", "file")
                     v.attr("accept", ".json,application/json")
