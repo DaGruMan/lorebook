@@ -39,3 +39,11 @@ test "names stop where the name stops" {
     assert names_in("Silver lantern and a rope.", []).is_empty()
     assert names_in("Pip ran.", ["pip"]) == ["Pip"]
 }
+
+test "a doubled last letter is only dropped when it is a whole letter" {
+    // Both of these end in two equal bytes inside one letter.
+    for w in ["倀倀", "ab倀"] { assert stem(w) == w }
+    assert stem("running") == stem("run")
+    let last = search([Doc { about: "Session 1", text: "They met 倀倀 at the gate." }], read("who is 倀倀?"), 3)
+    assert last.len() == 1
+}

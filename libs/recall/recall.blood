@@ -81,7 +81,8 @@ pub fn stem(word: str) -> str {
     else if w.len() > 4 && w.ends_with("ied") { return without(w, "ied", "y") }
     else if w.len() > 4 && w.ends_with("ed") { w = without(w, "ed", "") }
     let n = w.len()
-    if n > 3 && w.byte(n - 1) == w.byte(n - 2) && w.byte(n - 1) != 'l' && w.byte(n - 1) != 's' { w = w[0..n - 1].clone() }
+    // Plain letters only: the last two bytes of a letter such as 倀 are the same too.
+    if n > 3 && w.byte(n - 1) < 128 && w.byte(n - 1) == w.byte(n - 2) && w.byte(n - 1) != 'l' && w.byte(n - 1) != 's' { w = w[0..n - 1].clone() }
     if w.len() > 3 && w.ends_with("e") { w = without(w, "e", "") }
     w
 }
