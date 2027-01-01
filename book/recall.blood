@@ -64,6 +64,7 @@ pub fn Campaign.recall(c: Campaign, question: str) -> Reply {
         if c.index_of(e.owner) is .Some(w) { about.push(" ${c.entries[w].name}") }
         let text = "${e.summary}\n${e.body}"
         if !e.player.is_empty() { text.push("\nPlayed by ${e.player}.") }
+        if !e.date.is_empty() { text.push("\n${e.name}: ${e.date}.") }
         docs.push(recall.Doc { about: move about, text: move text, from: spans[i].0, to: spans[i].1, dated: e.session > 0 })
         at.push(i)
     }

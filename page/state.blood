@@ -62,6 +62,8 @@ pub struct State {
     pub side: Side
     pub search: str
     pub folded: Vec<str>
+    /// Showing the timeline where the open entry would be.
+    pub timeline: bool
 
     pub saves: drafts.Queue
     pub saved: Note
@@ -75,6 +77,8 @@ pub struct State {
     pub new_owner: str
     /// The campaign that note will belong to, or "" for all of the character's.
     pub new_place: str
+    /// The session an event is being added to from the timeline, or 0.
+    pub new_session: u64
     pub new_note: str
     pub about: book.Title
     pub about_note: str
@@ -99,9 +103,9 @@ pub struct State {
 pub fn blank(move _p: ()) -> State {
     State {
         phase: .Loading, trouble: "", shelf: book.Shelf {}, here: "", home: true, before: "", campaign: book.Campaign {}, links: [], strangers: [], claude: false,
-        current: "", panel: .Write, side: .Ask, search: "", folded: [],
+        current: "", panel: .Write, side: .Ask, search: "", folded: [], timeline: false,
         saves: drafts.Queue.new(), saved: Note {}, rescued: [], waiting: [],
-        new_kind: "npc", new_name: "", new_owner: "", new_place: "", new_note: "", about: book.Title {}, about_note: "", files_note: "",
+        new_kind: "npc", new_name: "", new_owner: "", new_place: "", new_session: 0, new_note: "", about: book.Title {}, about_note: "", files_note: "",
         place: "", mood: "any", encounter: .None, held: [], extra: "", story: .None, forge_note: Note {}, seed: 1,
         question: "", found: .None, ask_note: Note {}, asking: .None, answers: [],
     }
@@ -109,7 +113,7 @@ pub fn blank(move _p: ()) -> State {
 
 /// The parts of an entry that can be typed into.
 @derive(Copy, Eq, Show)
-pub enum Field { Name, Aka, Summary, Body, Status, Session, Player, Campaign }
+pub enum Field { Name, Aka, Summary, Body, Status, Session, Player, Campaign, Date }
 
 @derive(Copy, Eq, Show)
 pub enum Box { New, About, Files }
@@ -135,12 +139,15 @@ pub enum Msg {
     Search(str)
     Fold(str)
     Open(str)
+    Timeline
     Close(Box)
     // Writing
     Edit(Field, str)
     Bin
     AskNew(str, str)
     AskNote(str)
+    /// Add an event to this session, or to what came before the first.
+    AskEvent(u64)
     NewPlace(str)
     /// Puts the open character in a campaign, or takes them out.
     Join(str, bool)

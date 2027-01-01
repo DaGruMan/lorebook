@@ -18,6 +18,7 @@ priv fn about(c: Campaign, e: Entry) -> str {
     if c.index_of(e.owner) is .Some(w) { out.push(" by ${c.entries[w].name}") }
     if !e.status.is_empty() { out.push(", ${e.status}") }
     if e.session > 0 { out.push(", session ${e.session}") }
+    if !e.date.is_empty() { out.push(", ${e.date}") }
     out.push(")\n")
     if !e.aka.is_empty() { out.push("Also called: ${e.aka}\n") }
     if !e.summary.is_empty() { out.push("${e.summary}\n") }

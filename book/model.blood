@@ -18,6 +18,8 @@ pub struct Entry {
     pub status: str = "",
     /// The session it happened in, or 0.
     pub session: u64 = 0,
+    /// When it happened in the world, in whatever calendar that has: "12 Harvest, 1042".
+    pub date: str = "",
     /// Goes up by one on each save, so a stale tab can't overwrite newer text.
     pub rev: u64 = 0,
     pub trashed: bool = false,
@@ -137,6 +139,7 @@ pub fn Campaign.to_markdown(c: Campaign) -> str {
             if !e.player.is_empty() { out.push("\n*Played by ${e.player}*\n") }
             if c.index_of(e.owner) is .Some(w) { out.push("\n*Written by ${c.entries[w].name}*\n") }
             if e.session > 0 { out.push("\n*Session ${e.session}*\n") }
+            if !e.date.is_empty() { out.push("\n*${e.date}*\n") }
             if !e.status.is_empty() { out.push("\n*${e.status}*\n") }
             if !e.summary.is_empty() { out.push("\n${e.summary}\n") }
             if !e.body.is_empty() { out.push("\n${e.body}\n") }

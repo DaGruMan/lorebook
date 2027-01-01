@@ -123,3 +123,27 @@ test "who did it is not answered with whoever comes up next" {
     assert r.finds[0].entry == "e1"
     assert r.name == ""
 }
+
+test "the timeline puts history by year, then each session with what belongs to it" {
+    let c = Campaign {}
+    c.add(Entry { kind: "event", name: "The coronation", date: "3 Frost, 1042" })?
+    c.add(Entry { kind: "event", name: "Nobody knows when" })?
+    c.add(Entry { kind: "event", name: "The flood", date: "Year 980" })?
+    c.add(Entry { kind: "event", name: "The first bell", date: "3,000 years ago" })?
+    c.add(Entry { kind: "note", name: "My view", session: 2, owner: "e9" })?
+    c.add(Entry { kind: "event", name: "The fire", session: 2 })?
+    c.add(Entry { kind: "session", name: "Session 2", session: 2 })?
+    c.add(Entry { kind: "encounter", name: "Ambush", session: 3 })?
+    c.add(Entry { kind: "encounter", name: "Not played yet" })?
+    c.add(Entry { kind: "npc", name: "Mara", session: 7 })?
+    let t = c.timeline()
+    let names: Vec<Vec<str>> = []
+    for s in t {
+        let row: Vec<str> = []
+        for i in s.moments { row.push(c.entries[i].name.clone()) }
+        names.push(move row)
+    }
+    assert names == [["The first bell", "The flood", "The coronation", "Nobody knows when"], ["The fire", "My view"], ["Ambush"]]
+    assert t[1].session == 2 && t[1].entry == "e7"
+    assert t[2].session == 3 && t[2].entry.is_empty()
+}

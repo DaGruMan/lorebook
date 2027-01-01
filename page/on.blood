@@ -101,6 +101,7 @@ priv fn State.open(mut s: State, id: str) {
         s.here = s.room_of(s.shelf.entries[i])
     }
     s.home = false
+    s.timeline = false
     s.reread()
     s.show(.Write)
 }
@@ -115,6 +116,7 @@ priv fn State.touch(mut s: State, mut c: web.Cmds<Msg>) {
 priv fn State.enter(mut s: State, id: str, mut c: web.Cmds<Msg>) {
     s.saves.hurry()
     s.home = false
+    s.timeline = false
     s.here = id.clone()
     s.search = ""
     s.place = ""
@@ -159,6 +161,7 @@ priv fn State.edit(mut s: State, field: Field, move text: str) {
         .Body => s.shelf.entries[i].body = move text,
         .Status => s.shelf.entries[i].status = move text,
         .Player => s.shelf.entries[i].player = move text,
+        .Date => s.shelf.entries[i].date = move text,
         .Session => s.shelf.entries[i].session = std.num.min(std.num.parse_u64(text.trim()) ?? 0, 9999),
         .Campaign => {
             s.shelf.entries[i].campaign = move text
@@ -225,6 +228,7 @@ priv fn State.put_back(mut s: State, e: book.Entry) {
             s.shelf.entries[i] = e.clone()
             s.here = s.room_of(e)
             s.home = false
+            s.timeline = false
             s.saves.touch(e.id)
             s.saved = said("Saving…")
             return
@@ -238,6 +242,7 @@ priv fn State.start_new(mut s: State, kind: str, name: str) {
     s.new_kind = kind.clone()
     s.new_name = name.clone()
     s.new_owner = ""
+    s.new_session = 0
     s.new_note = ""
     s.suggest_name()
 }
@@ -581,6 +586,23 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             c.show_modal(box_id(.New))
             c.focus_target(.Select("#new-name"))
         },
+        .Timeline => {
+            s.saves.hurry()
+            s.reread()
+            s.timeline = true
+            s.show(.Write)
+            // Back where they were, if they came from something on it.
+            if s.open_at() is .Some(i) {
+                let e = s.shelf.entries[i]
+                if e.kind == "event" || e.session > 0 { c.scroll_into_view(.Select("#at-${e.id}"), web.ScrollIntoViewOptions { block: .Center }) }
+            }
+        },
+        .AskEvent(session) => {
+            s.start_new("event", "")
+            s.new_session = session
+            c.show_modal(box_id(.New))
+            c.focus_target(.Select("#new-name"))
+        },
         .NewPlace(id) => s.new_place = move id,
         .Join(id, on) => {
             let .Some(i) = s.open_at() else { return }
@@ -599,7 +621,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         .Create => {
             let kind = s.new_kind.clone()
             let counts = kind == "session" || (!s.new_owner.is_empty() && std.text.lower(s.new_name).starts_with("session "))
-            let session = if counts { number_in(s.new_name) } else { 0 }
+            let session = if counts { number_in(s.new_name) } else if kind == "event" { s.new_session } else { 0 }
             let choices = book.statuses(kind)
             let e = book.Entry {
                 name: s.new_name.trim(),

@@ -8,6 +8,7 @@ by reading the text, and rolls encounters out of them. Initiative stays in D&D B
 - **Characters** have notes of their own, and play in any number of campaigns. Each note belongs to one campaign, or
   goes to all of theirs. What happened in one campaign doesn't show up in another, and a campaign keeps what was
   written in it after a character leaves.
+- **The timeline** puts history, sessions, events and the characters' notes in order, and each opens its page.
 - **Ask** answers questions such as "what was the kid they met at the beginning called?" from all of those notes. It
   quotes the lines it found and says whose notes they're from. This is a search that runs in the browser, not an AI:
   it knows many words for the same thing and when things happened, but it can't reason, and it says so when the notes

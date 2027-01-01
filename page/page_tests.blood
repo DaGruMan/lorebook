@@ -250,3 +250,19 @@ test "a new campaign opens, and one that is put away leaves the list" {
     assert t.state().home
     assert t.render_html().contains("Bring back")
 }
+
+test "the timeline opens what is on it, and adds events to a session" {
+    let t = opened(two_campaigns()?)?
+    t.send(.Enter("c1"))
+    t.send(.Timeline)
+    let html = t.render_html()
+    assert html.contains("Before the campaign")
+    assert html.contains("id=\"at-e3\"") && html.contains("id=\"at-e11\"")
+    t.send(.AskEvent(1))
+    t.send(.NewName("The fire"))
+    t.send(.Create)
+    let sent = std.json.decode<book.Entry>(body_of(only(t).1)) ?? book.Entry { kind: "", name: "" }
+    assert sent.kind == "event" && sent.session == 1 && sent.campaign == "c1"
+    t.send(.Open("e11"))
+    assert !t.state().timeline && t.state().current == "e11"
+}

@@ -160,6 +160,9 @@ priv fn draw_list(s: State, mut v: web.View<Msg>) {
         v.field("search", "Search everything", s.search, kind: .Search, placeholder: "Search everything") { move t => .Search(t) }
         v.button("new-open", "New", .AskNew("", ""), class: "btn gold")
     }
+    if !s.here.is_empty() {
+        v.button("go-timeline", "Timeline", .Timeline, class: if s.timeline { "item to-timeline on" } else { "item to-timeline" })
+    }
     v.div(class: "scroll", key: "entries") { v =>
         let wanted = std.text.lower(s.search.trim())
         let shown = false
@@ -254,7 +257,7 @@ priv fn draw_group(s: State, kind: str, title: str, rows: Vec<u64>, wanted: str,
 
 priv fn draw_row(s: State, e: book.Entry, under: bool, mut v: web.View<Msg>) {
     let over = e.status == "dead" || e.status == "resolved"
-    let class = "item${if e.id == s.current { " on" } else { "" }}${if over { " gone" } else { "" }}${if under { " under" } else { "" }}"
+    let class = "item${if e.id == s.current && !s.timeline { " on" } else { "" }}${if over { " gone" } else { "" }}${if under { " under" } else { "" }}"
     v.button_with(e.id, .Open(e.id.clone()), class: class) { v =>
         v.text(e.name)
         if !e.summary.is_empty() { v.small { v => v.text(e.summary) } }
@@ -268,7 +271,9 @@ priv fn draw_write(s: State, mut v: web.View<Msg>) {
         .Loading => draw_empty("Opening the notebook…", "", mut v),
         .Broken => draw_empty("The notebook didn't open", s.trouble, mut v),
         .Open => {
-            if s.open_at() is .Some(i) {
+            if s.timeline {
+                draw_timeline(s, mut v)
+            } else if s.open_at() is .Some(i) {
                 draw_editor(s, s.shelf.entries[i], mut v)
             } else if s.is_empty() {
                 draw_welcome(mut v)
@@ -311,6 +316,9 @@ priv fn draw_editor(s: State, e: book.Entry, mut v: web.View<Msg>) {
             } else {
                 v.span(class: "kind") { v => v.text(book.kind_name(e.kind)) }
             }
+            if (e.kind == "session" || e.kind == "event") && !s.here.is_empty() {
+                v.button("see-timeline", "See it on the timeline", .Timeline, class: "link")
+            }
             v.button("bin", if e.trashed { "Take out of the bin" } else { "Put in the bin" }, .Bin, class: "link")
         }
         v.field("f-name", "Name", e.name, class: "name", autocomplete: "off", attrs: [("maxlength", "200")]) { move t => .Edit(.Name, t) }
@@ -337,6 +345,12 @@ priv fn draw_editor(s: State, e: book.Entry, mut v: web.View<Msg>) {
                 v.text("Session ")
                 let n = if e.session == 0 { "" } else { "${e.session}" }
                 v.field("f-session", "", n, kind: .Number, inputmode: "numeric", attrs: [("min", "0"), ("max", "9999")]) { move t => .Edit(.Session, t) }
+            }
+        }
+        if e.kind == "session" || e.kind == "event" || e.kind == "encounter" {
+            v.label(key: "date") { v =>
+                v.text("Date in the world ")
+                v.field("f-date", "", e.date, autocomplete: "off", placeholder: if e.kind == "event" { "12 Harvest, 1042, or 300 years ago" } else { "12 Harvest, 1042" }, attrs: [("maxlength", "200")]) { move t => .Edit(.Date, t) }
             }
         }
         if s.shelf.index_of(e.owner) is .Some(w) {
