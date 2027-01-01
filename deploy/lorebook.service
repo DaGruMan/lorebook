@@ -6,8 +6,13 @@ Description=Lorebook campaign notebook
 [Service]
 User=lorebook
 Group=lorebook
-WorkingDirectory=/opt/lorebook
-ExecStart=/opt/lorebook/lorebook
+# An almost empty folder becomes the whole disk as far as Lorebook can tell. install.sh makes it, and
+# refuses to carry on if anything else shows up in there.
+RootDirectory=/opt/lorebook
+MountAPIVFS=yes
+WorkingDirectory=/app
+ExecStart=/app/lorebook
+BindReadOnlyPaths=/usr/lib/x86_64-linux-gnu /usr/lib64
 EnvironmentFile=/etc/lorebook.env
 Restart=on-failure
 RestartSec=2
@@ -19,17 +24,12 @@ UMask=0077
 PrivateNetwork=yes
 RestrictAddressFamilies=AF_INET
 ProtectSystem=strict
-# Only these show up at all. Every other folder, other sites' included, is absent.
-TemporaryFileSystem=/:ro
-BindReadOnlyPaths=/opt/lorebook /usr /lib /lib64
-BindPaths=/var/lib/lorebook
 PrivateTmp=yes
 PrivateDevices=yes
 PrivateIPC=yes
 PrivateUsers=yes
 ProtectProc=invisible
 ProcSubset=pid
-ProtectHome=yes
 ProtectClock=yes
 ProtectHostname=yes
 ProtectKernelLogs=yes

@@ -20,11 +20,14 @@ id lorebook >/dev/null 2>&1 || useradd --system --user-group --no-create-home --
 # The program belongs to root, so Lorebook can't change its own code. Only data/ is its to write.
 rm -rf /opt/lorebook.new
 install -d -o root -g root -m 755 /opt/lorebook.new
-install -m 755 "$here/lorebook" /opt/lorebook.new/lorebook
-cp -r "$here/web" /opt/lorebook.new/web
+# /opt/lorebook is all the disk Lorebook gets to see, so it holds the empty folders systemd fills in.
+(cd /opt/lorebook.new && mkdir -p app dev proc run sys tmp usr/lib/x86_64-linux-gnu usr/lib64 var/lib/lorebook var/tmp
+    ln -s usr/lib lib && ln -s usr/lib64 lib64)
+install -m 755 "$here/lorebook" /opt/lorebook.new/app/lorebook
+cp -r "$here/web" /opt/lorebook.new/app/web
 chown -R root:root /opt/lorebook.new
 chmod -R u=rwX,go=rX /opt/lorebook.new
-ln -s /var/lib/lorebook /opt/lorebook.new/data
+ln -s /var/lib/lorebook /opt/lorebook.new/app/data
 rm -rf /opt/lorebook.old
 [ ! -e /opt/lorebook ] || mv /opt/lorebook /opt/lorebook.old
 mv /opt/lorebook.new /opt/lorebook
@@ -42,6 +45,20 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     sleep 1
 done
 [ -n "$ok" ] || { journalctl -u lorebook -u lorebook-door -n 30 --no-pager; echo "Lorebook didn't start. nginx was not touched." >&2; exit 1; }
+
+# Look at the disk the way Lorebook sees it. Anything unexpected means the wall isn't there.
+inside=/proc/$(systemctl show -p MainPID --value lorebook)/root
+extra=$(
+    ls -A "$inside/" | grep -vxE 'app|dev|etc|lib|lib64|proc|root|run|sys|tmp|usr|var' || true
+    find "$inside/etc" "$inside/root" "$inside/home" -mindepth 1 2>/dev/null | head -5 || true
+    ls -A "$inside/run" | grep -vxE 'host|systemd' || true
+)
+if [ ! -d "$inside/app" ] || [ -n "$extra" ]; then
+    systemctl stop lorebook-door.socket lorebook-door.service lorebook.service
+    systemctl disable lorebook.service lorebook-door.socket
+    echo "Lorebook could see more of the disk than it should, so it was stopped:" $extra >&2
+    exit 1
+fi
 
 if [ ! -s /etc/nginx/lorebook.htpasswd ]; then
     password=$(openssl rand -base64 18 | tr '+/' '-_')
