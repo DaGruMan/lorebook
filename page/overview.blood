@@ -9,12 +9,27 @@ pub enum Section { Overview, Notes, Timeline, Ask, Generate }
 priv const SECTIONS: Vec<Section> = [.Overview, .Notes, .Timeline, .Ask, .Generate]
 
 /// The order kinds are listed in: what gets opened most comes first.
-pub const ORDER: Vec<str> = ["session", "character", "npc", "place", "faction", "event", "encounter", "thread", "lore", "note"]
+pub const ORDER: Vec<str> = [
+    "session", "character", "npc", "place", "item", "quest", "thread", "secret", "faction", "event", "encounter", "clock",
+    "handout", "monster", "god", "lore", "rule", "note",
+]
+
+/// The notes in three parts, for finding one's way through them.
+pub const REGIONS: Vec<str> = ["Story", "People", "World"]
+
+pub fn region_of(kind: str) -> str {
+    match kind {
+        "session" | "quest" | "thread" | "secret" | "event" | "encounter" | "clock" => "Story",
+        "character" | "npc" | "faction" | "monster" | "god" => "People",
+        _ => "World",
+    }
+}
 
 pub fn State.section(s: State) -> Section {
     match s.panel {
-        .Overview => .Overview,
+        .Overview | .Prep | .Web => .Overview,
         .List => .Notes,
+        .Show => .Notes,
         .Write => if s.timeline { .Timeline } else { .Notes },
         .Tools(side) => if side == Side.Ask { .Ask } else { .Generate },
     }
@@ -71,6 +86,10 @@ pub fn draw_overview(s: State, mut v: web.View<Msg>) {
                     v.submit("Ask", class: "btn")
                 }
             }
+            v.div(class: "row ways") { v =>
+                v.button("go-prep", "Prepare session ${c.latest_session() + 1}", .Go(.Prep), class: "btn")
+                v.button("go-web", "Relationships", .Go(.Web), class: "btn")
+            }
             draw_latest(s, mut v)
             draw_party(s, mut v)
             draw_open_ends(c, mut v)
@@ -125,12 +144,21 @@ priv fn draw_party(s: State, mut v: web.View<Msg>) {
     }
 }
 
-/// Loose threads nobody has tied up, and encounters that are still to be played.
+/// Quests, clocks and threads that aren't finished, and encounters that are still to be played.
 priv fn draw_open_ends(c: book.Campaign, mut v: web.View<Msg>) {
     let ends: Vec<u64> = []
-    for i in 0..c.entries.len() {
-        let e = c.entries[i]
-        if !e.trashed && ((e.kind == "thread" && e.status != "resolved") || (e.kind == "encounter" && e.status == "planned")) { ends.push(i) }
+    for kind in ["quest", "clock", "thread", "encounter"] {
+        for i in 0..c.entries.len() {
+            let e = c.entries[i]
+            if e.trashed || e.kind != kind { continue }
+            let open = match kind {
+                "encounter" => e.status == "planned",
+                "thread" => e.status != "resolved",
+                "clock" => e.status == "running",
+                _ => e.status != "done" && e.status != "failed",
+            }
+            if open { ends.push(i) }
+        }
     }
     if ends.is_empty() { return }
     v.section(key: "ends", label: "Still open") { v =>
@@ -139,7 +167,7 @@ priv fn draw_open_ends(c: book.Campaign, mut v: web.View<Msg>) {
             let e = c.entries[i]
             v.button_with(e.id, .Open(e.id.clone()), class: "ref") { v =>
                 v.text(e.name)
-                v.small { v => v.text(if e.kind == "encounter" { "Planned encounter" } else { "Loose thread" }) }
+                v.small { v => v.text(if e.kind == "encounter" { "Planned encounter" } else if e.kind == "clock" { "Ticking clock. ${e.gist()}" } else { book.kind_name(e.kind) }) }
             }
         }
     }

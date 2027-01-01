@@ -1,0 +1,16 @@
+namespace trove
+
+test "the same seed gives the same thing, and it reads well" {
+    for seed in 0..200 {
+        let a = std.rand.seeded(seed)
+        let b = std.rand.seeded(seed)
+        for sort in SORTS {
+            let t = thing(mut a, sort)
+            assert t == thing(mut b, sort)
+            assert t.starts_with("A ") || t.starts_with("An ")
+            assert !t.starts_with("A a") && !t.starts_with("A e") && !t.starts_with("A i") && !t.starts_with("A o") && !t.starts_with("A hour")
+        }
+        let name = item_name(mut a)
+        assert name == item_name(mut b) && !name.is_empty() && !coins(mut a).is_empty()
+    }
+}

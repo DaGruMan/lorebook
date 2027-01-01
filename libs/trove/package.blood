@@ -1,0 +1,7 @@
+/// Treasure, named items, taverns, rumors and villains, rolled from a seed.
+Package {
+    name: "trove"
+    src: "."
+    caps: []
+    deps: [Dep { name: "folk" }]
+}

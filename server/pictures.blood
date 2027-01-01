@@ -1,0 +1,58 @@
+/// Pictures for handouts, and handouts as files that can be sent to the players.
+namespace lorebook
+
+pub const PICTURES: str = "data/pictures"
+
+@derive(Show)
+pub struct NotAPicture {}
+
+/// What the first bytes say a file is, whatever it was called. SVG isn't among them, because one
+/// can carry a script.
+pub fn picture_kind(b: Vec<u8>) -> str {
+    if b.len() < 12 { return "" }
+    if b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G' { return "png" }
+    if b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff { return "jpg" }
+    if b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8' { return "gif" }
+    if b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P' { return "webp" }
+    ""
+}
+
+pub fn picture_type(name: str) -> str {
+    if name.ends_with(".png") { "image/png" } else if name.ends_with(".jpg") { "image/jpeg" } else if name.ends_with(".gif") { "image/gif" } else { "image/webp" }
+}
+
+/// Saves a picture under a name made from what is in it, so the same one is only kept once.
+pub fn keep_picture(bytes: Vec<u8>) -> str needs { std.sys.Fs } fails { std.sys.IoError, NotAPicture } {
+    let kind = picture_kind(bytes)
+    if kind.is_empty() { fail NotAPicture {} }
+    let sum = std.crypto.sha256(bytes)
+    let name = ""
+    for i in 0..16 { name.push("${DIGITS[(sum[i] >> 4).to_u64()]}${DIGITS[(sum[i] & 15).to_u64()]}") }
+    name.push(".$kind")
+    std.sys.Fs.make_dir_all(PICTURES)?
+    if !std.sys.Fs.exists("$PICTURES/$name")? { std.sys.Fs.write("$PICTURES/$name", bytes)? }
+    name
+}
+
+priv const DIGITS: Vec<str> = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+
+priv fn plain_html(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+priv fn base64(b: Vec<u8>) -> str {
+    let out: Vec<u8> = Vec.filled(std.enc.base64_encoded_len(b.len(), .Standard), 0u8)
+    std.enc.base64_encode_into(b, .Standard, mut out)
+    std.text.from_utf8(out) ?? ""
+}
+
+/// One file with the picture inside it, and only what the players may read.
+pub fn handout_page(e: book.Entry) -> str needs { std.sys.Fs } {
+    let picture = ""
+    if book.is_picture(e.picture) {
+        let bytes: Option<Vec<u8>> = try std.sys.Fs.read("$PICTURES/${e.picture}")
+        if bytes is .Some(b) { picture = "<img alt=\"\" src=\"data:${picture_type(e.picture)};base64,${base64(b)}\">" }
+    }
+    let name = plain_html(e.name)
+    "<!DOCTYPE html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>$name</title><style>body{margin:0;background:#ead9b8;color:#2c2115;font:20px/1.6 Georgia,serif}main{max-width:700px;margin:0 auto;padding:32px 22px}h1{font-size:32px;line-height:1.2;margin:0 0 18px}p{white-space:pre-wrap;overflow-wrap:anywhere}img{display:block;max-width:100%;margin:0 0 20px}</style><main><h1>$name</h1>$picture<p>${plain_html(e.body)}</p></main></html>\n"
+}

@@ -162,6 +162,27 @@ priv fn answer(req: http.Request) -> http.Response
             .Some(m) => http.Response.text(200, m.to_svg(m.name)).with_content_type("image/svg+xml; charset=utf-8"),
             .None => http.Response.status(404),
         },
+        17u32 => {
+            let name = keep_picture(req.body_bytes().to_vec()) catch {
+                NotAPicture { .. } => fail Trouble { status: 400, message: "That isn't a picture a browser can show. Use a JPEG, PNG, GIF or WebP." },
+                e => fail Trouble { status: 500, message: "Couldn't save the picture: $e." },
+            }
+            http.Response.json(200, book.Saved { name })
+        },
+        18u32 => {
+            let name = req.param(0) ?? ""
+            if !book.is_picture(name) { return http.Response.status(404) }
+            let bytes = std.sys.Fs.read("$PICTURES/$name") catch { _ => return http.Response.status(404) }
+            http.Response.bytes(200, bytes).with_content_type(picture_type(name)).with_header("Cache-Control", "private, max-age=31536000, immutable")
+        },
+        19u32 => {
+            let c = open_book()?
+            let .Some(i) = c.index_of(req.param(0) ?? "") else { fail Trouble { status: 404, message: "That handout isn't here any more." } }
+            if c.entries[i].kind != "handout" { return http.Response.status(404) }
+            http.Response.text(200, handout_page(c.entries[i]))
+                .with_content_type("text/html; charset=utf-8")
+                .with_header("Content-Disposition", "attachment; filename=\"handout.html\"")
+        },
         _ => http.Response.status(404),
     }
 }
@@ -187,6 +208,9 @@ pub layer Lorebook: http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std
             http.post_route("/api/restore"),
             http.post_route("/api/take-in"),
             http.get_route("/api/map/{recipe}"),
+            http.post_route("/api/pictures"),
+            http.get_route("/api/picture/{name}"),
+            http.get_route("/api/handout/{id}"),
         ]
         for i in 0..all.len() { b.add_endpoint(all[i], i.to_u32())? }
     }

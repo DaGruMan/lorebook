@@ -1,0 +1,60 @@
+namespace almanac
+
+fn small() -> Almanac {
+    from_text("Ebb 20\nSalt 30\nHigh Salt 10", "One, Two, Three, Four", "Pale 10\nRed 7 2", "3 Salt: Lamps\nLast of Ebb: The Bell") ?? Almanac {}
+}
+
+test "counting days and back again" {
+    let a = small()
+    assert a.year_days() == 60
+    for n in -200i64..200 {
+        assert a.count(a.day_at(n)) == n
+        assert a.has(a.day_at(n))
+    }
+    assert a.later(Day { year: 611, month: 2, day: 10 }, 1) == Day { year: 612, month: 0, day: 1 }
+    assert a.later(Day { year: 0, month: 0, day: 1 }, -1) == Day { year: -1, month: 2, day: 10 }
+}
+
+test "weeks run on across months and years" {
+    let a = small()
+    let d = Day { year: -2, month: 0, day: 1 }
+    for _i in 0..300 {
+        let next = a.later(d, 1)
+        assert a.weekday(next) == (a.weekday(d) + 1) % 4
+        d = next
+    }
+}
+
+test "a moon is full once in each cycle" {
+    let a = small()
+    let full: u64 = 0
+    for n in 0i64..70 { if a.phase(a.moons[1], a.day_at(n)) == "full moon" { full += 1; assert n % 7 == 2 } }
+    assert full == 10
+}
+
+test "dates the way people write them" {
+    let a = small()
+    assert a.read("First of Salt, 611", 5) == .Some(Day { year: 611, month: 1, day: 1 })
+    assert a.read("Last night of Ebb, 611", 5) == .Some(Day { year: 611, month: 0, day: 20 })
+    assert a.read("12 salt", 5) == .Some(Day { year: 5, month: 1, day: 12 })
+    assert a.read("the 3rd of High Salt, 9", 5) == .Some(Day { year: 9, month: 2, day: 3 })
+    assert a.read("Salt 12, 611", 5) == .Some(Day { year: 611, month: 1, day: 12 })
+    assert a.read("Salt 611", 5) == .Some(Day { year: 611, month: 1, day: 0 })
+    assert a.read("40 years ago", 5) is .None
+    assert a.read("the salty one, 611", 5) is .None
+    for n in 0i64..120 { assert a.read(a.write(a.day_at(n)), 99) == .Some(a.day_at(n)) }
+}
+
+test "a calendar can be typed, shown and typed again" {
+    let a = small()
+    let t = a.to_text()
+    assert from_text(t.0, t.1, t.2, t.3)? == a
+    assert a.feasts[1].day == 20
+    let s = starter()
+    s.check()?
+    let u = s.to_text()
+    assert from_text(u.0, u.1, u.2, u.3)? == s
+    for bad in [("Ebb", "", "", ""), ("", "", "", ""), ("Ebb 0", "", "", ""), ("Ebb 20", "", "Pale 0", ""), ("Ebb 20", "", "", "21 Ebb: Late"), ("Ebb 20", "", "", "Ebb 3")] {
+        assert try { from_text(bad.0, bad.1, bad.2, bad.3)?; false } catch { _ => true }
+    }
+}

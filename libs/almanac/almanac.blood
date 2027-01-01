@@ -1,0 +1,251 @@
+/// A made-up world's calendar. Days are counted from the first day of year 0, every year is as
+/// long as the next, and everything else follows from that count.
+namespace almanac
+
+@derive(std.Json, Eq, Show)
+pub struct Month { pub name: str, pub days: u64 }
+
+/// Full every `cycle` days, `shift` days after the count would have it.
+@derive(std.Json, Eq, Show)
+pub struct Moon { pub name: str, pub cycle: u64, pub shift: u64 = 0 }
+
+/// A holiday. `month` counts from 0 and `day` from 1, as in [[Day]].
+@derive(std.Json, Eq, Show)
+pub struct Feast { pub name: str, pub month: u64, pub day: u64 }
+
+/// `day` 0 stands for some time that month.
+@derive(std.Json, Copy, Eq, Show)
+pub struct Day { pub year: i64 = 0, pub month: u64 = 0, pub day: u64 = 0 }
+
+@derive(std.Json, Eq, Show)
+pub struct Almanac {
+    pub months: Vec<Month> = [],
+    pub week: Vec<str> = [],
+    pub moons: Vec<Moon> = [],
+    pub feasts: Vec<Feast> = [],
+}
+
+@derive(Show, Eq)
+pub struct Unclear { pub why: str }
+
+/// A plain calendar to start from.
+pub fn starter() -> Almanac {
+    let months: Vec<Month> = []
+    for name in ["Deepwinter", "Thaw", "Seedtime", "Rainmoot", "Bloom", "Highsun", "Goldfield", "Harvest", "Leaffall", "Mist", "Frost", "Longnight"] {
+        months.push(Month { name: name.clone(), days: 30 })
+    }
+    Almanac {
+        months,
+        week: ["Moonday", "Forgeday", "Midweek", "Marketday", "Hearthday", "Restday", "Sunday"],
+        moons: [Moon { name: "The moon", cycle: 28 }],
+        feasts: [Feast { name: "New Year", month: 0, day: 1 }, Feast { name: "Harvest Home", month: 7, day: 30 }],
+    }
+}
+
+pub fn Almanac.is_empty(a: Almanac) -> bool { a.months.is_empty() }
+
+/// What doesn't add up in a calendar, if anything does not.
+pub fn Almanac.check(a: Almanac) fails { Unclear } {
+    if a.months.len() > 60 || a.week.len() > 20 || a.moons.len() > 8 || a.feasts.len() > 200 { fail Unclear { why: "That's more than a calendar can hold." } }
+    for m in a.months {
+        if m.name.trim().is_empty() || m.days == 0 || m.days > 400 { fail Unclear { why: "A month needs a name and between 1 and 400 days." } }
+    }
+    for m in a.moons {
+        if m.cycle == 0 || m.cycle > 4000 || m.shift > 4000 { fail Unclear { why: "A moon needs between 1 and 4000 days." } }
+    }
+    for f in a.feasts {
+        if f.month >= a.months.len() { fail Unclear { why: "“${f.name}” is in a month that isn't there." } }
+        if f.day == 0 || f.day > a.months[f.month].days { fail Unclear { why: "“${f.name}” is on a day that isn't there." } }
+    }
+}
+
+pub fn Almanac.has(a: Almanac, d: Day) -> bool {
+    d.month < a.months.len() && d.day > 0 && d.day <= a.months[d.month].days && d.year > -1_000_000 && d.year < 1_000_000
+}
+
+pub fn Almanac.year_days(a: Almanac) -> u64 {
+    let out: u64 = 0
+    for m in a.months { out += m.days }
+    std.num.max(out, 1)
+}
+
+priv fn rest(n: i64, by: u64) -> u64 {
+    let m = by.to_i64()
+    (((n % m) + m) % m).to_u64()
+}
+
+/// How many days after the first day of year 0 it is.
+pub fn Almanac.count(a: Almanac, d: Day) -> i64 {
+    let out = d.year * a.year_days().to_i64()
+    for i in 0..std.num.min(d.month, a.months.len()) { out += a.months[i].days.to_i64() }
+    out + std.num.max(d.day, 1).to_i64() - 1
+}
+
+/// The day that [[Almanac.count]] gives `n` for.
+pub fn Almanac.day_at(a: Almanac, n: i64) -> Day {
+    let long = a.year_days()
+    let left = rest(n, long)
+    let year = (n - left.to_i64()) / long.to_i64()
+    for i in 0..a.months.len() {
+        if left < a.months[i].days { return Day { year, month: i, day: left + 1 } }
+        left -= a.months[i].days
+    }
+    Day { year, month: 0, day: 1 }
+}
+
+pub fn Almanac.later(a: Almanac, d: Day, days: i64) -> Day { a.day_at(a.count(d) + days) }
+
+/// The day of the week as a position in `week`, or 0 when there are no weeks.
+pub fn Almanac.weekday(a: Almanac, d: Day) -> u64 {
+    if a.week.is_empty() { 0 } else { rest(a.count(d), a.week.len()) }
+}
+
+/// What the moon does that day: "full moon", "new moon", or how it looks in between.
+pub fn Almanac.phase(a: Almanac, moon: Moon, d: Day) -> str {
+    let at = rest(a.count(d) - moon.shift.to_i64(), moon.cycle)
+    let half = moon.cycle / 2
+    if at == 0 { return "full moon" }
+    if at == half { return "new moon" }
+    let eighth = at * 8 / moon.cycle
+    match eighth { 0 | 1 => "waning moon", 2 | 3 => "waning crescent", 4 | 5 => "waxing crescent", _ => "waxing moon" }
+}
+
+/// "12 Harvest 1042", which [[Almanac.read]] understands.
+pub fn Almanac.write(a: Almanac, d: Day) -> str {
+    if d.month >= a.months.len() { return "" }
+    let month = a.months[d.month].name
+    if d.day == 0 { "$month ${d.year}" } else { "${d.day} $month ${d.year}" }
+}
+
+priv const ORDINALS: Vec<str> = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"]
+
+/// The lower-case words and numbers of `text`.
+priv fn words(text: str) -> Vec<str> {
+    let low = std.text.lower(text)
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..=low.len() {
+        if i < low.len() {
+            let b = low.byte(i)
+            if b >= 128 || std.text.is_ascii_alpha(b) || (b >= '0' && b <= '9') { continue }
+        }
+        if i > start { out.push(low[start..i].clone()) }
+        start = i + 1
+    }
+    out
+}
+
+/// 12 from "12" or "12th".
+priv fn number(word: str) -> Option<u64> {
+    let end: u64 = 0
+    while end < word.len() && word.byte(end) >= '0' && word.byte(end) <= '9' { end += 1 }
+    if end == 0 || end > 7 { return .None }
+    let tail = word[end..word.len()]
+    if !(tail.is_empty() || tail == "st" || tail == "nd" || tail == "rd" || tail == "th") { return .None }
+    .Some(std.num.parse_u64(word[0..end]) catch { _ => return .None })
+}
+
+/// The day in a date as people write them: "12 Harvest, 1042", "First of Salt, 611", "Last night
+/// of Ebb" or "Harvest 1042". Without a year it is taken to be in `year`.
+pub fn Almanac.read(a: Almanac, text: str, year: i64) -> Option<Day> {
+    let all = words(text)
+    if all.contains("ago") { return .None }
+    // The longest name wins, so that "High Harvest" isn't taken for "Harvest".
+    let month: Option<u64> = .None
+    let from: u64 = 0
+    let long: u64 = 0
+    for i in 0..a.months.len() {
+        let name = words(a.months[i].name)
+        if name.is_empty() || name.len() <= long || name.len() > all.len() { continue }
+        for at in 0..=(all.len() - name.len()) {
+            let same = true
+            for k in 0..name.len() { if all[at + k] != name[k] { same = false } }
+            if same {
+                month = .Some(i)
+                from = at
+                long = name.len()
+                break
+            }
+        }
+    }
+    let .Some(m) = month else { return .None }
+    let days = a.months[m].days
+    let day: u64 = 0
+    let when: Option<i64> = .None
+    for i in 0..all.len() {
+        if i >= from && i < from + long { continue }
+        if all[i] == "last" && day == 0 { day = days; continue }
+        let named = false
+        for k in 0..ORDINALS.len() {
+            if all[i] == ORDINALS[k] && day == 0 { day = k + 1; named = true }
+        }
+        if named { continue }
+        let .Some(n) = number(all[i]) else { continue }
+        // A number before the month is its day. After it, one that could be a day is one if
+        // another number follows for the year.
+        let more = false
+        for k in i + 1..all.len() { if number(all[k]) is .Some(_) { more = true } }
+        if day == 0 && n > 0 && n <= days && (i < from || more) { day = n } else if when is .None { when = .Some(n.to_i64()) }
+    }
+    if day > days { return .None }
+    .Some(Day { year: when ?? year, month: m, day })
+}
+
+// ── Typing one in ────────────────────────────────────────────────────────────
+
+/// A name followed by up to `most` numbers, such as "High Harvest 30".
+priv fn name_and_numbers(line: str, most: u64) -> (str, Vec<u64>) {
+    let parts = std.text.split_whitespace(line.replace(",", " "))
+    let numbers: Vec<u64> = []
+    let end = parts.len()
+    while end > 0 && numbers.len() < most {
+        let n = std.num.parse_u64(parts[end - 1]) catch { _ => break }
+        numbers.push(n)
+        end -= 1
+    }
+    let name: Vec<str> = []
+    for i in 0..end { name.push(parts[i].clone()) }
+    let forward: Vec<u64> = []
+    for i in 0..numbers.len() { forward.push(numbers[numbers.len() - 1 - i]) }
+    (std.text.join(name, " "), forward)
+}
+
+/// Reads a calendar from text: a month and its days on each line, the days of the week with
+/// commas, a moon and its cycle on each line, and holidays as "12 Harvest: Feast of Lamps".
+pub fn from_text(months: str, week: str, moons: str, feasts: str) -> Almanac fails { Unclear } {
+    let a = Almanac {}
+    for line in months.lines() {
+        if line.trim().is_empty() { continue }
+        let x = name_and_numbers(line, 1)
+        if x.1.is_empty() || x.0.is_empty() { fail Unclear { why: "Write each month with its number of days, such as “Harvest 30”. This one isn't clear: “${line.trim()}”." } }
+        a.months.push(Month { name: x.0.clone(), days: x.1[0] })
+    }
+    if a.months.is_empty() { fail Unclear { why: "A calendar needs at least one month." } }
+    for name in week.replace("\n", ",").split(",") { if !name.trim().is_empty() { a.week.push(name.trim()) } }
+    for line in moons.lines() {
+        if line.trim().is_empty() { continue }
+        let x = name_and_numbers(line, 2)
+        if x.1.is_empty() || x.0.is_empty() { fail Unclear { why: "Write each moon with the days from one full moon to the next, such as “The moon 28”. This one isn't clear: “${line.trim()}”." } }
+        a.moons.push(Moon { name: x.0.clone(), cycle: x.1[0], shift: if x.1.len() > 1 { x.1[1] } else { 0 } })
+    }
+    for line in feasts.lines() {
+        if line.trim().is_empty() { continue }
+        let halves = std.text.splitn(line, ":", 2)
+        let day: Option<Day> = if halves.len() == 2 { a.read(halves[0], 0) } else { .None }
+        let .Some(d) = day else { fail Unclear { why: "Write each holiday as “12 ${a.months[0].name}: its name”. This one isn't clear: “${line.trim()}”." } }
+        a.feasts.push(Feast { name: halves[1].trim(), month: d.month, day: d.day })
+    }
+    a.check()?
+    a
+}
+
+/// The four texts [[from_text]] reads.
+pub fn Almanac.to_text(a: Almanac) -> (str, str, str, str) {
+    let months: Vec<str> = []
+    for m in a.months { months.push("${m.name} ${m.days}") }
+    let moons: Vec<str> = []
+    for m in a.moons { moons.push(if m.shift == 0 { "${m.name} ${m.cycle}" } else { "${m.name} ${m.cycle} ${m.shift}" }) }
+    let feasts: Vec<str> = []
+    for f in a.feasts { feasts.push("${f.day} ${a.months[f.month].name}: ${f.name}") }
+    (std.text.join(months, "\n"), std.text.join(a.week, ", "), std.text.join(moons, "\n"), std.text.join(feasts, "\n"))
+}

@@ -1,0 +1,18 @@
+namespace lorebook
+
+test "only real pictures are taken, whatever they say they are" {
+    assert picture_kind([0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 13]) == "png"
+    assert picture_kind([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]) == "jpg"
+    assert picture_kind(std.bytes.of_str("<svg onload='x'></svg>")) == ""
+    assert picture_kind([]) == ""
+}
+
+test "a handout's file holds only what the players may read" {
+    provide { std.sys.Host } {
+        let e = book.Entry { kind: "handout", name: "A <letter>", body: "Come at once & bring rope", summary: "Forged by Osk" }
+        e.set_detail("private", "It is a trap")
+        let html = handout_page(e)
+        assert html.contains("A &lt;letter&gt;") && html.contains("at once &amp; bring")
+        assert !html.contains("trap") && !html.contains("Osk") && !html.contains("<letter>")
+    }
+}

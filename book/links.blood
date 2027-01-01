@@ -20,8 +20,15 @@ pub fn Campaign.links(c: Campaign) -> Vec<Link> {
     let out: Vec<Link> = []
     for i in 0..c.entries.len() {
         if c.entries[i].trashed { continue }
-        for hit in names.scan("${c.entries[i].summary}\n${c.entries[i].body}") {
-            if hit.owner == i { continue }
+        // What it points at comes first, and counts even if the text never says the name.
+        let pointed: Vec<str> = []
+        for id in c.entries[i].points_at() {
+            let .Some(k) = c.index_of(id) else { continue }
+            if k != i && !c.entries[k].trashed { pointed.push(id.clone()) }
+        }
+        for id in pointed { out.push(Link { source: c.entries[i].id.clone(), to: id.clone(), count: 1 }) }
+        for hit in names.scan(c.entries[i].words()) {
+            if hit.owner == i || pointed.contains(c.entries[hit.owner].id) { continue }
             out.push(Link { source: c.entries[i].id.clone(), to: c.entries[hit.owner].id.clone(), count: hit.count })
         }
     }
@@ -35,5 +42,5 @@ pub fn Campaign.strangers(c: Campaign, i: u64) -> Vec<str> {
         known.push(e.name.clone())
         for other in e.aka.split(",") { known.push(other.clone()) }
     }
-    mentions.unknown("${c.entries[i].summary}\n${c.entries[i].body}", known, 8)
+    mentions.unknown(c.entries[i].words(), known, 8)
 }

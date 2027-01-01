@@ -10,5 +10,8 @@ Package {
         Dep { name: "drafts" }
         Dep { name: "folk" }
         Dep { name: "atlas" }
+        Dep { name: "almanac" }
+        Dep { name: "weave" }
+        Dep { name: "trove" }
     ]
 }

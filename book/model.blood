@@ -2,7 +2,10 @@
 namespace book
 
 /// What a campaign's notebook is made of, in the order it is shown.
-pub const KINDS: Vec<str> = ["character", "session", "note", "npc", "place", "faction", "event", "lore", "thread", "encounter"]
+pub const KINDS: Vec<str> = [
+    "character", "session", "note", "npc", "place", "faction", "event", "lore", "thread", "encounter",
+    "quest", "secret", "clock", "item", "monster", "god", "rule", "handout",
+]
 
 /// One page of the notebook. `kind` is one of [[KINDS]].
 @derive(std.Json, Eq)
@@ -34,6 +37,19 @@ pub struct Entry {
     pub map: str = "",
     /// For a character: who plays them.
     pub player: str = "",
+    /// Who it has to do with: whoever has an item, gave a quest or is behind a clock. An entry's
+    /// id, or "". See [[who_title]].
+    pub who: str = "",
+    /// For an item: who had it before, oldest first.
+    pub past: Vec<str> = [],
+    /// For somebody: what they feel about, or owe, others.
+    pub ties: Vec<Tie> = [],
+    /// What its kind has besides notes. See [[details_of]].
+    pub details: Vec<Detail> = [],
+    /// For a clock: the session each finished step happened in.
+    pub ticks: Vec<u64> = [],
+    /// For a handout: the name of its picture's file, or "".
+    pub picture: str = "",
 }
 
 /// One campaign with everything that belongs to it. [[Shelf.campaign]] makes these.
@@ -45,6 +61,7 @@ pub struct Campaign {
     pub tone: str = "",
     pub next_id: u64 = 1,
     pub entries: Vec<Entry> = [],
+    pub almanac: almanac.Almanac = almanac.Almanac {},
 }
 
 /// Why a change was refused, in words for the person.
@@ -67,6 +84,12 @@ priv fn check_entry(e: Entry) fails { Refusal } {
     if e.name.trim().is_empty() { fail .Invalid("Give it a name first.") }
     if e.name.len() > 200 { fail .Invalid("That name is too long.") }
     if !e.map.is_empty() && !(e.kind == "place" && atlas.is_recipe(e.map)) { fail .Invalid("That map can't be drawn by this version of Lorebook.") }
+    if !e.who.is_empty() && who_title(e.kind).is_empty() { fail .Invalid("Nobody can be set on that kind of entry.") }
+    if !e.past.is_empty() && e.kind != "item" { fail .Invalid("Only an item can change hands.") }
+    if !e.ties.is_empty() && !is_somebody(e.kind) { fail .Invalid("Only people, factions, gods and monsters have relationships.") }
+    for t in e.ties { if !BONDS.contains(t.how) { fail .Invalid("Unknown kind of relationship.") } }
+    if !e.ticks.is_empty() && e.kind != "clock" { fail .Invalid("Only a clock has steps.") }
+    if !e.picture.is_empty() && !(e.kind == "handout" && is_picture(e.picture)) { fail .Invalid("That isn't a picture Lorebook saved.") }
 }
 
 /// Adds `e` under a new id and returns its position.
@@ -123,6 +146,14 @@ pub fn kind_title(kind: str) -> str {
         "event" => "Events",
         "lore" => "Lore",
         "thread" => "Loose threads",
+        "quest" => "Quests",
+        "secret" => "Secrets",
+        "clock" => "Ticking clocks",
+        "item" => "Items",
+        "monster" => "Monsters",
+        "god" => "Gods",
+        "rule" => "House rules",
+        "handout" => "Handouts",
         _ => "Encounters",
     }
 }
@@ -143,9 +174,12 @@ pub fn Campaign.to_markdown(c: Campaign) -> str {
             if c.index_of(e.owner) is .Some(w) { out.push("\n*Written by ${c.entries[w].name}*\n") }
             if e.session > 0 { out.push("\n*Session ${e.session}*\n") }
             if !e.date.is_empty() { out.push("\n*${e.date}*\n") }
-            if !e.status.is_empty() { out.push("\n*${e.status}*\n") }
+            if !e.status.is_empty() { out.push("\n*${if kind == "faction" { "${upper_first(e.status)} to the party" } else { e.status }}*\n") }
             if !e.summary.is_empty() { out.push("\n${e.summary}\n") }
             if !e.body.is_empty() { out.push("\n${e.body}\n") }
+            for d in details_of(kind) { if !e.detail(d.key).is_empty() { out.push("\n**${d.title}:** ${e.detail(d.key)}\n") } }
+            let facts = c.facts(e)
+            if !facts.is_empty() { out.push("\n${std.text.join(facts, " ")}\n") }
         }
     }
     out
@@ -163,6 +197,14 @@ pub fn kind_name(kind: str) -> str {
         "event" => "Event",
         "lore" => "Lore",
         "thread" => "Loose thread",
+        "quest" => "Quest",
+        "secret" => "Secret",
+        "clock" => "Ticking clock",
+        "item" => "Item",
+        "monster" => "Monster",
+        "god" => "God",
+        "rule" => "House rule",
+        "handout" => "Handout",
         _ => "Encounter",
     }
 }
@@ -174,6 +216,12 @@ pub fn statuses(kind: str) -> Vec<str> {
         "npc" => ["alive", "missing", "dead"],
         "thread" => ["open", "resolved"],
         "encounter" => ["planned", "played"],
+        "quest" => ["open", "done", "failed"],
+        "secret" => ["hidden", "hinted at", "revealed"],
+        "clock" => ["running", "stopped", "done"],
+        "item" => ["in play", "lost", "destroyed"],
+        "faction" => ["neutral", "allied", "friendly", "wary", "hostile"],
+        "handout" => ["not shown", "shown"],
         _ => [],
     }
 }

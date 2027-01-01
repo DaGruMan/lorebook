@@ -109,7 +109,7 @@ priv fn pool_of(c: Campaign, kinds: Vec<str>, skip: Vec<u64>) -> Vec<u64> {
     for i in 0..c.entries.len() {
         if c.entries[i].trashed || !kinds.contains(c.entries[i].kind) || skip.contains(i) { continue }
         let status = c.entries[i].status
-        if status == "dead" || status == "resolved" || status == "planned" { continue }
+        if status == "dead" || status == "resolved" || status == "planned" || status == "destroyed" { continue }
         // A note only calls back to something that happened if it is from a session.
         if c.entries[i].kind == "note" && c.entries[i].session == 0 { continue }
         out.push(i)
@@ -393,6 +393,33 @@ pub fn slot_title(slot: str) -> str {
         "secret" => "Their secret",
         "haunt" => "Where to find them",
         "tie" => "Tie to the campaign",
+        "thing" => "What it is",
+        "power" => "What it can do",
+        "price" => "Its curse, or its price",
+        "origin" => "Where it has been",
+        "wanted" => "Who wants it",
+        "coins" => "Coins",
+        "goods" => "Something to sell",
+        "curio" => "Something odd",
+        "prize" => "The best of it",
+        "hidden" => "Where it is hidden",
+        "strings" => "The catch",
+        "keeper" => "Who runs it",
+        "room" => "The room",
+        "special" => "What to order",
+        "gossip" => "What people say",
+        "near" => "Near",
+        "rumor" => "The rumor",
+        "truth" => "The truth",
+        "teller" => "Who tells it",
+        "villain" => "Who is behind it",
+        "aim" => "Why they do it",
+        "step1" => "First",
+        "step2" => "Then",
+        "step3" => "After that",
+        "step4" => "Almost there",
+        "step5" => "If nobody stops it",
+        "flaw" => "How to stop it",
         _ => "Where it leads",
     }
 }

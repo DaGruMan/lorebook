@@ -1,0 +1,6 @@
+/// Places the points of a small web so that what is tied sits close together.
+Package {
+    name: "weave"
+    src: "."
+    caps: []
+}

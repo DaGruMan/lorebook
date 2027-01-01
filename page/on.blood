@@ -7,6 +7,7 @@ priv const UNSAVED: str = "lorebook-unsaved-2"
 /// Which campaign to open next time.
 priv const HERE: str = "lorebook-here"
 pub const PICKER: str = "restore-file"
+pub const PICTURE: str = "picture-file"
 
 priv fn said(text: str) -> Note { Note { text: text.clone(), bad: false } }
 priv fn wrong(text: str) -> Note { Note { text: text.clone(), bad: true } }
@@ -25,6 +26,8 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
     sub.storage(UNSAVED) { move text => .Rescued(move text) }
     sub.storage(HERE) { move id => .Remembered(move id) }
     sub.clipboard("prompt") { ok => .Copied(ok) }
+    sub.clipboard("prep") { ok => .PrepCopied(ok) }
+    sub.files("picture") { move r => .PictureRead(move r) }
     sub.route { move a => .Arrive(move a) }
     sub.visible { on => .Visible(on) }
     sub.files("restore") { move r => .FileRead(move r) }
@@ -97,10 +100,14 @@ priv fn State.show(mut s: State, panel: Panel) {
     s.panel = panel
     if panel is .Tools(side) { s.side = side }
     if panel != Panel.Write { s.timeline = false }
+    s.prep_note = Note {}
 }
 
 priv fn State.open(mut s: State, id: str) {
-    if id != s.current { s.saves.hurry() }
+    if id != s.current {
+        s.saves.hurry()
+        s.tie = NewTie {}
+    }
     s.current = id.clone()
     if s.open_at() is .Some(i) {
         s.here = s.room_of(s.shelf.entries[i])
@@ -127,8 +134,11 @@ priv fn State.enter(mut s: State, id: str, mut c: web.Cmds<Msg>) {
     s.place = ""
     s.encounter = .None
     s.person = .None
+    s.made = .None
     s.rolled = .None
     s.map_for = ""
+    s.portion = ""
+    s.calendar = false
     s.held = []
     s.story = .None
     s.found = .None
@@ -255,6 +265,7 @@ priv fn State.start_new(mut s: State, kind: str, name: str) {
     s.new_name = name.clone()
     s.new_owner = ""
     s.new_session = 0
+    s.new_date = ""
     s.new_note = ""
     s.suggest_name()
 }
@@ -290,7 +301,7 @@ pub fn box_id(b: Box) -> web.Id {
 }
 
 pub fn box_key(b: Box) -> str {
-    match b { .New => "new-box", .About => "about-box", .Files => "files-box" }
+    match b { .New => "new-box", .About => "about-box", .Files => "files-box", .Dates => "dates-box" }
 }
 
 priv fn State.story_ask(s: State) -> book.Ask {
@@ -381,7 +392,8 @@ priv fn State.failed(mut s: State, why: Why, text: str) {
             // Putting a campaign away has no box to show it in.
             s.saved = wrong(text)
         },
-        .Sample => s.saved = wrong(text),
+        .SaveCalendar => s.dates_note = text.clone(),
+        .Picture(_) | .Sample => s.saved = wrong(text),
         .TakeIn | .Restore => {
             s.files_note = text.clone()
             s.saved = wrong(text)
@@ -409,6 +421,7 @@ priv fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web
         .KeepMade => {
             s.welcome(res.json<book.Entry>()?)
             s.person = .None
+            s.made = .None
             s.rolled = .None
             s.held = []
             s.saved = said("Added to your notes")
@@ -436,6 +449,24 @@ priv fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web
                     s.shelf.campaigns.push(move t)
                     s.enter(id, mut c)
                 },
+            }
+        },
+        .SaveCalendar => {
+            let t = res.json<book.Title>()?
+            if s.shelf.title_at(t.id) is .Some(i) { s.shelf.campaigns[i] = move t }
+            c.close_dialog(box_id(.Dates))
+            s.reread()
+            s.pick_today()
+        },
+        .Picture(id) => {
+            let name = res.json<book.Saved>()?.name
+            s.saved = Note {}
+            if s.shelf.index_of(id) is .Some(i) {
+                s.shelf.entries[i].picture = name
+                s.saves.touch(id)
+                s.saves.hurry()
+                s.saved = said("Saving…")
+                s.keep_copy(mut c)
             }
         },
         .Sample => s.send(.TakeIn, web.Request.post("/api/take-in", .Json(res.text())), mut c),
@@ -494,12 +525,36 @@ priv fn State.show_timeline(mut s: State, mut c: web.Cmds<Msg>) {
     s.saves.hurry()
     s.reread()
     s.timeline = true
+    s.calendar = false
     s.show(.Write)
     // Back where they were, if they came from something on it.
     if s.open_at() is .Some(i) {
         let e = s.shelf.entries[i]
         if e.kind == "event" || e.session > 0 { c.scroll_into_view(.Select("#at-${e.id}"), web.ScrollIntoViewOptions { block: .Center }) }
     }
+}
+
+priv fn State.show_calendar(mut s: State) {
+    s.saves.hurry()
+    s.reread()
+    s.timeline = true
+    s.calendar = true
+    s.show(.Write)
+    if !s.campaign.almanac.has(s.day) { s.pick_today() }
+}
+
+/// Turns the calendar to the latest day in the notes, or else to its first.
+priv fn State.pick_today(mut s: State) {
+    s.day = s.campaign.today() ?? almanac.Day { year: 1, month: 0, day: 1 }
+    if s.day.day == 0 { s.day.day = 1 }
+}
+
+/// Changes the open entry, and has it saved.
+priv fn State.change(mut s: State, mut c: web.Cmds<Msg>, f: (mut book.Entry) -> ()) {
+    let .Some(i) = s.open_at() else { return }
+    f(mut s.shelf.entries[i])
+    s.reread()
+    s.touch(mut c)
 }
 
 /// Goes to an address. One that leads nowhere any more goes to the list of campaigns.
@@ -515,10 +570,22 @@ priv fn State.land(mut s: State, a: Address, mut c: web.Cmds<Msg>) {
         return
     }
     if !known { s.go_home(mut c); return }
+    if at.starts_with("show-") {
+        let shown = at[5..at.len()].clone()
+        if s.shelf.index_of(shown) is .Some(i) && s.shelf.entries[i].kind == "handout" {
+            s.here = id
+            s.open(shown)
+            s.show(.Show)
+            return
+        }
+    }
     if s.home || s.here != id { s.enter(id, mut c) }
     match at {
         "notes" => s.show(.List),
         "timeline" => s.show_timeline(mut c),
+        "calendar" => s.show_calendar(),
+        "prep" => s.show(.Prep),
+        "web" => s.show(.Web),
         "ask" => s.show(.Tools(.Ask)),
         "generate" => s.show(.Tools(.Forge)),
         _ => s.show(.Overview),
@@ -571,6 +638,13 @@ priv fn State.roll(mut s: State) {
             return
         },
         .Encounter => (),
+        _ => {
+            let what = make_of(s.making)
+            let keep = if s.made is .Some(m) && m.what == what { held_of(m.parts, s.held) } else { [] }
+            let ask = book.MakeAsk { what, place: s.place.clone(), sort: s.sort.clone(), keep, seed: s.seed }
+            s.made = .Some(s.shelf.campaign(s.here).make(ask))
+            return
+        },
     }
     let keep = if s.encounter is .Some(enc) { held_of(enc.parts, s.held) } else { [] }
     let ask = book.ForgeAsk { place: s.place.clone(), mood: s.mood.clone(), keep, seed: s.seed }
@@ -615,6 +689,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             }
             if s.side == Side.Forge { s.forge_note = note } else { s.ask_note = note }
         },
+        .PrepCopied(ok) => s.prep_note = if ok { said("Copied. It has your secrets in it.") } else { wrong("The browser didn't allow copying.") },
         .Visible(on) => if !on { s.saves.hurry() },
         .Second => {
             let .Some(a) = s.asking.take() else { return }
@@ -648,6 +723,81 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
                 c.set_title(s.page_title())
             }
             s.touch(mut c)
+        },
+        .Detail(key, text) => {
+            let .Some(i) = s.open_at() else { return }
+            s.shelf.entries[i].set_detail(key, move text)
+            s.touch(mut c)
+        },
+        .Who(id) => s.change(mut c) { mut e: book.Entry => e.hand_to(id.clone()) },
+        .Forget(id) => s.change(mut c) { mut e: book.Entry => e.past.retain({ p => p != id }) },
+        .TieTo(id) => s.tie.to = move id,
+        .TieHow(how) => s.tie.how = move how,
+        .TieNote(note) => s.tie.note = move note,
+        .AddTie => {
+            let t = book.Tie { to: s.tie.to.clone(), how: s.tie.how.clone(), note: s.tie.note.trim() }
+            if t.to.is_empty() { return }
+            s.tie = NewTie {}
+            // One each way is enough to say, and a new one takes the old one's place.
+            s.change(mut c) { mut e: book.Entry =>
+                e.ties.retain({ x => x.to != t.to })
+                e.ties.push(t.clone())
+            }
+        },
+        .DropTie(id) => s.change(mut c) { mut e: book.Entry => e.ties.retain({ t => t.to != id }) },
+        .Tick => {
+            let session = s.campaign.latest_session()
+            s.change(mut c) { mut e: book.Entry => e.tick(session) }
+        },
+        .Untick => s.change(mut c) { mut e: book.Entry => e.untick() },
+        .PickPicture => c.read_files("picture", .Select("#$PICTURE"), max_bytes: 20_000_000, max_files: 1),
+        .PictureRead(r) => {
+            let .Some(i) = s.open_at() else { return }
+            let bytes: Vec<u8> = []
+            if r is .Ok(files) { if !files.is_empty() { bytes = files[0].bytes.clone() } }
+            if bytes.is_empty() { s.saved = wrong("That picture couldn't be read. It can be up to 20 MB."); return }
+            s.saved = said("Sending the picture…")
+            s.send(.Picture(s.shelf.entries[i].id.clone()), web.Request.post("/api/pictures", .Bytes(bytes)), mut c)
+        },
+        .DropPicture => s.change(mut c) { mut e: book.Entry => e.picture = "" },
+        .Calendar => s.show_calendar(),
+        .Turn(by) => {
+            let n = s.campaign.almanac.months.len().to_i64()
+            if n == 0 { return }
+            let at = s.day.year * n + s.day.month.to_i64() + by
+            let month = ((at % n) + n) % n
+            s.day = almanac.Day { year: (at - month) / n, month: month.to_u64(), day: 1 }
+        },
+        .PickDay(day) => s.day.day = day,
+        .Region(r) => s.portion = move r,
+        .CopyPrep => c.clipboard_write(s.shelf.campaign(s.here).prep_text(), reply_key: "prep"),
+        .AskOnDay => {
+            s.start_new("event", "")
+            s.new_date = s.campaign.almanac.write(s.day)
+            s.new_session = s.campaign.session_on(s.day)
+            c.show_modal(box_id(.New))
+            c.focus_target(.Select("#new-name"))
+        },
+        .AskDates => {
+            let a = if s.campaign.almanac.is_empty() { almanac.starter() } else { s.campaign.almanac.clone() }
+            let t = a.to_text()
+            s.dates = CalendarText { months: t.0.clone(), week: t.1.clone(), moons: t.2.clone(), feasts: t.3.clone() }
+            s.dates_note = ""
+            c.show_modal(box_id(.Dates))
+        },
+        .Dates(part, text) => match part {
+            .Months => s.dates.months = move text,
+            .Week => s.dates.week = move text,
+            .Moons => s.dates.moons = move text,
+            .Feasts => s.dates.feasts = move text,
+        },
+        .SaveDates => {
+            let .Some(i) = s.shelf.title_at(s.here) else { return }
+            let a = almanac.from_text(s.dates.months, s.dates.week, s.dates.moons, s.dates.feasts) catch {
+                almanac.Unclear { why } => { s.dates_note = why.clone(); return },
+            }
+            let t = book.Title { almanac: a, ..s.shelf.campaigns[i].clone() }
+            s.send(.SaveCalendar, web.Request.put_json("/api/titles", t), mut c)
         },
         .Bin => {
             let .Some(i) = s.open_at() else { return }
@@ -704,6 +854,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
                 status: if choices.is_empty() { "" } else { choices[0].clone() },
                 session,
                 kind,
+                date: s.new_date.clone(),
                 campaign: if !s.new_owner.is_empty() { s.new_place.clone() } else { s.here.clone() },
                 plays: if s.home || s.here.is_empty() { [] } else { [s.here.clone()] },
                 owner: s.new_owner.clone(),
@@ -784,12 +935,23 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         },
 
         .Make(what) => {
+            if s.making != what { s.held = [] }
             s.making = what
             s.forge_note = Note {}
         },
         .Walk(walk) => {
             s.walk = move walk
             s.held.retain({ k => k != "role" })
+        },
+        .Sort(sort) => {
+            s.sort = move sort
+            s.held.retain({ k => k != "thing" })
+        },
+        .KeepMade => {
+            let .Some(m) = s.made.clone() else { return }
+            let e = m.to_entry()
+            e.campaign = s.here.clone()
+            s.send(.KeepMade, web.Request.post_json("/api/entries", e), mut c)
         },
         .KeepPerson => {
             let .Some(p) = s.person.clone() else { return }
