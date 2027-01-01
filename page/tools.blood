@@ -1,4 +1,4 @@
-/// The right-hand column: links, the encounter forge, and questions for Claude.
+/// What an entry is tied to, and the pages for generating things and for asking.
 namespace page
 
 priv fn find(s: State, id: str) -> Option<view book.Entry> from { s } {
@@ -18,11 +18,8 @@ priv fn times(n: u64) -> str {
 }
 
 pub fn draw_links(s: State, mut v: web.View<Msg>) {
-    v.div(key: "links", id: "pane-links", class: "pane scroll") { v =>
-        let .Some(at) = s.open_at() else {
-            v.p(class: "note") { v => v.text("Open an entry to see what it's tied to.") }
-            return
-        }
+    v.div(key: "links", id: "pane-links") { v =>
+        let .Some(at) = s.open_at() else { return }
         let e = s.shelf.entries[at]
         v.h3 { v => v.text("Mentioned in") }
         v.div(key: "back") { v =>
@@ -64,9 +61,10 @@ pub fn draw_links(s: State, mut v: web.View<Msg>) {
 // ── The forge ────────────────────────────────────────────────────────────────
 
 pub fn draw_forge(s: State, mut v: web.View<Msg>) {
-    v.div(key: "forge", id: "pane-forge", class: "pane scroll") { v =>
+    v.div(key: "forge", id: "pane-forge", class: "page scroll") { v =>
+        v.h2 { v => v.text("Generate") }
         v.div(class: "choose", role: "group") { v =>
-            v.aria(.Label("What to make"))
+            v.aria(.Label("What to generate"))
             for m in [(Making.Encounter, "Encounter"), (Making.Person, "Person"), (Making.Map, "Map")] {
                 v.button_with(m.1, .Make(m.0), class: if s.making == m.0 { "on" } else { "" }) { v =>
                     v.aria(.Pressed(s.making == m.0))
@@ -215,8 +213,8 @@ priv fn draw_encounter(s: State, mut v: web.View<Msg>) {
                 v.field("forge-extra", "", s.extra, autocomplete: "off", placeholder: "Make it short, they only have an hour") { move t => .Extra(t) }
             }
             v.div(class: "row") { v =>
-                draw_claude(s, "forge-claude", "Write it up with Claude", .WriteStory, "btn", mut v)
-                v.button("forge-copy", "Copy prompt", .CopyStory, class: "btn quiet")
+                if s.claude { draw_claude(s, "forge-claude", "Write it up with Claude", .WriteStory, "btn", mut v) }
+                v.button("forge-copy", "Copy a prompt for Claude", .CopyStory, class: "btn quiet")
             }
             if s.story is .Some(text) {
                 v.label(key: "story-box") { v =>
@@ -255,13 +253,18 @@ priv fn draw_part(s: State, p: book.Part, mut v: web.View<Msg>) {
 priv fn draw_claude(s: State, key: str, label: str, move msg: Msg, class: str, mut v: web.View<Msg>) {
     v.button(key, label, move msg,
         class: class,
-        title: if s.claude { "" } else { "Claude Code isn't set up where Lorebook runs. Copy prompt works without it." },
+        title: if s.claude { "" } else { "" },
         disabled: !s.claude || s.asking is .Some(_),
     )
 }
 
+pub fn draw_check(s: State, e: book.Entry, mut v: web.View<Msg>) {
+    draw_claude(s, "ask-check", "Check “${e.name}” for contradictions", .Check, "btn wide", mut v)
+}
+
 pub fn draw_ask(s: State, mut v: web.View<Msg>) {
-    v.div(key: "ask", id: "pane-ask", class: "pane scroll") { v =>
+    v.div(key: "ask", id: "pane-ask", class: "page scroll") { v =>
+        v.h2 { v => v.text("Ask") }
         v.form("ask-form", "", { move _f => .Find }) { v =>
             v.label { v =>
                 v.text("Ask your campaign ")
@@ -270,14 +273,11 @@ pub fn draw_ask(s: State, mut v: web.View<Msg>) {
             v.submit("Ask", class: "btn gold")
         }
         if s.found is .Some(f) { draw_found(s, f, mut v) }
-        v.h3(key: "claude-title") { v => v.text("Ask Claude instead") }
-        v.p(key: "claude-why", class: "note") { v => v.text("Claude reads the same notes, and can work out what they don't say outright.") }
+        v.h3(key: "claude-title") { v => v.text("Need more than a search?") }
+        v.p(key: "claude-why", class: "note") { v => v.text(if s.claude { "Claude reads the same notes, and can work out what they don't say outright." } else { "Copy your question with your notes, and paste it into any Claude chat." }) }
         v.div(class: "row") { v =>
-            draw_claude(s, "ask-claude", "Ask Claude", .AskQuestion, "btn", mut v)
-            v.button("ask-copy", "Copy prompt", .CopyQuestion, class: "btn quiet")
-        }
-        if s.open_at() is .Some(i) {
-            draw_claude(s, "ask-check", "Check “${s.shelf.entries[i].name}” for contradictions", .Check, "btn wide", mut v)
+            if s.claude { draw_claude(s, "ask-claude", "Ask Claude", .AskQuestion, "btn", mut v) }
+            v.button("ask-copy", "Copy a prompt for Claude", .CopyQuestion, class: "btn quiet")
         }
         draw_note("ask-note", s.ask_note, mut v)
         for a in s.answers {
