@@ -7,7 +7,7 @@ host=${1:-}
 [[ $host =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]] || { echo "Usage: install.sh ADDRESS" >&2; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "Run this as root." >&2; exit 2; }
 here=$(cd "$(dirname "$0")/.." && pwd)
-for f in lorebook web/page.wasm web/style.css deploy/nginx.conf; do
+for f in lorebook web/page.wasm web/style.css web/demo/index.html web/demo/page.wasm deploy/nginx.conf; do
     [ -e "$here/$f" ] || { echo "Missing $f next to deploy/." >&2; exit 2; }
 done
 for c in nginx certbot openssl curl; do command -v $c >/dev/null || { echo "$c isn't installed." >&2; exit 2; }; done

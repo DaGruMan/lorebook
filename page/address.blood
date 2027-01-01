@@ -21,9 +21,12 @@ pub fn Address.get(a: Address, name: str) -> str {
     ""
 }
 
+/// What every address starts with.
+pub fn State.root(s: State) -> str { if s.demo { DEMO.clone() } else { "/" } }
+
 /// Where the page is now.
 pub fn State.whereabouts(s: State) -> Address {
-    if s.home { return Address { text: "/" } }
+    if s.home { return Address { text: s.root() } }
     let at = match s.section() {
         .Overview => if s.panel == Panel.Prep { "prep" } else if s.panel == Panel.Web { "web" } else { "overview" },
         .Timeline => if s.calendar { "calendar" } else { "timeline" },
@@ -31,5 +34,5 @@ pub fn State.whereabouts(s: State) -> Address {
         .Generate => "generate",
         .Notes => if s.panel == Panel.Show { "show-${s.current}" } else if s.panel == Panel.Write && !s.current.is_empty() { s.current.clone() } else { "notes" },
     }
-    Address { text: "/?c=${s.here}&at=$at" }
+    Address { text: "${s.root()}?c=${s.here}&at=$at" }
 }

@@ -8,3 +8,4 @@
 *.obj
 /lorebook
 /web/page.wasm
+/web/demo/

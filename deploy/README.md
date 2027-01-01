@@ -17,6 +17,9 @@ Blood is very young, so nothing here trusts it:
 - Lorebook runs as its own user, in a network with nothing else in it. It can't reach the internet, a database or
   another site. A small systemd service passes nginx's requests in.
 - It sees only its own folder, can write only to the campaign, and has limits on memory and processor time.
+- The demo at `/demo/` is the one part with no password. nginx serves it as plain files, so visitors never reach the
+  Lorebook program, and its pages aren't allowed to ask for anything outside `/demo/`. To leave it out, delete the
+  `/demo` blocks in the nginx file.
 - Claude is switched off. Copy prompt still works.
 
 Backups are the daily copies in `/var/lib/lorebook/backups`, on the same disk. Nothing copies them elsewhere.

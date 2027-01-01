@@ -59,7 +59,8 @@ pub fn Campaign.recall(c: Campaign, question: str) -> Reply {
     for i in 0..c.entries.len() { if c.entries[i].kind != "session" { order.push(i) } }
     for i in order {
         let e = c.entries[i]
-        if e.trashed { continue }
+        // What might come up on a table hasn't happened.
+        if e.trashed || e.kind == "table" { continue }
         let about = "${e.name} ${e.aka} ${if e.kind == "npc" || e.kind == "character" || e.kind == "session" { "" } else { kind_name(e.kind) }} ${e.status}"
         if c.index_of(e.owner) is .Some(w) { about.push(" ${c.entries[w].name}") }
         // What is set down comes before what is told, so that "who has it" quotes the plain answer.

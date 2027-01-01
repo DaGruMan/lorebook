@@ -1,6 +1,12 @@
 #!/bin/sh
-# Builds the page (WebAssembly) and the server.
+# Builds the page (WebAssembly), the server and the public demo.
 set -e
 cd "$(dirname "$0")"
-blood build page.wasm.bw_call -o web/page.wasm --emit cdylib --target wasm32-unknown-unknown --opt z --lto full
+page() { blood build "$1" -o "$2" --emit cdylib --target wasm32-unknown-unknown --opt z --lto full; }
+page page.wasm.bw_call web/page.wasm
 blood build lorebook.main --release -o lorebook
+rm -rf web/demo
+./lorebook demo
+cp -r web/fonts web/style.css web/sample.json web/demo/
+page page.demo_wasm.bw_call web/demo/page.wasm
+gzip -9 -k -n web/demo/page.wasm

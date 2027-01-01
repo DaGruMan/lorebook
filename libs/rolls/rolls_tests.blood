@@ -1,0 +1,49 @@
+namespace rolls
+
+fn rolled(all: Vec<(str, str)>, name: str) -> Vec<str> {
+    let rng = std.rand.seeded(7)
+    let out: Vec<str> = []
+    for _i in 0..400 { if roll(mut rng, all, name) is .Some(r) { if !out.contains(r.text) { out.push(r.text.clone()) } } }
+    out
+}
+
+test "each line is a result, whatever bullet it has" {
+    let rows = parse("- Fog\n\n* Rain\nSnow\n")
+    assert rows.len() == 3
+    assert rows[1] == Row { from: 2, to: 2, text: "Rain" }
+}
+
+test "numbers that run from one say how likely a line is" {
+    let rows = parse("1-3 Fog\n4. Rain\n5–6: Snow")
+    assert rows == [Row { from: 1, to: 3, text: "Fog" }, Row { from: 4, to: 4, text: "Rain" }, Row { from: 5, to: 6, text: "Snow" }]
+    assert size(rows) == 6
+}
+
+test "other numbers are part of the result" {
+    assert parse("2 wolves\n3 bandits")[0].text == "2 wolves"
+    assert parse("1 wolf\nnobody")[0].text == "1 wolf"
+}
+
+test "every line comes up, and only those" {
+    let all: Vec<(str, str)> = [("Weather", "Fog\nRain\nSnow")]
+    assert rolled(all, " weather ").len() == 3
+    assert rolled(all, "Names").is_empty()
+    assert rolled([("Empty", "\n")], "Empty").is_empty()
+}
+
+test "a likely line comes up more often" {
+    let rng = std.rand.seeded(1)
+    let fog: u64 = 0
+    for _i in 0..1000 { if roll(mut rng, [("W", "1-9 Fog\n10 Rain")], "W") is .Some(r) { if r.text == "Fog" { fog += 1 } } }
+    assert fog > 850 && fog < 950
+}
+
+test "a name in braces rolls on that table" {
+    let all: Vec<(str, str)> = [("Night", "A {Weather} night, {nobody} about"), ("Weather", "foggy")]
+    assert rolled(all, "Night") == ["A foggy night, {nobody} about"]
+}
+
+test "tables that ask for each other come to an end" {
+    let all: Vec<(str, str)> = [("A", "a{B}"), ("B", "b{A}")]
+    assert rolled(all, "A").len() == 1
+}

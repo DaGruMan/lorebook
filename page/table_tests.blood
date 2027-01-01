@@ -1,0 +1,66 @@
+namespace page
+
+test "a line added while playing goes at the end of the latest session" {
+    let t = opened(sample())?
+    t.send(.Jot("  They met a ferryman. "))
+    t.send(.KeepJot)
+    let first = only(t)
+    assert first.1.url == "/api/entries/e3"
+    assert body_of(first.1).contains("They met a ferryman.")
+    t.reply_json(first.0, 200, book.Entry { id: "e3", kind: "session", name: "Session 1", rev: 2 })
+    t.send(.Jot("He lied."))
+    t.send(.KeepJot)
+    assert t.state().shelf.entries[2].body == "They met a ferryman.\nHe lied."
+    assert t.state().jot.is_empty()
+    t.reply_json(only(t).0, 200, book.Entry { id: "e3", kind: "session", name: "Session 1", rev: 3 })
+    t.send(.KeepJot)
+    assert t.pending_fetches().is_empty()
+}
+
+test "notes are looked through before anything is added" {
+    let t = opened(sample())?
+    t.send(.AskBring)
+    t.send(.Bring("NPCs\n"))
+    t.send(.Bring("# NPCs\nMara: an innkeeper\nOsk: a priest\nJoss: a drowned man"))
+    t.send(.Sift)
+    assert t.pending_fetches().is_empty()
+    assert t.state().drafts.len() == 3
+    // Mara is in the notebook already.
+    assert t.state().left_out == [0]
+    t.send(.DraftKind(2, "lore"))
+    t.send(.DraftName(2, "Joss Calder"))
+    t.send(.BringIn)
+    let sent = only(t)
+    assert sent.1.url == "/api/bring-in"
+    let all = std.json.decode<Vec<book.Entry>>(body_of(sent.1))?
+    assert all.len() == 2
+    assert all[0].name == "Osk" && all[0].kind == "npc" && all[0].status == "alive" && all[0].campaign == "c1"
+    assert all[1].name == "Joss Calder" && all[1].kind == "lore"
+    let back: Vec<book.Entry> = [book.Entry { id: "e5", rev: 1, ..all[0].clone() }, book.Entry { id: "e6", rev: 1, ..all[1].clone() }]
+    t.reply_json(sent.0, 200, back)
+    assert t.state().shelf.entries.len() == 6
+    assert t.state().bring.is_empty() && t.state().panel == Panel.List
+}
+
+test "notes that are refused stay to be put right" {
+    let t = opened(sample())?
+    t.send(.Bring("Osk: a priest"))
+    t.send(.Sift)
+    t.send(.BringIn)
+    t.reply_json(only(t).0, 400, book.Problem { message: "Give it a name first." })
+    assert t.state().bring_note == "Give it a name first." && t.state().drafts.len() == 1
+}
+
+test "a campaign's own table can be rolled on" {
+    let c = sample()
+    c.entries.push(book.Entry { id: "e5", kind: "table", name: "Weather", campaign: "c1", body: "1-3 Fog\n4 Rain", rev: 1 })
+    let t = opened(c)?
+    t.send(.Go(.Tools(.Forge)))
+    assert t.render_html().contains("Weather")
+    t.send(.RollTable("e5"))
+    let .Some(r) = t.state().drawn.clone() else { assert false; return }
+    assert r.text == "Fog" || r.text == "Rain"
+    assert t.render_html().contains("Weather: ${r.number}")
+    t.send(.Open("e5"))
+    assert t.render_html().contains("Roll 1 to 4")
+}

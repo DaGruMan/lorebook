@@ -37,7 +37,7 @@ pub struct Finding { pub question: str, pub reply: book.Reply }
 pub struct Answered { pub id: u64, pub title: str, pub text: str, pub kept: bool }
 
 /// Why a request was sent, so that its reply finds its way.
-pub enum Why { Load, Create, KeepStory, KeepMade, KeepAnswer(u64), SaveTitle, SaveCalendar, Picture(str), Sample, TakeIn, Restore, Ask, Poll }
+pub enum Why { Load, Create, KeepStory, KeepMade, KeepAnswer(u64), SaveTitle, SaveCalendar, Picture(str), Sample, TakeIn, BringIn, Restore, Ask, Poll }
 
 /// What the forge is set to make.
 @derive(Copy, Eq, Show)
@@ -58,6 +58,10 @@ pub struct NewTie { pub to: str = "", pub how: str = "trusts", pub note: str = "
 pub struct Drawn { pub recipe: str, pub map: atlas.Map }
 
 pub struct State {
+    /// The public demo: nothing is sent or kept. See [[demo_app]].
+    pub demo: bool
+    /// What stands in for the server's notebook there.
+    pub stand_in: book.Shelf
     pub phase: Phase
     pub trouble: str
     /// Everything there is. This is what gets typed into.
@@ -118,6 +122,18 @@ pub struct State {
     pub tie: NewTie
     pub prep_note: Note
 
+    /// The line being added to the latest session, and what came of the last one.
+    pub jot: str
+    pub jot_note: Note
+    /// Notes being brought in, what was found in them, and which of that to leave out.
+    pub bring: str
+    pub drafts: Vec<book.Draft>
+    pub left_out: Vec<u64>
+    pub bring_note: str
+    /// The random table that was rolled on last, and what it gave.
+    pub table: str
+    pub drawn: Option<rolls.Result>
+
     pub place: str
     pub mood: str
     pub encounter: Option<book.Encounter>
@@ -149,10 +165,11 @@ pub struct State {
 
 pub fn blank(move _p: ()) -> State {
     State {
-        phase: .Loading, trouble: "", shelf: book.Shelf {}, here: "", home: true, address: "", arrived: "", before: "", campaign: book.Campaign {}, links: [], strangers: [], claude: false,
+        demo: false, stand_in: book.Shelf {}, phase: .Loading, trouble: "", shelf: book.Shelf {}, here: "", home: true, address: "", arrived: "", before: "", campaign: book.Campaign {}, links: [], strangers: [], claude: false,
         current: "", panel: .Overview, side: .Ask, search: "", folded: [], timeline: false, calendar: false, day: almanac.Day {}, portion: "",
         saves: drafts.Queue.new(), saved: Note {}, rescued: [], waiting: [],
         new_kind: "npc", new_name: "", new_owner: "", new_place: "", new_session: 0, new_date: "", new_note: "", about: book.Title {}, about_note: "", files_note: "", dates: CalendarText {}, dates_note: "", tie: NewTie {}, prep_note: Note {},
+        jot: "", jot_note: Note {}, bring: "", drafts: [], left_out: [], bring_note: "", table: "", drawn: .None,
         place: "", mood: "any", encounter: .None, held: [], extra: "", story: .None, making: .Encounter, walk: "any", person: .None, sort: "any", made: .None, map_kind: "dungeon", rolled: .None, map_for: "", shown: .None, forge_note: Note {}, seed: 1,
         question: "", found: .None, ask_note: Note {}, asking: .None, answers: [],
     }
@@ -163,7 +180,7 @@ pub fn blank(move _p: ()) -> State {
 pub enum Field { Name, Aka, Summary, Body, Status, Session, Player, Campaign, Date }
 
 @derive(Copy, Eq, Show)
-pub enum Box { New, About, Files, Dates }
+pub enum Box { New, About, Files, Dates, Bring }
 
 @derive(Copy, Eq, Show)
 pub enum AboutField { Name, Party, Tone }
@@ -234,6 +251,20 @@ pub enum Msg {
     SaveTitle
     PutAway(str)
     AskFiles
+    Jot(str)
+    KeepJot
+    AskBring
+    Bring(str)
+    PickNotes
+    NotesRead(Result<Vec<web.FileData>, web.FileError>)
+    Sift
+    BackToText
+    DraftKind(u64, str)
+    DraftName(u64, str)
+    LeaveOut(u64, bool)
+    BringIn
+    /// Rolls on one of the campaign's own tables.
+    RollTable(str)
     PickFile
     LookAround
     // The forge

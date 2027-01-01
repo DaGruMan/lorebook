@@ -8,6 +8,7 @@ priv const UNSAVED: str = "lorebook-unsaved-2"
 priv const HERE: str = "lorebook-here"
 pub const PICKER: str = "restore-file"
 pub const PICTURE: str = "picture-file"
+pub const NOTES: str = "notes-file"
 
 priv fn said(text: str) -> Note { Note { text: text.clone(), bad: false } }
 priv fn wrong(text: str) -> Note { Note { text: text.clone(), bad: true } }
@@ -15,6 +16,7 @@ priv fn wrong(text: str) -> Note { Note { text: text.clone(), bad: true } }
 pub fn on_mount(mut s: State, env: web.Env, mut c: web.Cmds<Msg>) {
     s.seed = env.seed.0 | 1
     s.arrived = env.query.clone()
+    if s.demo { s.fetch_sample(mut c); return }
     c.storage_get(UNSAVED)
     c.storage_get(HERE)
     s.send(.Load, web.Request.get("/api/shelf"), mut c)
@@ -30,6 +32,7 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
     sub.files("picture") { move r => .PictureRead(move r) }
     sub.route { move a => .Arrive(move a) }
     sub.visible { on => .Visible(on) }
+    sub.files("notes") { move r => .NotesRead(move r) }
     sub.files("restore") { move r => .FileRead(move r) }
     if s.asking is .Some(a) {
         sub.every("second", std.time.seconds(1), .Second)
@@ -41,8 +44,20 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
 
 /// Every change carries a header that no other site's page is allowed to send.
 priv fn State.send(mut s: State, move why: Why, move req: web.Request, mut c: web.Cmds<Msg>) {
+    if s.demo { s.answer_here(move why, req, mut c); return }
     let id = c.fetch(req.with_header("X-Lorebook", "1"))
     s.waiting.push((id, move why))
+}
+
+/// The sample is a plain file, and the only thing the demo ever asks for.
+priv fn State.fetch_sample(mut s: State, mut c: web.Cmds<Msg>) {
+    let id = c.fetch(web.Request.get("${s.root()}sample.json"))
+    s.waiting.push((id, .Sample))
+}
+
+/// Opens this campaign again next time.
+priv fn State.remember(s: State, mut c: web.Cmds<Msg>) {
+    if !s.demo { c.storage_set(HERE, s.here) }
 }
 
 priv fn State.claim(mut s: State, id: web.RequestId) -> Option<Why> {
@@ -70,6 +85,7 @@ priv fn explain_status(code: u16, body: str) -> str {
 
 /// Sends the saves that are due, one after the other.
 priv fn State.push_saves(mut s: State, mut c: web.Cmds<Msg>) {
+    if s.demo { s.keep_here(); return }
     let .Some(key) = s.saves.next() else { return }
     let .Some(i) = s.shelf.index_of(key) else { return }
     let req = web.Request.put_json("/api/entries/$key", s.shelf.entries[i])
@@ -78,7 +94,7 @@ priv fn State.push_saves(mut s: State, mut c: web.Cmds<Msg>) {
 }
 
 /// Works out again what depends on the text: who mentions whom, and who is missing.
-priv fn State.reread(mut s: State) {
+pub fn State.reread(mut s: State) {
     s.campaign = s.shelf.campaign(s.here)
     s.links = s.campaign.links()
     let recipe = if s.open_at() is .Some(i) { s.shelf.entries[i].map.clone() } else { "" }
@@ -107,6 +123,7 @@ priv fn State.open(mut s: State, id: str) {
     if id != s.current {
         s.saves.hurry()
         s.tie = NewTie {}
+        s.drawn = .None
     }
     s.current = id.clone()
     if s.open_at() is .Some(i) {
@@ -120,7 +137,7 @@ priv fn State.open(mut s: State, id: str) {
 
 priv fn State.touch(mut s: State, mut c: web.Cmds<Msg>) {
     s.saves.touch(s.current)
-    s.saved = said("Saving…")
+    s.saved = if s.demo { Note {} } else { said("Saving…") }
     s.keep_copy(mut c)
 }
 
@@ -143,6 +160,9 @@ priv fn State.enter(mut s: State, id: str, mut c: web.Cmds<Msg>) {
     s.story = .None
     s.found = .None
     s.forge_note = Note {}
+    s.jot = ""
+    s.jot_note = Note {}
+    s.drawn = .None
     s.current = ""
     s.reread()
     let latest: u64 = 0
@@ -154,8 +174,20 @@ priv fn State.enter(mut s: State, id: str, mut c: web.Cmds<Msg>) {
     }
     s.meet()
     s.show(.Overview)
-    c.storage_set(HERE, id)
+    s.remember(mut c)
     c.set_title(s.page_title())
+}
+
+/// The latest session that has been written up, which is the one being played.
+pub fn State.latest_entry(s: State) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..s.shelf.entries.len() {
+        let e = s.shelf.entries[i]
+        if e.trashed || e.kind != "session" || e.campaign != s.here { continue }
+        if best is .Some(b) { if s.shelf.entries[b].session > e.session { continue } }
+        best = .Some(i)
+    }
+    best
 }
 
 priv fn State.page_title(s: State) -> str {
@@ -164,6 +196,7 @@ priv fn State.page_title(s: State) -> str {
 
 /// Leaves whatever isn't saved yet with the browser, in case the page goes away first.
 priv fn State.keep_copy(s: State, mut c: web.Cmds<Msg>) {
+    if s.demo { return }
     let loose: Vec<book.Entry> = []
     for e in s.shelf.entries {
         if s.saves.holds(e.id) { loose.push(e.clone()) }
@@ -301,7 +334,7 @@ pub fn box_id(b: Box) -> web.Id {
 }
 
 pub fn box_key(b: Box) -> str {
-    match b { .New => "new-box", .About => "about-box", .Files => "files-box", .Dates => "dates-box" }
+    match b { .New => "new-box", .About => "about-box", .Files => "files-box", .Dates => "dates-box", .Bring => "bring-box" }
 }
 
 priv fn State.story_ask(s: State) -> book.Ask {
@@ -378,7 +411,7 @@ priv fn version_of(text: str) -> u64 {
 
 // ── Replies ──────────────────────────────────────────────────────────────────
 
-priv fn State.failed(mut s: State, why: Why, text: str) {
+pub fn State.failed(mut s: State, why: Why, text: str) {
     match why {
         .Load => {
             s.phase = .Broken
@@ -393,7 +426,9 @@ priv fn State.failed(mut s: State, why: Why, text: str) {
             s.saved = wrong(text)
         },
         .SaveCalendar => s.dates_note = text.clone(),
-        .Picture(_) | .Sample => s.saved = wrong(text),
+        .BringIn => s.bring_note = text.clone(),
+        .Picture(_) => s.saved = wrong(text),
+        .Sample => if s.phase == Phase.Loading { s.phase = .Broken; s.trouble = text.clone() } else { s.saved = wrong(text) },
         .TakeIn | .Restore => {
             s.files_note = text.clone()
             s.saved = wrong(text)
@@ -402,7 +437,7 @@ priv fn State.failed(mut s: State, why: Why, text: str) {
     }
 }
 
-priv fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web.Cmds<Msg>) -> Result<(), web.NetError> {
+pub fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web.Cmds<Msg>) -> Result<(), web.NetError> {
     match move why {
         .Load => s.receive(res.json<book.Notebook>()?, mut c),
         .Create => {
@@ -457,6 +492,20 @@ priv fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web
             c.close_dialog(box_id(.Dates))
             s.reread()
             s.pick_today()
+        },
+        .BringIn => {
+            let added = res.json<Vec<book.Entry>>()?
+            for e in added { s.shelf.entries.push(e.clone()) }
+            c.close_dialog(box_id(.Bring))
+            s.bring = ""
+            s.drafts = []
+            s.left_out = []
+            s.folded = []
+            s.search = ""
+            s.portion = ""
+            s.reread()
+            s.show(.List)
+            s.saved = said("Added ${counted(added.len(), "entry", "entries")}")
         },
         .Picture(id) => {
             let name = res.json<book.Saved>()?.name
@@ -517,7 +566,7 @@ priv fn State.go_home(mut s: State, mut c: web.Cmds<Msg>) {
     s.saves.hurry()
     s.home = true
     s.search = ""
-    c.storage_remove(HERE)
+    if !s.demo { c.storage_remove(HERE) }
     c.set_title(s.page_title())
 }
 
@@ -565,7 +614,7 @@ priv fn State.land(mut s: State, a: Address, mut c: web.Cmds<Msg>) {
     if s.shelf.index_of(at) is .Some(_) {
         if known { s.here = id }
         s.open(at)
-        c.storage_set(HERE, s.here)
+        s.remember(mut c)
         c.set_title(s.page_title())
         return
     }
@@ -711,7 +760,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         },
         .Open(id) => {
             s.open(id)
-            c.storage_set(HERE, s.here)
+            s.remember(mut c)
             c.set_title(s.page_title())
         },
         .Close(b) => c.close_dialog(box_id(b)),
@@ -719,7 +768,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         .Edit(field, text) => {
             s.edit(field, move text)
             if field == Field.Campaign {
-                c.storage_set(HERE, s.here)
+                s.remember(mut c)
                 c.set_title(s.page_title())
             }
             s.touch(mut c)
@@ -836,7 +885,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             if on { s.shelf.entries[i].plays.push(move id) }
             s.follow(i)
             s.touch(mut c)
-            c.storage_set(HERE, s.here)
+            s.remember(mut c)
             c.set_title(s.page_title())
         },
         .NewKind(kind) => {
@@ -884,6 +933,70 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             s.files_note = ""
             c.show_modal(box_id(.Files))
         },
+        .Jot(text) => s.jot = move text,
+        .KeepJot => {
+            let line = s.jot.trim()
+            let .Some(i) = s.latest_entry() else { return }
+            if line.is_empty() { return }
+            let body = s.shelf.entries[i].body.trim_end()
+            s.shelf.entries[i].body = if body.is_empty() { line } else { "$body\n$line" }
+            s.jot = ""
+            s.jot_note = said("Added to ${s.shelf.entries[i].name}.")
+            s.saves.touch(s.shelf.entries[i].id)
+            s.saves.hurry()
+            s.saved = if s.demo { Note {} } else { said("Saving…") }
+            s.keep_copy(mut c)
+            s.reread()
+            c.focus_target(.Select("#jot"))
+        },
+        .AskBring => {
+            s.saves.hurry()
+            s.drafts = []
+            s.left_out = []
+            s.bring_note = ""
+            c.show_modal(box_id(.Bring))
+        },
+        .Bring(text) => s.bring = move text,
+        .PickNotes => c.read_files("notes", .Select("#$NOTES"), max_bytes: 2_000_000, max_files: 1),
+        .NotesRead(r) => {
+            let text: Option<str> = match r {
+                .Ok(files) => if files.is_empty() { .None } else { files[0].text() },
+                .Err(_) => .None,
+            }
+            match text {
+                .Some(t) => { s.bring = t.clone(); s.bring_note = "" },
+                .None => s.bring_note = "That file couldn't be read. It has to be plain text or Markdown, up to 2 MB.",
+            }
+        },
+        .Sift => {
+            let taken: Vec<str> = []
+            for e in s.campaign.entries { if !e.trashed { taken.push(e.name.clone()) } }
+            s.drafts = book.read_notes(s.bring, taken)
+            s.left_out = []
+            for i in 0..s.drafts.len() { if s.drafts[i].known { s.left_out.push(i) } }
+            s.bring_note = if s.drafts.is_empty() { "There's nothing in it yet. Paste some notes, or choose a file." } else { "" }
+        },
+        .BackToText => { s.drafts = []; s.bring_note = "" },
+        .DraftKind(i, kind) => if i < s.drafts.len() { s.drafts[i].kind = move kind },
+        .DraftName(i, name) => if i < s.drafts.len() { s.drafts[i].name = move name },
+        .LeaveOut(i, out) => {
+            s.left_out.retain({ k => k != i })
+            if out { s.left_out.push(i) }
+        },
+        .BringIn => {
+            let all: Vec<book.Entry> = []
+            for i in 0..s.drafts.len() { if !s.left_out.contains(i) { all.push(s.drafts[i].to_entry(s.here)) } }
+            if all.is_empty() { s.bring_note = "Tick at least one."; return }
+            s.bring_note = ""
+            s.send(.BringIn, web.Request.post_json("/api/bring-in", all), mut c)
+        },
+        .RollTable(id) => {
+            let .Some(i) = s.shelf.index_of(id) else { return }
+            s.seed = s.seed.wrapping_add(0x9e37_79b9_7f4a_7c15)
+            let rng = std.rand.seeded(s.seed)
+            s.table = id.clone()
+            s.drawn = rolls.roll(mut rng, s.shelf.campaign(s.here).tables(), s.shelf.entries[i].name)
+        },
         .PickFile => c.read_files("restore", .Select("#$PICKER"), max_bytes: 33_000_000, max_files: 1),
         .FileRead(r) => {
             let text: Option<str> = match r {
@@ -905,7 +1018,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
                 .None => s.files_note = "That file couldn't be read.",
             }
         },
-        .LookAround => s.send(.Sample, web.Request.get("/sample.json"), mut c),
+        .LookAround => s.fetch_sample(mut c),
 
         .Place(id) => {
             s.place = move id

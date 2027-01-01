@@ -1,0 +1,80 @@
+/// The demo: the same page with nothing behind it. Whatever would go to the server is answered
+/// here instead, from a copy of the sample that is gone when the page is closed. It never touches
+/// what the browser remembers either, because the real notebook may be at the same address.
+namespace page
+
+/// Where the demo is served from. Only its own files are ever asked for.
+pub const DEMO: str = "/demo/"
+
+priv fn demo_blank(move _p: ()) -> State { State { demo: true, ..blank(()) } }
+
+pub fn demo_app() -> web.App<State, Msg, ()> {
+    web.App.from("lorebook-demo", demo_blank, draw, on).on_mount(on_mount).listen(listen)
+}
+
+priv fn of_refusal(r: book.Refusal) -> web.NetError {
+    let (code, why) = match r {
+        .Invalid(why) => (400u16, why.clone()),
+        .Missing => (404u16, "That entry isn't in the notebook any more."),
+        .Stale => (409u16, "This entry was changed somewhere else."),
+    }
+    .Status(code, std.json.encode(book.Problem { message: why }))
+}
+
+priv fn reply<T: std.Json>(value: T) -> web.Response {
+    web.Response { body: std.bytes.of_str(std.json.encode(value)) }
+}
+
+priv fn body_as<T: std.Json>(req: web.Request) -> T fails { book.Refusal } {
+    let text = match req.body { .Json(t) => t.clone(), _ => "" }
+    std.json.decode<T>(text) catch { _ => fail .Invalid("That couldn't be read.") }
+}
+
+/// What the server would have said.
+priv fn State.pretend(mut s: State, why: Why, req: web.Request) -> web.Response fails { book.Refusal } {
+    match why {
+        .Load => reply(book.Notebook { shelf: s.stand_in.clone(), claude: false }),
+        .Create | .KeepStory | .KeepMade | .KeepAnswer(_) => {
+            let i = s.stand_in.add(body_as<book.Entry>(req)?)?
+            reply(s.stand_in.entries[i])
+        },
+        .BringIn => reply(s.stand_in.add_all(body_as<Vec<book.Entry>>(req)?)?),
+        .SaveTitle | .SaveCalendar => {
+            let i = s.stand_in.entitle(body_as<book.Title>(req)?)?
+            reply(s.stand_in.campaigns[i])
+        },
+        .TakeIn => {
+            let i = s.stand_in.take_in(body_as<book.Campaign>(req)?)?
+            reply(s.stand_in.campaigns[i])
+        },
+        _ => fail .Invalid("The demo can't do that."),
+    }
+}
+
+/// Answers a request on the spot.
+pub fn State.answer_here(mut s: State, move why: Why, req: web.Request, mut c: web.Cmds<Msg>) {
+    let whole = why.clone()
+    let res = s.pretend(why, req) catch { r => { s.failed(whole, explain(of_refusal(r))); return } }
+    if s.replied(move why, res, mut c) is .Err(e) { s.failed(whole, explain(e)) }
+}
+
+/// Takes the changes that are due into the copy.
+pub fn State.keep_here(mut s: State) {
+    let any = false
+    while s.saves.next() is .Some(key) {
+        let .Some(i) = s.shelf.index_of(key) else { continue }
+        any = true
+        let at = s.stand_in.update(s.shelf.entries[i].clone()) catch {
+            r => { s.saved = Note { text: explain(of_refusal(r)), bad: true }; continue },
+        }
+        s.shelf.entries[i].rev = s.stand_in.entries[at].rev
+        s.saved = Note {}
+    }
+    if any { s.reread() }
+}
+
+pub fn draw_demo(mut v: web.View<Msg>) {
+    v.p(key: "demo", class: "demo", role: "note") { v =>
+        v.text("This is a demo with a made-up campaign. Change anything you like: it stays in this tab, and reloading puts it all back.")
+    }
+}

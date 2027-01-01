@@ -15,11 +15,15 @@ by reading the text, and rolls encounters, items and plots out of them. Initiati
 - **The timeline** puts history, sessions, events and the characters' notes in order, and each opens its page. Give the
   world its own months, weeks, holidays and moons, and it can be read as a calendar too.
 - **Overview** is where a campaign opens: the latest session, its characters and what is still open. From there,
-  **Prepare session** puts on one page what happened last, what is still moving and who is likely to come up.
+  **Prepare session** puts on one page what happened last, what is still moving and who is likely to come up. While you
+  play, one line there adds to the latest session.
 - **Handouts** are letters and pictures for the players. Show one on the screen with nothing else around it, or save it as a
   file to send. Players have no login of their own.
 - **Generate** rolls encounters, people, maps, items, treasure, taverns, rumors and villain plots. People come with a look, a wish, a secret and a tie to something already in
   your notes. Maps are of a dungeon, a town or a region, and come with what is in each room or town. Keep what you like.
+- **Random tables** of your own roll from the same page. Number the lines to make some likelier, and put the name of
+  another table in {braces} to roll on that one too.
+- **Bring in notes** reads text or Markdown you already have and suggests what each part is. You check it before it's added.
 - **Ask** answers questions such as "what was the kid they met at the beginning called?" from all of those notes. It
   quotes the lines it found and says whose notes they're from. This is a search that runs in the browser, not an AI:
   it knows many words for the same thing and when things happened, but it can't reason, and it says so when the notes
@@ -35,6 +39,9 @@ tools; Blood calls its Windows support experimental, and Lorebook has not been r
 
 Then open <http://127.0.0.1:3400>. It listens on your own computer only, and has no login.
 
+`./build.sh` also makes a demo in `web/demo`: the same page with the sample campaign, as plain files. It runs in the
+visitor's browser, has no server to talk to, saves nothing, and starts over when reloaded.
+
 To run it on a Linux server instead, behind a password, see [`deploy/`](deploy/README.md).
 
 ## Your notes
@@ -42,7 +49,7 @@ To run it on a Linux server instead, behind a password, see [`deploy/`](deploy/R
 Everything is in `data/lorebook.json`, which is plain text. A `data/campaign.json` from before there could be several
 campaigns is read once, and left as it is. Each day's first change copies the old file to
 `data/backups`. Pictures on handouts are files in `data/pictures`. A damaged file is never saved over. To move elsewhere, take the whole `data` folder, or use Files in the app for Markdown. A version
-from before items and quests can't open a file that has them.
+from before items and quests, or from before random tables, can't open a file that has them.
 
 ## Claude
 
@@ -58,13 +65,14 @@ Everything is Blood, including the page, which runs in the browser as WebAssembl
 | Folder | What it is |
 |---|---|
 | `book/` | What a campaign is: its rules, links, encounter forge and prompts. The server and the page share it |
-| `page/` | The page: state, what each action does, and what is drawn. `page/wasm` is its way into the browser |
+| `page/` | The page: state, what each action does, and what is drawn. `page/wasm` is its way into the browser, and `page/demo_wasm` the demo's |
 | `server/` | The file on disk, the web server, and running Claude |
 | `libs/mentions` | Library: finds known names in a text, and names nobody has recorded yet |
 | `libs/recall` | Library: answers a question with the passages that best fit it, allowing for other words, typos and time |
 | `libs/folk` | Library: names for people, towns and inns, and quick characters, from a seed |
 | `libs/atlas` | Library: maps of dungeons, towns and regions as SVG, from a seed |
 | `libs/trove` | Library: items, treasure, tavern and villain details, from a seed |
+| `libs/rolls` | Library: random tables written as plain lines, with ranges and tables inside tables |
 | `libs/almanac` | Library: calendars for made-up worlds, with weeks, moons and holidays, and dates as people write them |
 | `libs/weave` | Library: lays out a small web of names so that what is tied sits close together |
 | `libs/drafts` | Library: saves while someone types, one save at a time, and tries again after a failure |

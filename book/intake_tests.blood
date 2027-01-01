@@ -1,0 +1,62 @@
+namespace book
+
+fn names(all: Vec<Draft>) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in all { out.push("${d.kind}: ${d.name}") }
+    out
+}
+
+test "headings with names under them become entries of that kind" {
+    let found = read_notes("# My campaign\n\n## NPCs\n\n### Mara Vell\nKeeps the inn.\n\nPays double.\n\n### Old Tam\nRang the bell.\n\n## Places\n- **The Salt Crown**: an inn\n- Cray Harbor - a town of boats\n", [])
+    assert names(found) == ["npc: Mara Vell", "npc: Old Tam", "place: The Salt Crown", "place: Cray Harbor"]
+    assert found[0].body == "Keeps the inn.\n\nPays double."
+    assert found[3].body == "a town of boats"
+}
+
+test "sessions keep everything that is written in them" {
+    let found = read_notes("Session 3\nThey met Mara: she lied.\n\nThen they slept.\n\nSession 4: The fire\nIt burned.\n", [])
+    assert names(found) == ["session: Session 3", "session: Session 4: The fire"]
+    assert found[0].session == 3 && found[1].session == 4
+    assert found[0].body == "They met Mara: she lied.\n\nThen they slept."
+}
+
+test "smaller headings inside a session stay in it" {
+    let found = read_notes("## Session 1\nRain.\n### At the docks\nA fight.\n### NPCs\nMara\n## Session 2\nSun.", [])
+    assert names(found) == ["session: Session 1", "session: Session 2"]
+    assert found[0].body.contains("At the docks\nA fight.")
+    assert found[0].body.contains("Mara")
+}
+
+test "plain lines and paragraphs are guessed at" {
+    let found = read_notes("Joss Calder: a human priest, very tired\nThe Ember Blade: burns when it rains\nThe Grey Guild: runs the docks\n\nNobody knows who lit the lamp that night, and nobody asks.", [])
+    assert names(found) == ["npc: Joss Calder", "item: The Ember Blade", "faction: The Grey Guild", "note: Nobody knows who lit the lamp that night, and no…"]
+    assert found[3].body == "Nobody knows who lit the lamp that night, and nobody asks."
+}
+
+test "text right under a part's heading is kept" {
+    let found = read_notes("# Lore\nThe sea took the chapel.\nNobody rang.", [])
+    assert found == [Draft { kind: "lore", name: "Lore", body: "The sea took the chapel.\nNobody rang." }]
+}
+
+test "names that are taken are pointed out" {
+    let found = read_notes("Mara Vell: an innkeeper\nOsk: a priest", ["mara vell"])
+    assert found[0].known && !found[1].known
+}
+
+test "odd text does no harm" {
+    for t in ["", "\n\n", "#", "# ", "####### x", ": ", "- ", "é: ü", "Session ", "##\n##", "**", "Session 99999999999999999999"] { let _ = read_notes(t, []) }
+}
+
+test "drafts are added together or not at all" {
+    let s = Shelf { campaigns: [Title { id: "c1", name: "One" }], next_id: 2 }
+    let all: Vec<Entry> = []
+    for d in read_notes("# Characters\nAdda: a diver\n# NPCs\nMara: an innkeeper", []) { all.push(d.to_entry("c1")) }
+    let added = s.add_all(all) catch { _ => { assert false; return } }
+    assert added.len() == 2 && s.entries.len() == 2
+    assert s.entries[0].plays == ["c1"] && s.entries[1].campaign == "c1"
+    let bad: Vec<Entry> = [Entry { kind: "npc", name: "Fine", campaign: "c1" }, Entry { kind: "npc", name: "", campaign: "c1" }]
+    let refused = false
+    let none: Vec<Entry> = s.add_all(bad) catch { _ => { refused = true; [] } }
+    assert none.is_empty()
+    assert refused && s.entries.len() == 2
+}

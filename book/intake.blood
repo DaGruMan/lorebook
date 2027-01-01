@@ -1,0 +1,223 @@
+/// Making entries out of notes somebody already has: headings, lists of names and plain paragraphs.
+/// It only guesses, so the person looks through what it found before any of it is added.
+namespace book
+
+/// Something that could become an entry.
+@derive(Eq, Show)
+pub struct Draft {
+    pub kind: str,
+    pub name: str,
+    pub body: str,
+    pub session: u64 = 0,
+    /// Something in the notebook has this name already.
+    pub known: bool = false,
+}
+
+/// What people call the parts of their notes, and the kind that goes in each.
+priv fn kind_of_heading(title: str) -> str {
+    let t = uncolon(std.text.lower(title.trim()))
+    match t {
+        "characters" | "party" | "the party" | "player characters" | "pcs" | "heroes" => "character",
+        "npcs" | "npc" | "people" | "important people" | "non-player characters" | "allies" | "villains" | "enemies" => "npc",
+        "places" | "locations" | "place" | "location" | "cities" | "towns" | "settlements" | "geography" => "place",
+        "factions" | "faction" | "organizations" | "organisations" | "groups" | "guilds" => "faction",
+        "items" | "magic items" | "loot" | "treasure" | "artifacts" | "weapons" | "equipment" => "item",
+        "quests" | "quest" | "quest log" | "missions" | "jobs" => "quest",
+        "secrets" | "secrets and clues" | "clues" => "secret",
+        "events" | "history" | "timeline" => "event",
+        "lore" | "world" | "worldbuilding" | "background" | "legends" => "lore",
+        "sessions" | "session notes" | "session log" | "recaps" => "session",
+        "threads" | "loose threads" | "loose ends" | "open questions" | "plot hooks" | "hooks" => "thread",
+        "gods" | "deities" | "pantheon" | "religion" => "god",
+        "monsters" | "creatures" | "bestiary" => "monster",
+        "house rules" | "rules" | "homebrew" => "rule",
+        _ => "",
+    }
+}
+
+/// "NPCs:" is as good as "NPCs".
+priv fn uncolon(s: str) -> str { if s.ends_with(":") { s[0..s.len() - 1].trim() } else { s.clone() } }
+
+priv fn session_number(name: str) -> u64 {
+    let t = std.text.lower(name.trim())
+    if !t.starts_with("session ") { return 0 }
+    let from: u64 = 8
+    if t.len() > from && t.byte(from) == '#' { from += 1 }
+    let to = t.skip_bytes(from, |b: u8| -> bool { b >= '0' && b <= '9' })
+    std.num.min(std.num.parse_u64(t[from..to]) ?? 0, 9999)
+}
+
+priv fn has_word(text: str, words: Vec<str>) -> bool {
+    for w in mentions.words_of(text) { if words.contains(w) { return true } }
+    false
+}
+
+/// What a name and a few words about it sound like. "" when they don't say.
+priv fn guess(name: str, body: str) -> str {
+    if session_number(name) > 0 { return "session" }
+    let start = clip(body, 160)
+    if has_word(name, ["inn", "tavern", "tower", "keep", "castle", "harbor", "harbour", "city", "town", "village", "forest", "woods", "temple", "chapel", "island", "isle", "river", "mountain", "mountains", "cave", "caves", "mine", "mines", "ruins", "road", "bridge", "valley", "swamp", "bay", "dungeon", "crypt"]) { return "place" }
+    if has_word(name, ["guild", "order", "cult", "clan", "brotherhood", "sisterhood", "company", "syndicate", "council"]) { return "faction" }
+    if has_word(name, ["sword", "blade", "dagger", "axe", "bow", "ring", "amulet", "staff", "wand", "shield", "cloak", "orb", "helm", "spear", "hammer", "potion"]) { return "item" }
+    if has_word(start, ["he", "she", "his", "her", "innkeeper", "merchant", "priest", "priestess", "captain", "guard", "wizard", "witch", "blacksmith", "mayor", "king", "queen", "baron", "lord", "lady", "elf", "dwarf", "halfling", "gnome", "tiefling", "orc", "human"]) { return "npc" }
+    if has_word(start, ["inn", "tavern", "city", "town", "village", "forest", "temple", "island", "castle", "ruins"]) { return "place" }
+    ""
+}
+
+/// "### Mara Vell" is a heading of level 3.
+priv fn heading(line: str) -> Option<(u64, str)> {
+    let level = line.skip_bytes(0, |b: u8| -> bool { b == '#' })
+    if level == 0 || level > 6 || level >= line.len() || line.byte(level) != ' ' { return .None }
+    let title = unmarked(line[level..line.len()])
+    if title.is_empty() { .None } else { .Some((level, title)) }
+}
+
+/// Without the marks for bold and links that other programs leave in.
+priv fn unmarked(text: str) -> str {
+    text.replace("**", "").replace("__", "").replace("[[", "").replace("]]", "").trim()
+}
+
+/// Splits "- **Mara Vell**: keeps the inn" into the name and the rest. The name has to look like one.
+priv fn named(line: str) -> Option<(str, str)> {
+    let t = line.trim()
+    for mark in ["- ", "* ", "• "] { if t.starts_with(mark) { t = t[mark.len()..t.len()].trim() } }
+    t = unmarked(t)
+    for mark in [": ", " - ", " – ", " — "] {
+        let spot_at: Option<u64> = try t.find(mark)
+        let .Some(at) = spot_at else { continue }
+        let name = t[0..at].trim()
+        let rest = t[at + mark.len()..t.len()].trim()
+        if name.is_empty() || name.len() > 60 || rest.is_empty() || std.text.split(name, " ").len() > 6 { continue }
+        let first = name.byte(0)
+        if first >= 'a' && first <= 'z' { continue }
+        return .Some((name, rest))
+    }
+    .None
+}
+
+priv struct Reader {
+    out: Vec<Draft>
+    /// The kind that the heading around this asks for, and that heading's level and words.
+    section: str
+    section_level: u64
+    section_title: str
+    /// What is being read. Nothing is, when its name is "".
+    open: Draft
+    level: u64
+}
+
+priv fn Reader.close(mut r: Reader) {
+    let d = std.mem.replace(mut r.open, Draft { kind: "", name: "", body: "" })
+    d.body = d.body.trim()
+    if d.name.is_empty() { return }
+    if d.kind.is_empty() { d.kind = guess(d.name, d.body) }
+    if d.kind.is_empty() { d.kind = "lore" }
+    if d.kind == "session" && d.session == 0 { d.session = session_number(d.name) }
+    d.name = clip(d.name, 190)
+    r.out.push(move d)
+}
+
+priv fn Reader.begin(mut r: Reader, kind: str, name: str, body: str, level: u64) {
+    r.close()
+    r.open = Draft { kind: kind.clone(), name: name.clone(), body: body.clone() }
+    r.level = level
+}
+
+priv fn Reader.head(mut r: Reader, level: u64, title: str) {
+    let kind = kind_of_heading(title)
+    // A heading inside a session, or inside anything else that has started, is part of it.
+    let inside = !r.open.name.is_empty() && level > r.level && r.level > 0
+    if inside && (r.open.kind == "session" || !r.open.body.trim().is_empty()) {
+        r.open.body.push("\n\n$title")
+        return
+    }
+    // A title with nothing under it but more headings is only a title.
+    if inside { r.open.name = "" }
+    r.close()
+    if !kind.is_empty() {
+        r.section = kind
+        r.section_level = level
+        r.section_title = title.clone()
+        return
+    }
+    if level <= r.section_level { r.section = ""; r.section_level = 0; r.section_title = "" }
+    let at = if session_number(title) > 0 { "session" } else { r.section.clone() }
+    r.begin(at, title, "", level)
+}
+
+priv fn Reader.line(mut r: Reader, line: str) {
+    let t = line.trim()
+    if t.len() < 80 && session_number(unmarked(t)) > 0 {
+        let name = unmarked(t)
+        r.begin("session", uncolon(name), "", 0)
+        return
+    }
+    // Under "NPCs", or outside of everything, a line that gives a name starts an entry.
+    let loose = r.open.name.is_empty() || r.level == 0
+    if loose && r.open.kind != "session" {
+        if named(t) is .Some(n) {
+            r.begin(r.section.clone(), n.0, n.1, 0)
+            return
+        }
+    }
+    if r.open.name.is_empty() {
+        if t.is_empty() { return }
+        if r.section.is_empty() {
+            // A paragraph on its own. Its first words have to do for a name.
+            r.begin("note", clip(unmarked(t), 48), unmarked(line), 0)
+        } else {
+            r.begin(r.section.clone(), if r.section_title.is_empty() { clip(unmarked(t), 48) } else { r.section_title.clone() }, unmarked(line), 0)
+        }
+        return
+    }
+    // A blank line ends a paragraph that has no heading of its own, unless it's a session.
+    if t.is_empty() && r.level == 0 && r.open.kind != "session" { r.close(); return }
+    r.open.body.push("\n${unmarked(line)}")
+}
+
+/// What `text` seems to hold, in the order it was written. `taken` are the names already in use.
+pub fn read_notes(text: str, taken: Vec<str>) -> Vec<Draft> {
+    let r = Reader { out: [], section: "", section_level: 0, section_title: "", open: Draft { kind: "", name: "", body: "" }, level: 0 }
+    for line in text.lines() {
+        if heading(line) is .Some(h) { r.head(h.0, h.1) } else { r.line(line) }
+    }
+    r.close()
+    let seen: Vec<str> = []
+    for t in taken { seen.push(std.text.lower(t.trim())) }
+    for d in mut r.out { d.known = seen.contains(std.text.lower(d.name)) }
+    r.out
+}
+
+/// The entry a draft becomes in campaign `here`.
+pub fn Draft.to_entry(d: Draft, here: str) -> Entry {
+    let choices = statuses(d.kind)
+    let hero = d.kind == "character"
+    Entry {
+        kind: d.kind.clone(),
+        name: d.name.clone(),
+        body: d.body.clone(),
+        status: if choices.is_empty() { "" } else { choices[0].clone() },
+        session: if hero { 0 } else { d.session },
+        campaign: if hero { "" } else { here.clone() },
+        plays: if hero { [here.clone()] } else { [] },
+    }
+}
+
+/// Adds them all, or none if one of them is refused.
+pub fn Shelf.add_all(mut s: Shelf, all: Vec<Entry>) -> Vec<Entry> fails { Refusal } {
+    let next = s.clone()
+    let out: Vec<Entry> = []
+    for e in all {
+        let i = next.add(e.clone())?
+        out.push(next.entries[i].clone())
+    }
+    s = move next
+    out
+}
+
+/// Every random table in the campaign, as its name and its text.
+pub fn Campaign.tables(c: Campaign) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for e in c.entries { if e.kind == "table" && !e.trashed { out.push((e.name.clone(), e.body.clone())) } }
+    out
+}
