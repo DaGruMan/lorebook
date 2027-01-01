@@ -1,0 +1,81 @@
+/// The demo must never ask for anything but its sample, nor leave anything in the browser.
+namespace page
+
+const SAMPLE: str = "{\"version\":1,\"name\":\"Test\",\"next_id\":5,\"entries\":[{\"id\":\"e1\",\"kind\":\"place\",\"name\":\"The Salt Crown\",\"rev\":1},{\"id\":\"e2\",\"kind\":\"npc\",\"name\":\"Mara\",\"status\":\"alive\",\"rev\":1},{\"id\":\"e3\",\"kind\":\"session\",\"name\":\"Session 1\",\"session\":1,\"body\":\"Rain.\",\"rev\":1},{\"id\":\"e4\",\"kind\":\"handout\",\"name\":\"A letter\",\"rev\":1}]}"
+
+fn shown() -> web.TestApp<State, Msg> fails { std.NotFound } {
+    let t = web.TestApp.new(demo_app(), ())?
+    let waiting = t.pending_fetches()
+    assert waiting.len() == 1
+    assert waiting[0].1.url == "/demo/sample.json"
+    let id = waiting[0].0
+    t.reply_json(id, 200, std.json.decode<book.Campaign>(SAMPLE) catch { _ => book.Campaign {} })
+    t
+}
+
+fn quiet(t: web.TestApp<State, Msg>) {
+    assert t.pending_fetches().is_empty()
+    let html = t.render_html()
+    assert !html.contains("/api/")
+    assert !html.contains("Export and backups")
+}
+
+test "the demo opens its sample and says what it is" {
+    let t = shown()?
+    assert t.state().shelf.entries.len() == 4
+    assert t.render_html().contains("This is a demo")
+    assert t.state().address.starts_with("/demo/?c=")
+    quiet(t)
+}
+
+test "everything that saves stays in the demo" {
+    let t = shown()?
+    let at = t.state().here.clone()
+    t.send(.Open(t.state().shelf.entries[1].id.clone()))
+    t.send(.Edit(.Body, "Keeps the inn."))
+    t.send(.Visible(false))
+    quiet(t)
+    t.send(.Edit(.Body, "Keeps the inn and lies."))
+    t.send(.Visible(false))
+    assert !t.state().saves.unsaved() && !t.state().saved.bad
+    assert t.state().stand_in.entries[1].body == "Keeps the inn and lies."
+    t.send(.AskNew("npc", "Old Tam"))
+    t.send(.Create)
+    assert t.state().shelf.entries.len() == 5
+    t.send(.Make(.Person)); t.send(.Roll); t.send(.KeepPerson); quiet(t)
+    t.send(.Make(.Map)); t.send(.Roll); quiet(t); t.send(.KeepMap); quiet(t)
+    t.send(.Make(.Encounter)); t.send(.Roll); t.send(.KeepStory); quiet(t)
+    t.send(.Make(.Plot)); t.send(.Roll); t.send(.KeepMade); quiet(t)
+    assert t.state().shelf.entries.len() == 9
+    t.send(.AskDates); t.send(.SaveDates); quiet(t)
+    assert !t.state().campaign.almanac.is_empty()
+    t.send(.AskTitle("")); t.send(.About(.Name, "Another")); t.send(.SaveTitle); quiet(t)
+    assert t.state().shelf.campaigns.len() == 2
+    t.send(.PutAway(at)); t.send(.Home); quiet(t)
+}
+
+test "the demo leaves pictures, files and Claude out" {
+    let t = shown()?
+    t.send(.Open(t.state().shelf.entries[3].id.clone()))
+    let html = t.render_html()
+    assert html.contains("Show it to the players")
+    assert !html.contains("Add a picture") && !html.contains("Save it to send")
+    t.send(.Question("Who?"))
+    t.send(.AskQuestion)
+    t.send(.Check)
+    quiet(t)
+}
+
+test "a demo that can't load says so" {
+    let t = web.TestApp.new(demo_app(), ())?
+    let id = t.pending_fetches()[0].0
+    t.reply_json(id, 500, book.Problem { message: "" })
+    assert t.state().phase == Phase.Broken
+    assert t.render_html().contains("Something went wrong")
+}
+
+test "the real notebook shows no sign of the demo" {
+    let t = web.TestApp.new(app(), ())?
+    assert t.pending_fetches()[0].1.url == "/api/shelf"
+    assert !t.render_html().contains("This is a demo")
+}

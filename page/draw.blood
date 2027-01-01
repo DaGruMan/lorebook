@@ -9,6 +9,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
     }
     v.div(class: "app") { v =>
         v.attr("data-view", if s.panel == Panel.List { "list" } else { "open" })
+        if s.demo { draw_demo(mut v) }
         draw_mast(s, mut v)
         if s.home {
             draw_home(s, mut v)
@@ -25,8 +26,9 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
     }
     draw_new(s, mut v)
     draw_about(s, mut v)
-    draw_files(s, mut v)
+    if !s.demo { draw_files(s, mut v) }
     draw_dates(s, mut v)
+    draw_bring(s, mut v)
 }
 
 priv fn draw_mast(s: State, mut v: web.View<Msg>) {
@@ -40,7 +42,7 @@ priv fn draw_mast(s: State, mut v: web.View<Msg>) {
             }
         }
         v.p(id: "saved", class: if s.saved.bad { "saved bad" } else { "saved" }, role: "status") { v => v.text(s.saved.text) }
-        if s.home && s.phase == Phase.Open { v.button("files-open", "Export and backups", .AskFiles, class: "link") }
+        if s.home && s.phase == Phase.Open && !s.demo { v.button("files-open", "Export and backups", .AskFiles, class: "link") }
     }
 }
 
@@ -111,7 +113,7 @@ priv fn titles(s: State, ids: Vec<str>) -> str {
     std.text.join(names, ", ")
 }
 
-priv fn counted(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
+pub fn counted(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
 
 priv fn sum_up(s: State, id: str) -> str {
     let sessions: u64 = 0
@@ -129,7 +131,7 @@ priv fn sum_up(s: State, id: str) -> str {
     if party.is_empty() { out } else { "$out. With ${std.text.join(party, ", ")}." }
 }
 
-priv fn draw_note(id: str, n: Note, mut v: web.View<Msg>) {
+pub fn draw_note(id: str, n: Note, mut v: web.View<Msg>) {
     v.p(id: id, class: if n.bad { "note bad" } else { "note" }, role: "status") { v => v.text(n.text) }
 }
 
@@ -314,7 +316,7 @@ priv fn upper_first(t: str) -> str {
 }
 
 /// Kinds that don't belong to one session.
-priv const NO_SESSION: Vec<str> = ["character", "clock", "monster", "god", "rule", "handout"]
+priv const NO_SESSION: Vec<str> = ["character", "clock", "monster", "god", "rule", "handout", "table"]
 
 /// Keyed by entry, so that the cursor, the scroll position and undo start afresh with each one.
 priv fn draw_editor(s: State, e: book.Entry, mut v: web.View<Msg>) {
@@ -365,6 +367,7 @@ priv fn draw_editor(s: State, e: book.Entry, mut v: web.View<Msg>) {
         }
         if !book.who_title(e.kind).is_empty() { draw_who(s, e, mut v) }
         if e.kind == "clock" { draw_clock(e, mut v) }
+        if e.kind == "table" { draw_table(s, e, mut v) }
         if s.shelf.index_of(e.owner) is .Some(w) {
             v.label(key: "belongs") { v =>
                 v.text("Belongs to ")
@@ -398,18 +401,18 @@ priv fn draw_editor(s: State, e: book.Entry, mut v: web.View<Msg>) {
         }
         if s.shown is .Some(d) && d.recipe == e.map {
             v.div(key: "map-box", class: "map-box") { v =>
-                draw_map(d, mut v)
+                draw_map(s, d, mut v)
                 v.button("drop-map", "Take the map off this page", .DropMap, class: "link")
             }
         }
         if e.kind == "character" { draw_notes(s, e, mut v) }
-        if e.kind == "handout" { draw_picture(e, mut v) }
+        if e.kind == "handout" { draw_picture(s, e, mut v) }
         let after = e.kind == "secret" || e.kind == "handout"
         if !after { draw_details(e, mut v) }
         v.label(class: if after { "grow short" } else { "grow" }) { v =>
             v.text(if e.kind != "character" { notes_title(e.kind) } else if e.plays.len() > 1 { "About them, in all their campaigns " } else { "About them " })
             v.field("f-body", "", e.body, kind: .Area, attrs: [("spellcheck", "true")],
-                placeholder: "Write freely. When you use the name of anyone or anywhere in the notebook, the link makes itself.",
+                placeholder: if e.kind == "table" { "1-3 Fog\n4 Rain\n5-6 {Who is on the road}" } else { "Write freely. When you use the name of anyone or anywhere in the notebook, the link makes itself." },
             ) { move t => .Edit(.Body, t) }
         }
         if after { draw_details(e, mut v) }
@@ -417,7 +420,7 @@ priv fn draw_editor(s: State, e: book.Entry, mut v: web.View<Msg>) {
 }
 
 priv fn notes_title(kind: str) -> str {
-    match kind { "item" => "Its history, and other notes ", "secret" => "The whole truth ", "handout" => "What the players read ", _ => "Notes " }
+    match kind { "item" => "Its history, and other notes ", "secret" => "The whole truth ", "handout" => "What the players read ", "table" => "One result on each line ", _ => "Notes " }
 }
 
 /// The campaigns a character's note can belong to, `at` included even if they have left it.
@@ -569,7 +572,7 @@ priv fn draw_files(s: State, mut v: web.View<Msg>) {
     }
 }
 
-priv fn draw_problem(text: str, mut v: web.View<Msg>) {
+pub fn draw_problem(text: str, mut v: web.View<Msg>) {
     v.p(class: "note bad", role: "alert") { v => v.text(text) }
 }
 

@@ -142,7 +142,7 @@ pub fn draw_bonds(s: State, e: book.Entry, mut v: web.View<Msg>) {
 
 // ── Handouts ─────────────────────────────────────────────────────────────────
 
-pub fn draw_picture(e: book.Entry, mut v: web.View<Msg>) {
+pub fn draw_picture(s: State, e: book.Entry, mut v: web.View<Msg>) {
     v.div(key: "picture", class: "picture") { v =>
         if !e.picture.is_empty() {
             v.el("img") { v =>
@@ -152,6 +152,8 @@ pub fn draw_picture(e: book.Entry, mut v: web.View<Msg>) {
         }
         v.div(class: "row") { v =>
             v.button("show", "Show it to the players", .Go(.Show), class: "btn gold")
+            // The demo has nowhere to keep a picture and no file to hand out.
+            if s.demo { return }
             v.link("/api/handout/${e.id}", class: "btn", key: "send", title: "A file with only what the players may see") { v =>
                 v.attr("download", "")
                 v.text("Save it to send")

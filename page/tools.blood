@@ -89,6 +89,7 @@ pub fn draw_forge(s: State, mut v: web.View<Msg>) {
             _ => draw_make(s, make_of(s.making), mut v),
         }
         draw_note("forge-note", s.forge_note, mut v)
+        draw_tables(s, mut v)
     }
 }
 
@@ -183,7 +184,7 @@ priv fn draw_map_maker(s: State, mut v: web.View<Msg>) {
         v.button("roll", if s.rolled is .Some(_) { "Draw another" } else { "Draw a map" }, .Roll, class: "btn gold wide")
         if s.rolled is .Some(d) {
             v.h3 { v => v.text(d.map.name) }
-            draw_map(d, mut v)
+            draw_map(s, d, mut v)
             v.p(class: "note") { v => v.text(d.map.about) }
             v.ol(class: "parts legend") { v =>
                 for x in d.map.spots {
@@ -206,34 +207,42 @@ priv fn draw_place_options(s: State, none: str, chosen: str, mut v: web.View<Msg
 }
 
 /// A map, and a way to open it on its own, where it can be zoomed, saved and printed.
-pub fn draw_map(d: Drawn, mut v: web.View<Msg>) {
-    v.link("/api/map/${d.recipe}", class: "map", key: d.recipe, title: "Open the map on its own") { v =>
-        v.attr("target", "_blank")
-        v.el("svg") { v =>
-            v.attr("viewBox", "0 0 ${atlas.WIDTH} ${atlas.HEIGHT}")
-            v.attr("role", "img")
-            v.attr("aria-label", "Map of ${d.map.name}")
-            for x in d.map.shapes {
-                v.el("path") { v =>
-                    v.attr("d", x.d)
-                    v.attr("fill", x.fill)
-                    v.attr("stroke", x.stroke)
-                    v.attr("stroke-width", "${x.width}")
-                    if !x.dash.is_empty() { v.attr("stroke-dasharray", x.dash) }
-                }
-            }
-            for l in d.map.labels {
-                v.el("text") { v =>
-                    v.attr("x", "${l.x}")
-                    v.attr("y", "${l.y}")
-                    v.attr("font-size", "${l.size}")
-                    if l.slanted { v.attr("font-style", "italic") }
-                    v.text(l.text)
-                }
-            }
+pub fn draw_map(s: State, d: Drawn, mut v: web.View<Msg>) {
+    if s.demo {
+        v.div(class: "map", key: d.recipe) { v => draw_shapes(d, mut v) }
+    } else {
+        v.link("/api/map/${d.recipe}", class: "map", key: d.recipe, title: "Open the map on its own") { v =>
+            v.attr("target", "_blank")
+            draw_shapes(d, mut v)
         }
     }
 }
+
+priv fn draw_shapes(d: Drawn, mut v: web.View<Msg>) {
+    v.el("svg") { v =>
+        v.attr("viewBox", "0 0 ${atlas.WIDTH} ${atlas.HEIGHT}")
+        v.attr("role", "img")
+        v.attr("aria-label", "Map of ${d.map.name}")
+        for x in d.map.shapes {
+            v.el("path") { v =>
+                v.attr("d", x.d)
+                v.attr("fill", x.fill)
+                v.attr("stroke", x.stroke)
+                v.attr("stroke-width", "${x.width}")
+                if !x.dash.is_empty() { v.attr("stroke-dasharray", x.dash) }
+            }
+        }
+        for l in d.map.labels {
+            v.el("text") { v =>
+                v.attr("x", "${l.x}")
+                v.attr("y", "${l.y}")
+                v.attr("font-size", "${l.size}")
+                if l.slanted { v.attr("font-style", "italic") }
+                v.text(l.text)
+            }
+        }
+    }
+    }
 
 priv fn draw_encounter(s: State, mut v: web.View<Msg>) {
     v.div(key: "encounter") { v =>

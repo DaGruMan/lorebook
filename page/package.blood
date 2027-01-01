@@ -13,5 +13,6 @@ Package {
         Dep { name: "almanac" }
         Dep { name: "weave" }
         Dep { name: "trove" }
+        Dep { name: "rolls" }
     ]
 }

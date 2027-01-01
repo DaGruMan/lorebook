@@ -4,7 +4,7 @@ namespace book
 /// What a campaign's notebook is made of, in the order it is shown.
 pub const KINDS: Vec<str> = [
     "character", "session", "note", "npc", "place", "faction", "event", "lore", "thread", "encounter",
-    "quest", "secret", "clock", "item", "monster", "god", "rule", "handout",
+    "quest", "secret", "clock", "item", "monster", "god", "rule", "handout", "table",
 ]
 
 /// One page of the notebook. `kind` is one of [[KINDS]].
@@ -154,6 +154,7 @@ pub fn kind_title(kind: str) -> str {
         "god" => "Gods",
         "rule" => "House rules",
         "handout" => "Handouts",
+        "table" => "Random tables",
         _ => "Encounters",
     }
 }
@@ -205,6 +206,7 @@ pub fn kind_name(kind: str) -> str {
         "god" => "God",
         "rule" => "House rule",
         "handout" => "Handout",
+        "table" => "Random table",
         _ => "Encounter",
     }
 }

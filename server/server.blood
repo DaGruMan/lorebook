@@ -183,6 +183,13 @@ priv fn answer(req: http.Request) -> http.Response
                 .with_content_type("text/html; charset=utf-8")
                 .with_header("Content-Disposition", "attachment; filename=\"handout.html\"")
         },
+        20u32 => {
+            let c = open_book()?
+            let all = body<Vec<book.Entry>>(req)?
+            let added = c.add_all(all) catch { r => fail of_refusal(r) }
+            store(c)?
+            http.Response.json(200, added)
+        },
         _ => http.Response.status(404),
     }
 }
@@ -211,6 +218,7 @@ pub layer Lorebook: http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std
             http.post_route("/api/pictures"),
             http.get_route("/api/picture/{name}"),
             http.get_route("/api/handout/{id}"),
+            http.post_route("/api/bring-in"),
         ]
         for i in 0..all.len() { b.add_endpoint(all[i], i.to_u32())? }
     }

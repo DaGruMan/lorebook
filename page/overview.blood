@@ -11,7 +11,7 @@ priv const SECTIONS: Vec<Section> = [.Overview, .Notes, .Timeline, .Ask, .Genera
 /// The order kinds are listed in: what gets opened most comes first.
 pub const ORDER: Vec<str> = [
     "session", "character", "npc", "place", "item", "quest", "thread", "secret", "faction", "event", "encounter", "clock",
-    "handout", "monster", "god", "lore", "rule", "note",
+    "handout", "monster", "god", "lore", "rule", "table", "note",
 ]
 
 /// The notes in three parts, for finding one's way through them.
@@ -94,7 +94,10 @@ pub fn draw_overview(s: State, mut v: web.View<Msg>) {
             draw_party(s, mut v)
             draw_open_ends(c, mut v)
         }
-        v.div(class: "foot") { v => v.button("files-open", "Export and backups", .AskFiles, class: "link") }
+        v.div(class: "foot") { v =>
+            if !s.is_empty() { v.button("bring-open", "Bring in notes", .AskBring, class: "link") }
+            if !s.demo { v.button("files-open", "Export and backups", .AskFiles, class: "link") }
+        }
     }
 }
 
@@ -104,6 +107,7 @@ priv fn draw_welcome(mut v: web.View<Msg>) {
         v.div(class: "row") { v =>
             v.button("own", "Add a character", .AskNew("character", ""), class: "btn gold")
             v.button("first", "Write up a session", .AskNew("session", ""), class: "btn quiet")
+            v.button("bring", "Bring in notes I have", .AskBring, class: "btn quiet")
         }
     }
 }
@@ -122,7 +126,7 @@ priv fn draw_latest(s: State, mut v: web.View<Msg>) {
             v.h3 { v => v.text("Latest session") }
             v.button("next-session", "Write up session ${c.latest_session() + 1}", .AskNew("session", ""), class: "btn gold")
         }
-        if latest is .Some(i) { draw_card(c.entries[i], mut v) } else { v.p(class: "note") { v => v.text("No sessions written up yet.") } }
+        if latest is .Some(i) { draw_card(c.entries[i], mut v); draw_jot(s, c.entries[i].name, mut v) } else { v.p(class: "note") { v => v.text("No sessions written up yet.") } }
     }
 }
 

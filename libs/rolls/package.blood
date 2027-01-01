@@ -1,0 +1,6 @@
+/// Random tables as people write them, one result on a line, and rolling on them.
+Package {
+    name: "rolls"
+    src: "."
+    caps: []
+}

@@ -1,0 +1,24 @@
+/// The demo as a folder of plain files, for any web server to hand out. Nothing of the notebook
+/// goes in it, and the files never ask Lorebook for anything.
+namespace lorebook
+
+pub const DEMO_FOLDER: str = "web/demo"
+
+/// Writes the page and the framework's scripts. `build.sh` adds the styles, the fonts, the sample
+/// and the demo's own program.
+pub fn write_demo() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for folder in [DEMO_FOLDER, "$DEMO_FOLDER/assets"] {
+        if !std.sys.Fs.exists(folder)? { std.sys.Fs.create_dir(folder)? }
+    }
+    let root = page.DEMO
+    let head = web.Head {
+        title: "Lorebook demo",
+        description: "Look around a campaign notebook for game masters. Nothing you change is saved.",
+        styles: ["${root}fonts/fonts.css", "${root}style.css"],
+        more: [web.Head.Tag.script(web.runtime.boot_url("${root}assets"))],
+    }
+    let program = "${root}page.wasm"
+    let html = web.page(head) { v => v.mount(page.demo_app(), src: program, class: "mount") }
+    std.sys.Fs.write("$DEMO_FOLDER/index.html", std.bytes.of_str(html))?
+    for a in web.runtime.all() { std.sys.Fs.write("$DEMO_FOLDER/assets/${a.hashed_name}", std.bytes.of_str(a.hashed_body))? }
+}

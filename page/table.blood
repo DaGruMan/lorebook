@@ -1,0 +1,117 @@
+/// The line to add while playing, notes that come from elsewhere, and the campaign's own tables.
+namespace page
+
+pub fn draw_jot(s: State, session: str, mut v: web.View<Msg>) {
+    v.div(key: "jot-box", class: "jot") { v =>
+        v.form("jot-form", "", { move _f => .KeepJot }) { v =>
+            v.field("jot", "Add a line to $session", s.jot, autocomplete: "off", placeholder: "While you play: what just happened?", attrs: [("id", "jot"), ("maxlength", "2000")]) { move t => .Jot(t) }
+            v.submit("Add to $session", class: "btn", disabled: s.jot.trim().is_empty())
+        }
+    }
+    draw_note("jot-note", s.jot_note, mut v)
+}
+
+// ── Random tables ────────────────────────────────────────────────────────────
+
+priv fn draw_result(s: State, mut v: web.View<Msg>) {
+    v.div(class: "drawn", role: "status") { v =>
+        match s.drawn {
+            .Some(r) => {
+                v.small { v => v.text("${s.campaign.called(s.table)}: ${r.number}") }
+                v.p { v => v.text(r.text) }
+            },
+            .None => if !s.table.is_empty() && s.panel != Panel.Write { v.p(class: "note") { v => v.text("That table is empty.") } },
+        }
+    }
+}
+
+pub fn draw_table(s: State, e: book.Entry, mut v: web.View<Msg>) {
+    let sides = rolls.size(rolls.parse(e.body))
+    v.div(key: "table", class: "table") { v =>
+        v.button("roll-table", if sides == 0 { "Roll" } else { "Roll 1 to $sides" }, .RollTable(e.id.clone()), class: "btn gold", disabled: sides == 0 || s.here.is_empty())
+        if s.drawn is .Some(_) { if s.table == e.id { draw_result(s, mut v) } }
+        v.p(class: "note") { v => v.text("Number the lines, like 1-3, to make some likelier. The name of another table in {braces} rolls on that one too.") }
+    }
+}
+
+/// Under the generators: a button for each of the campaign's own tables.
+pub fn draw_tables(s: State, mut v: web.View<Msg>) {
+    v.section(key: "tables", label: "Your own tables", class: "tables") { v =>
+        v.div(class: "home-head") { v =>
+            v.h3 { v => v.text("Your own tables") }
+            v.button("new-table", "New table", .AskNew("table", ""), class: "btn")
+        }
+        let any = false
+        v.div(class: "row") { v =>
+            for e in s.campaign.entries {
+                if e.kind != "table" || e.trashed { continue }
+                any = true
+                v.button(e.id, e.name, .RollTable(e.id.clone()), class: "btn quiet", title: "Roll on it")
+            }
+        }
+        if any { draw_result(s, mut v) } else { v.p(class: "note") { v => v.text("Write your own list of names, weather or trouble, one on each line, and roll on it here.") } }
+    }
+}
+
+// ── Notes from elsewhere ─────────────────────────────────────────────────────
+
+pub fn draw_bring(s: State, mut v: web.View<Msg>) {
+    v.el("dialog", key: box_key(.Bring), label: "Bring in notes", class: "broad") { v =>
+        v.h2 { v => v.text("Bring in notes") }
+        if s.drafts.is_empty() { draw_paste(s, mut v) } else { draw_drafts(s, mut v) }
+    }
+}
+
+priv fn draw_paste(s: State, mut v: web.View<Msg>) {
+    v.div(key: "paste") { v =>
+        v.p { v => v.text("Paste what you have, or choose a text or Markdown file. Headings such as “NPCs”, “Places” or “Session 3” say what things are, and a line like “Mara Vell: keeps the inn” becomes an entry. You can check it all before it's added.") }
+        v.field("bring-text", "Your notes", s.bring, kind: .Area, attrs: [("rows", "9")], placeholder: "NPCs\nMara Vell: keeps the inn\n\nSession 1\nThey met Mara.") { move t => .Bring(t) }
+        draw_problem(s.bring_note, mut v)
+        v.div(class: "row") { v =>
+            v.button("sift", "See what's in it", .Sift, class: "btn gold", disabled: s.bring.trim().is_empty())
+            v.label(class: "btn quiet file") { v =>
+                v.text("Choose a file")
+                v.el("input", id: NOTES) { v =>
+                    v.attr("type", "file")
+                    v.attr("accept", ".md,.markdown,.txt,text/plain,text/markdown")
+                    v.on(web.CHANGE) { _ => .Some(.PickNotes) }
+                }
+            }
+            v.button("cancel", "Cancel", .Close(.Bring), class: "btn quiet")
+        }
+    }
+}
+
+priv fn draw_drafts(s: State, mut v: web.View<Msg>) {
+    let wanted = s.drafts.len() - s.left_out.len()
+    v.div(key: "drafts") { v =>
+        v.p { v => v.text("This is what it looks like to Lorebook. Put right what it got wrong, and untick what you don't want.") }
+        v.ul(class: "drafts") { v =>
+            for i in 0..s.drafts.len() {
+                let d = s.drafts[i]
+                let out = s.left_out.contains(i)
+                let key = "d$i"
+                v.li(key: key, class: if out { "out" } else { "" }) { v =>
+                    v.label(class: "tick") { v =>
+                        v.checkbox("want", "", !out) { on => .LeaveOut(i, !on) }
+                        v.span { v => v.text("Add ${d.name}") }
+                    }
+                    v.field("name", "Name", d.name, autocomplete: "off", attrs: [("maxlength", "200")]) { move t => .DraftName(i, t) }
+                    v.select(key: "kind") { v =>
+                        v.aria(.Label("What ${d.name} is"))
+                        v.on_change { move t => .DraftKind(i, t) }
+                        for k in ORDER { v.option(k, book.kind_name(k), k == d.kind) }
+                    }
+                    let about = if d.known { "You already have something with this name. ${d.body}" } else { d.body.clone() }
+                    if !about.is_empty() { v.p(class: "note") { v => v.text(book.clip(about, 140)) } }
+                }
+            }
+        }
+        draw_problem(s.bring_note, mut v)
+        v.div(class: "row") { v =>
+            v.button("bring-in", "Add ${counted(wanted, "entry", "entries")}", .BringIn, class: "btn gold", disabled: wanted == 0)
+            v.button("back", "Back to the text", .BackToText, class: "btn quiet")
+            v.button("cancel", "Cancel", .Close(.Bring), class: "btn quiet")
+        }
+    }
+}
