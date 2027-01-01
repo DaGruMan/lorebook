@@ -23,3 +23,22 @@ Blood is very young, so nothing here trusts it:
 - Claude is switched off. Copy prompt still works.
 
 Backups are the daily copies in `/var/lib/lorebook/backups`, on the same disk. Nothing copies them elsewhere.
+
+## Going live on every merge
+
+`.github/workflows/deploy.yml` tests each pull request, and installs each merge to `main`. It needs a key that can do
+only that. Make one with `ssh-keygen -t ed25519 -N "" -C github-actions-deploy-lorebook`, then on the server run:
+
+```
+sudo deploy/setup-deploys.sh lorebook.example.com "ssh-ed25519 AAAA... github-actions-deploy-lorebook"
+```
+
+In the repository's settings, make an environment called `live` that only `main` may use, with the secrets
+`DEPLOY_SSH_KEY` (the private key), `DEPLOY_KNOWN_HOSTS`, `DEPLOY_TARGET` (`root@server`) and `DEPLOY_HOST` (the web
+address). Pull requests never see them.
+
+- The key runs `receive.sh` and nothing else. It takes the program and the page's files, and refuses anything more.
+- Each deploy copies the notes to `/root/lorebook-backups` first and keeps the last ten copies. If the install fails,
+  the version before it goes back.
+- The server's own settings never come from GitHub. When `install.sh`, `receive.sh`, `setup-deploys.sh`, `nginx.conf` or a
+  systemd file changes, the deploy stops and says so until someone runs `setup-deploys.sh` on the server again.
