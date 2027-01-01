@@ -35,12 +35,19 @@ priv fn body<T: std.Json>(req: http.Request) -> T fails { Trouble } {
     }
 }
 
+/// The name people reach Lorebook by when it runs on a server, from `LOREBOOK_HOST`. Whatever
+/// stands in front of it there must ask for a password, because Lorebook doesn't.
+priv fn public_host() -> str needs { std.sys.Env } {
+    std.sys.Env.var("LOREBOOK_HOST") ?? ""
+}
+
 /// Only pages served from here may talk to the notebook: the name asked for must be this
-/// computer, which stops other sites pointing their own address at it, and a change must carry a
-/// header that another site's page isn't allowed to send.
-pub fn allowed(req: http.Request, changes: bool) -> bool {
+/// computer or `public`, which stops other sites pointing their own address at it, and a change
+/// must carry a header that another site's page isn't allowed to send.
+pub fn allowed(req: http.Request, changes: bool, public: str) -> bool {
     let host = req.header("Host") ?? ""
-    if host != "127.0.0.1:$PORT" && host != "localhost:$PORT" { return false }
+    let here = host == "127.0.0.1:$PORT" || host == "localhost:$PORT" || (!public.is_empty() && host == public)
+    if !here { return false }
     !changes || req.header("X-Lorebook") is .Some(_)
 }
 
@@ -121,6 +128,7 @@ priv fn answer(req: http.Request) -> http.Response
             http.Response.no_content()
         },
         10u32 => {
+            if claude_path() is .None { fail Trouble { status: 409, message: "Claude Code isn't set up where Lorebook runs. Use Copy prompt instead." } }
             let ask = body<book.Prompt>(req)?
             let job = start_ask(ask.prompt) catch { e => fail Trouble { status: 500, message: "Couldn't start Claude: $e." } }
             http.Response.json(202, book.Job { job })
@@ -170,7 +178,7 @@ pub layer Lorebook: http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std
     fn handle(mut req: http.Request) -> http.Response {
         if http.unmatched_response(req) is .Some(res) { return res }
         let changes = !(req.method() is http.Method.Get)
-        if !allowed(req, changes) { return http.Response.error_json(403, "refused", "Open Lorebook at http://127.0.0.1:$PORT") }
+        if !allowed(req, changes, public_host()) { return http.Response.error_json(403, "refused", "Open Lorebook at http://127.0.0.1:$PORT") }
         let res: http.Response = answer(req) catch {
             Trouble { status, message } => http.Response.error_json(status, "trouble", message),
         }

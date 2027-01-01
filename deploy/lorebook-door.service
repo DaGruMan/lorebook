@@ -1,0 +1,19 @@
+# Passes requests from the web server into Lorebook's own network, and does nothing else.
+[Unit]
+Description=Pass requests in to Lorebook
+Requires=lorebook.service
+After=lorebook.service
+JoinsNamespaceOf=lorebook.service
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:3400
+DynamicUser=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+MemoryDenyWriteExecute=yes
+MemoryMax=64M
+TasksMax=64

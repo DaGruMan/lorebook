@@ -137,7 +137,7 @@ priv fn draw_part(s: State, p: book.Part, mut v: web.View<Msg>) {
 priv fn draw_claude(s: State, key: str, label: str, move msg: Msg, class: str, mut v: web.View<Msg>) {
     v.button(key, label, move msg,
         class: class,
-        title: if s.claude { "" } else { "Claude Code isn't installed on this computer. Copy prompt works without it." },
+        title: if s.claude { "" } else { "Claude Code isn't set up where Lorebook runs. Copy prompt works without it." },
         disabled: !s.claude || s.asking is .Some(_),
     )
 }
