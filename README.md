@@ -74,6 +74,9 @@ Everything is Blood, including the page, which runs in the browser as WebAssembl
 `blood test` runs all the tests, the page's included, without a browser. Blood and blood-web both break things between
 versions, so both are pinned.
 
+[Lorebook in Blood or in Rust](docs/blood-or-rust.md) says how the two languages compare for an app like this one, with
+measurements of one piece written in both.
+
 ### Using the libraries elsewhere
 
 Each is a package of its own. Add one to a `package.blood` with the commit you want:
