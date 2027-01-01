@@ -61,7 +61,7 @@ pub fn draw_links(s: State, mut v: web.View<Msg>) {
 // ── The forge ────────────────────────────────────────────────────────────────
 
 priv const MAKINGS: Vec<(Making, str)> = [
-    (.Encounter, "Encounter"), (.Person, "Person"), (.Map, "Map"), (.Item, "Item"),
+    (.Fight, "Encounter"), (.Encounter, "Scene"), (.Person, "Person"), (.Map, "Map"), (.Item, "Item"),
     (.Treasure, "Treasure"), (.Tavern, "Tavern"), (.Rumor, "Rumor"), (.Plot, "Plot"),
 ]
 
@@ -83,9 +83,11 @@ pub fn draw_forge(s: State, mut v: web.View<Msg>) {
             }
         }
         match s.making {
+            .Fight => draw_fight(s, mut v),
             .Encounter => draw_encounter(s, mut v),
             .Person => draw_person(s, mut v),
             .Map => draw_map_maker(s, mut v),
+            .Treasure => { draw_make(s, "treasure", mut v); draw_loot(s, mut v) },
             _ => draw_make(s, make_of(s.making), mut v),
         }
         draw_note("forge-note", s.forge_note, mut v)
@@ -276,6 +278,11 @@ priv fn draw_encounter(s: State, mut v: web.View<Msg>) {
             v.div(class: "row") { v =>
                 if s.claude { draw_claude(s, "forge-claude", "Write it up with Claude", .WriteStory, "btn", mut v) }
                 v.button("forge-copy", "Copy a prompt for Claude", .CopyStory, class: "btn quiet")
+            }
+            if s.foes.is_empty() {
+                v.button("add-foes", "Add monsters to it", .Make(.Fight), class: "btn quiet")
+            } else {
+                v.p(key: "with-foes") { v => v.text(book.fight_words(s.party_levels(), s.foes)) }
             }
             if s.story is .Some(text) {
                 v.label(key: "story-box") { v =>

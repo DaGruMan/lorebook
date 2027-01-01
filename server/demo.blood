@@ -20,5 +20,6 @@ pub fn write_demo() needs { std.sys.Fs } fails { std.sys.IoError } {
     let program = "${root}page.wasm"
     let html = web.page(head) { v => v.mount(page.demo_app(), src: program, class: "mount") }
     std.sys.Fs.write("$DEMO_FOLDER/index.html", std.bytes.of_str(html))?
+    std.sys.Fs.write("$DEMO_FOLDER/rules.json", std.bytes.of_str(std.json.encode(rules())))?
     for a in web.runtime.all() { std.sys.Fs.write("$DEMO_FOLDER/assets/${a.hashed_name}", std.bytes.of_str(a.hashed_body))? }
 }

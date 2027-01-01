@@ -1,0 +1,72 @@
+namespace book
+
+priv const GHAST: str = "Salt Ghast\nMedium Undead, Chaotic Evil\nAC 13\nHP 36 (8d8)\nSpeed 30 ft.\nCR 2 (XP 450; PB +2)\n\nActions\nClaw. Melee Attack Roll: +5, reach 5 ft. Hit: 10 Slashing damage."
+
+priv fn sheet(l: u64) -> tabletop.Sheet { tabletop.Sheet { classes: [tabletop.Class { name: "Cleric", level: l }] } }
+
+priv fn hall() -> Campaign {
+    let m = Entry { id: "e3", kind: "monster", name: "Salt Ghast" }
+    m.set_detail("stats", GHAST.clone())
+    Campaign { entries: [
+        Entry { id: "e1", kind: "character", name: "Wren", status: "active", sheet: .Some(sheet(4)) },
+        Entry { id: "e2", kind: "character", name: "Tam", status: "dead", sheet: .Some(sheet(9)) },
+        m, Entry { id: "e4", kind: "monster", name: "The Tall One" }, Entry { id: "e5", kind: "character", name: "Osk", status: "active" },
+    ] }
+}
+
+test "the party is whoever plays and has a sheet" {
+    assert hall().levels() == [4]
+    assert levels_in("4, 4 5,x,0,21") == [4, 4, 5]
+    assert levels_text([4, 4, 5]) == "4, 4, 5"
+}
+
+test "a monster with a stat block can be fought, and its numbers stay out of the notes" {
+    let c = hall()
+    let all = c.beasts()
+    assert all.len() == 1 && all[0].name == "Salt Ghast" && all[0].cr == tabletop.Cr.of(2) && all[0].id == "e3"
+    assert !c.entries[2].words().contains("Melee")
+    assert c.to_markdown().contains("Melee")
+}
+
+test "a fight fits the party, and is kept in words" {
+    let mine = hall().beasts()
+    let foes = pick_foes(mine, [4, 4, 4, 4], .Moderate, 7)
+    assert foes.len() == 1 && foes[0].count == 3
+    let text = fight_words([4, 4, 4, 4], foes)
+    assert text == "They fight: 3 × Salt Ghast (CR 2).\nExperience: 1350. Difficulty: moderate, for levels 4, 4, 4, 4."
+    assert fight_words([], []).is_empty()
+    let e = fight_entry([4], foes)
+    assert e.kind == "encounter" && e.name == "Fight: Salt Ghast" && e.status == "planned"
+    assert pick_foes(mine, [], .High, 7).is_empty()
+}
+
+test "a swarm is the sort it is made of" {
+    assert sort_of("Swarm of Tiny Beasts") == "Beast" && sort_of("Undead") == "Undead"
+}
+
+test "loot is listed a thing to a line" {
+    let t = roll_loot(Rules { prizes: [tabletop.Prize { name: "Grey Lantern" }] }, 5, true, 3)
+    let e = loot_entry(t, true)
+    assert e.kind == "item" && e.body.split("\n").len() == loot_lines(t).len() && e.summary.starts_with("Worth ")
+}
+
+test "creatures are found by rating, kind and name, the weakest first" {
+    let beast = Beast { name: "Zombie", kind: "Undead", cr: tabletop.Cr { eighths: 2 }, text: "" }
+    let rules = Rules { beasts: [Beast { name: "Ogre", kind: "Giant", cr: .of(2), text: "" }, beast.clone(), Beast { name: "Lich", kind: "Undead", cr: .of(21), text: "" }] }
+    let mine = hall().beasts()
+    let names = Hunt {}.find(rules, mine)
+    assert names.len() == 4 && names[0].name == "Zombie" && names[1].name == "Ogre" && names[2].name == "Salt Ghast" && names[3].name == "Lich"
+    let some = Hunt { low: .of(1), high: .of(5) }.find(rules, mine)
+    assert some.len() == 2
+    // The wrong way around is the same range.
+    assert Hunt { low: .of(5), high: .of(1) }.find(rules, mine) == some
+    assert Hunt { sort: "Undead" }.find(rules, mine).len() == 2
+    assert Hunt { sort: "mine" }.find(rules, mine).len() == 1
+    assert Hunt { text: " lic" }.find(rules, mine)[0].name == "Lich"
+}
+
+test "a kept fight still says who is in it" {
+    let foes: Vec<Foe> = [Foe { name: "Salt Ghast", cr: .of(2), count: 3 }, Foe { name: "Zombie", cr: tabletop.Cr { eighths: 2 } }]
+    assert foes_named("Fog. ${fight_words([4], foes)}") == ["Salt Ghast", "Zombie"]
+    assert foes_named("2 × 3 is six (CR").is_empty() && foes_named("").is_empty()
+}

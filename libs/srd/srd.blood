@@ -1,0 +1,67 @@
+/// The free rules of fifth edition as data: 330 creatures and 308 magic items from the SRD 5.2.1.
+namespace srd
+
+/// Show this to people wherever your program shows them anything from here. The licence asks for it, word for word.
+pub const CREDIT: str = "This work includes material from the System Reference Document 5.2.1 (\"SRD 5.2.1\") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode."
+
+/// Enough about a creature to choose it from a list, without reading its whole stat block.
+@derive(Eq, Show, std.Json)
+pub struct Listing { pub name: str, pub kind: str, pub cr: tabletop.Cr, pub xp: u64 }
+
+/// Calls `f` with each stat block as text, from A to Z.
+priv fn each(f: str -> () from { f }) {
+    for c in CREATURES_A_C { f(c) }
+    for c in CREATURES_D_F { f(c) }
+    for c in CREATURES_G_K { f(c) }
+    for c in CREATURES_L_R { f(c) }
+    for c in CREATURES_S_Z { f(c) }
+}
+
+priv fn first_line(text: str) -> str {
+    text[0..text.find("\n") ?? text.len()].clone()
+}
+
+pub fn names() -> Vec<str> {
+    let out: Vec<str> = []
+    each() { c => out.push(first_line(c)) }
+    out
+}
+
+/// The creature with this name, whatever its capitals.
+pub fn creature(name: str) -> Option<tabletop.Creature> {
+    let want = std.text.lower(name.trim())
+    let out = Option<tabletop.Creature>.None
+    each() { c =>
+        if out is .None && std.text.lower(first_line(c)) == want { out = read(c) }
+    }
+    out
+}
+
+priv fn read(text: str) -> Option<tabletop.Creature> {
+    try { Option.Some(tabletop.read_creature(text)?) } catch { tabletop.NotACreature { .. } => .None }
+}
+
+/// Every creature. This reads 330 stat blocks, so keep the result.
+pub fn creatures() -> Vec<tabletop.Creature> {
+    let out: Vec<tabletop.Creature> = []
+    each() { c => if read(c) is .Some(x) { out.push(x) } }
+    out
+}
+
+/// Every creature in short, for a list or for [[tabletop.suggest]]. This reads them all too.
+pub fn listings() -> Vec<Listing> {
+    let out: Vec<Listing> = []
+    for c in creatures() { out.push(Listing { name: c.name.clone(), kind: c.kind.clone(), cr: c.cr, xp: c.xp }) }
+    out
+}
+
+/// The names of the magic items, for [[tabletop.hoard]]. Artifacts and spell scrolls are left out: nobody should find
+/// the first by chance, and the second are worth what their spell costs to write.
+pub fn items() -> Vec<tabletop.Prize> {
+    let out: Vec<tabletop.Prize> = []
+    for i in ITEMS {
+        let used_up = i.2 == "Potion" || i.0.ends_with("Ammunition")
+        out.push(tabletop.Prize { name: i.0.clone(), rarity: i.1, used_up })
+    }
+    out
+}

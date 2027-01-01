@@ -1,0 +1,8 @@
+/// The creatures of the SRD 5.2.1 as stat blocks, and the names of its magic items.
+Package {
+    name: "srd"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: [Dep { name: "tabletop" }]
+}

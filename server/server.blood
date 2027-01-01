@@ -190,6 +190,7 @@ priv fn answer(req: http.Request) -> http.Response
             store(c)?
             http.Response.json(200, added)
         },
+        21u32 => http.Response.json(200, rules()).with_header("Cache-Control", "private, max-age=86400"),
         _ => http.Response.status(404),
     }
 }
@@ -219,6 +220,7 @@ pub layer Lorebook: http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std
             http.get_route("/api/picture/{name}"),
             http.get_route("/api/handout/{id}"),
             http.post_route("/api/bring-in"),
+            http.get_route("/rules.json"),
         ]
         for i in 0..all.len() { b.add_endpoint(all[i], i.to_u32())? }
     }

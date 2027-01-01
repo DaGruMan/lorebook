@@ -415,6 +415,8 @@ priv fn draw_editor(s: State, e: book.Entry, mut v: web.View<Msg>) {
             }
         }
         if e.kind == "character" { draw_sheet(s, e, mut v); draw_notes(s, e, mut v) }
+        if e.kind == "monster" { draw_stats(s, e, mut v) }
+        if e.kind == "encounter" { draw_cast(s, e, mut v) }
         if e.kind == "handout" { draw_picture(s, e, mut v) }
         let after = e.kind == "secret" || e.kind == "handout"
         if !after { draw_details(e, mut v) }
@@ -593,4 +595,4 @@ priv fn draw_ends(label: str, b: Box, mut v: web.View<Msg>) {
 }
 
 /// The license of the rules asks for this text wherever they are shown.
-priv const RULES_CREDIT: str = "This work includes material from the System Reference Document 5.2.1 (“SRD 5.2.1”) by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode."
+pub const RULES_CREDIT: str = "This work includes material from the System Reference Document 5.2.1 (“SRD 5.2.1”) by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode."

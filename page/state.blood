@@ -37,11 +37,14 @@ pub struct Finding { pub question: str, pub reply: book.Reply }
 pub struct Answered { pub id: u64, pub title: str, pub text: str, pub kept: bool }
 
 /// Why a request was sent, so that its reply finds its way.
-pub enum Why { Load, Create, KeepStory, KeepMade, KeepAnswer(u64), SaveTitle, SaveCalendar, Picture(str), SheetIn, Sample, TakeIn, BringIn, Restore, Ask, Poll }
+pub enum Why { Load, Create, KeepStory, KeepMade, KeepAnswer(u64), SaveTitle, SaveCalendar, Picture(str), SheetIn, Rules, KeepFight, Sample, TakeIn, BringIn, Restore, Ask, Poll }
+
+/// How many creatures are listed at first.
+pub const FEW: u64 = 12
 
 /// What the forge is set to make.
 @derive(Copy, Eq, Show)
-pub enum Making { Encounter, Person, Map, Item, Treasure, Tavern, Rumor, Plot }
+pub enum Making { Encounter, Fight, Person, Map, Item, Treasure, Tavern, Rumor, Plot }
 
 /// A calendar while it is being typed. See [[almanac.from_text]].
 @derive(Eq, Show, Default)
@@ -145,6 +148,23 @@ pub struct State {
     /// Whose sheet was replaced or taken away last, and the sheet.
     pub sheet_before: Option<(str, tabletop.Sheet)>
 
+    /// The creatures and items of the free rules, once somebody has asked for them.
+    pub rules: Option<book.Rules>
+    pub rules_asked: bool
+    pub rules_note: str
+    pub hunt: book.Hunt
+    pub beasts_shown: u64
+    /// The creature whose stat block is shown in the search.
+    pub beast_open: str
+    /// The party's levels as typed, or nothing to go by their sheets.
+    pub levels: Option<str>
+    pub hard: tabletop.Difficulty
+    pub foes: Vec<book.Foe>
+    pub hoard: bool
+    /// The challenge rating of whoever owned the loot.
+    pub owner: u64
+    pub loot: Option<tabletop.Treasure>
+
     pub place: str
     pub mood: str
     pub encounter: Option<book.Encounter>
@@ -182,6 +202,7 @@ pub fn blank(move _p: ()) -> State {
         new_kind: "npc", new_name: "", new_owner: "", new_place: "", new_session: 0, new_date: "", new_note: "", about: book.Title {}, about_note: "", files_note: "", dates: CalendarText {}, dates_note: "", tie: NewTie {}, prep_note: Note {},
         jot: "", jot_note: Note {}, bring: "", drafts: [], left_out: [], bring_note: "", table: "", drawn: .None,
         sheet_found: .None, sheet_for: "", sheet_note: "", sheet_open: false, amount: "", sheet_before: .None,
+        rules: .None, rules_asked: false, rules_note: "", hunt: book.Hunt {}, beasts_shown: FEW, beast_open: "", levels: .None, hard: .Moderate, foes: [], hoard: true, owner: 1, loot: .None,
         place: "", mood: "any", encounter: .None, held: [], extra: "", story: .None, making: .Encounter, walk: "any", person: .None, sort: "any", made: .None, map_kind: "dungeon", rolled: .None, map_for: "", shown: .None, forge_note: Note {}, seed: 1,
         question: "", found: .None, ask_note: Note {}, asking: .None, answers: [],
     }
@@ -299,6 +320,29 @@ pub enum Msg {
     RollTable(str)
     PickFile
     LookAround
+    // Fights and loot
+    /// Opens the encounter builder.
+    BuildFight
+    NeedRules
+    BeastSearch(str)
+    CrLow(str)
+    CrHigh(str)
+    MoreBeasts
+    ShowBeast(str)
+    /// Gives the open monster this creature's stat block.
+    UseBeast(str)
+    Levels(str)
+    Hard(str)
+    BeastSort(str)
+    Suggest
+    AddFoe(str)
+    /// One more of this foe, or one fewer.
+    Foes(u64, bool)
+    KeepFight
+    Hoard(bool)
+    Owner(u64)
+    RollLoot
+    KeepLoot
     // The forge
     Place(str)
     Mood(str)

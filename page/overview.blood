@@ -39,13 +39,14 @@ priv fn label_of(x: Section) -> str {
     match x { .Overview => "Overview", .Notes => "Notes", .Timeline => "Timeline", .Ask => "Ask", .Generate => "Generate" }
 }
 
-priv fn way_to(x: Section) -> Msg {
+priv fn way_to(s: State, x: Section) -> Msg {
     match x {
         .Overview => .Go(.Overview),
         .Notes => .Go(.List),
         .Timeline => .Timeline,
         .Ask => .Go(.Tools(.Ask)),
-        .Generate => .Go(.Tools(.Forge)),
+        // Until a scene has been rolled, this opens on building an encounter.
+        .Generate => if s.making == Making.Encounter && s.encounter is .None { .BuildFight } else { .Go(.Tools(.Forge)) },
     }
 }
 
@@ -60,7 +61,7 @@ pub fn draw_menu(s: State, phone: bool, mut v: web.View<Msg>) {
             // With room for everything, the notes are always there and the overview is beside them.
             let on = x == at || (!phone && x == Section.Overview && s.panel == Panel.List)
             let key = label_of(x)
-            v.button_with(key, way_to(x), class: if on { "on" } else { "" }) { v =>
+            v.button_with(key, way_to(s, x), class: if on { "on" } else { "" }) { v =>
                 if on { v.attr("aria-current", "page") }
                 v.text(label_of(x))
             }
@@ -88,6 +89,7 @@ pub fn draw_overview(s: State, mut v: web.View<Msg>) {
             }
             v.div(class: "row ways") { v =>
                 v.button("go-prep", "Prepare session ${c.latest_session() + 1}", .Go(.Prep), class: "btn")
+                v.button("go-fight", "Build an encounter", .BuildFight, class: "btn")
                 v.button("go-web", "Relationships", .Go(.Web), class: "btn")
             }
             draw_latest(s, mut v)

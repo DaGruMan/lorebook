@@ -56,6 +56,15 @@ priv fn State.fetch_sample(mut s: State, mut c: web.Cmds<Msg>) {
     s.waiting.push((id, .Sample))
 }
 
+/// The free rules are a plain file too, asked for only when somebody wants them.
+priv fn State.fetch_rules(mut s: State, mut c: web.Cmds<Msg>) {
+    if s.rules is .Some(_) || s.rules_asked { return }
+    s.rules_asked = true
+    s.rules_note = ""
+    let id = c.fetch(web.Request.get("${s.root()}rules.json"))
+    s.waiting.push((id, .Rules))
+}
+
 /// Opens this campaign again next time.
 priv fn State.remember(s: State, mut c: web.Cmds<Msg>) {
     if !s.demo { c.storage_set(HERE, s.here) }
@@ -126,6 +135,9 @@ priv fn State.open(mut s: State, id: str) {
         s.tie = NewTie {}
         s.drawn = .None
         s.sheet_open = false
+        s.hunt = book.Hunt {}
+        s.beasts_shown = FEW
+        s.beast_open = ""
         s.amount = ""
     }
     s.current = id.clone()
@@ -155,6 +167,9 @@ priv fn State.enter(mut s: State, id: str, mut c: web.Cmds<Msg>) {
     s.encounter = .None
     s.person = .None
     s.made = .None
+    s.levels = .None
+    s.foes = []
+    s.loot = .None
     s.rolled = .None
     s.map_for = ""
     s.portion = ""
@@ -421,7 +436,8 @@ pub fn State.failed(mut s: State, why: Why, text: str) {
             s.trouble = text.clone()
         },
         .Create => s.new_note = text.clone(),
-        .KeepStory | .KeepMade => s.forge_note = wrong(text),
+        .Rules => { s.rules_asked = false; s.rules_note = text.clone() },
+        .KeepStory | .KeepFight | .KeepMade => s.forge_note = wrong(text),
         .KeepAnswer(_) => s.ask_note = wrong(text),
         .SaveTitle => {
             s.about_note = text.clone()
@@ -459,13 +475,24 @@ pub fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web.
             s.encounter = .None
             s.held = []
             s.story = .None
+            s.foes = []
             s.extra = ""
+            s.saved = said("Kept as a planned encounter")
+        },
+        .Rules => {
+            s.rules = .Some(res.json<book.Rules>()?)
+            s.rules_asked = false
+        },
+        .KeepFight => {
+            s.welcome(res.json<book.Entry>()?)
+            s.foes = []
             s.saved = said("Kept as a planned encounter")
         },
         .KeepMade => {
             s.welcome(res.json<book.Entry>()?)
             s.person = .None
             s.made = .None
+            s.loot = .None
             s.rolled = .None
             s.held = []
             s.saved = said("Added to your notes")
@@ -615,6 +642,19 @@ priv fn State.change(mut s: State, mut c: web.Cmds<Msg>, f: (mut book.Entry) -> 
     s.touch(mut c)
 }
 
+priv fn State.make(mut s: State, what: Making, mut c: web.Cmds<Msg>) {
+    if s.making != what { s.held = [] }
+    s.making = what
+    s.forge_note = Note {}
+    if what == Making.Fight { s.fetch_rules(mut c) }
+}
+
+priv fn State.beast(s: State, name: str) -> Option<book.Beast> {
+    let .Some(r) = s.rules else { return .None }
+    for b in r.beasts { if b.name == name { return .Some(b.clone()) } }
+    .None
+}
+
 /// The open character's sheet.
 priv fn State.open_sheet(s: State) -> Option<tabletop.Sheet> {
     let .Some(i) = s.open_at() else { return .None }
@@ -715,6 +755,7 @@ priv fn State.roll(mut s: State) {
             return
         },
         .Encounter => (),
+        .Fight => return,
         _ => {
             let what = make_of(s.making)
             let keep = if s.made is .Some(m) && m.what == what { held_of(m.parts, s.held) } else { [] }
@@ -1129,14 +1170,76 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         .KeepStory => {
             let .Some(enc) = s.encounter.clone() else { return }
             let e = enc.to_entry(s.story.clone() ?? "")
+            let fight = book.fight_words(s.party_levels(), s.foes)
+            if !fight.is_empty() { e.body = "${e.body}\n\n$fight" }
             e.campaign = s.here.clone()
             s.send(.KeepStory, web.Request.post_json("/api/entries", e), mut c)
         },
 
+        .NeedRules => s.fetch_rules(mut c),
+        .BuildFight => { s.show(.Tools(.Forge)); s.make(.Fight, mut c) },
+        .BeastSearch(t) => { s.hunt.text = move t; s.beasts_shown = FEW; s.beast_open = "" },
+        .CrLow(t) => { s.hunt.low = tabletop.Cr.read(t) ?? tabletop.Cr {}; s.beasts_shown = FEW },
+        .CrHigh(t) => { s.hunt.high = tabletop.Cr.read(t) ?? tabletop.Cr.of(30); s.beasts_shown = FEW },
+        .MoreBeasts => s.beasts_shown += 40,
+        .ShowBeast(name) => s.beast_open = move name,
+        .UseBeast(name) => {
+            let .Some(i) = s.open_at() else { return }
+            let .Some(b) = s.beast(name) else { return }
+            s.change(mut c) { mut e: book.Entry =>
+                e.set_detail("stats", b.text.clone())
+                if e.summary.is_empty() { e.summary = "${b.kind}, CR ${b.cr.text()}" }
+            }
+            s.hunt = book.Hunt {}
+            s.beast_open = ""
+            s.saved = said("${s.shelf.entries[i].name} has the stat block of ${b.name}")
+        },
+        .Levels(t) => s.levels = .Some(move t),
+        .Hard(t) => s.hard = hard_of(t),
+        .BeastSort(t) => { s.hunt.sort = move t; s.beasts_shown = FEW },
+        .Suggest => {
+            let .Some(r) = s.rules else { return }
+            s.seed = s.seed.wrapping_add(0x9e37_79b9_7f4a_7c15)
+            let foes = book.pick_foes(s.hunt.find(r, s.campaign.beasts()), s.party_levels(), s.hard, s.seed)
+            s.forge_note = if foes.is_empty() { wrong("None of those fit this party. Try another kind or other ratings.") } else { Note {} }
+            s.foes = foes
+        },
+        .AddFoe(name) => {
+            let .Some(r) = s.rules else { return }
+            let .Some(found) = book.Hunt {}.find(r, s.campaign.beasts()).find({ f => f.name == name }) else { return }
+            for i in 0..s.foes.len() {
+                if s.foes[i].name == name { s.foes[i].count = std.num.min(s.foes[i].count + 1, book.MOST_FOES); return }
+            }
+            s.foes.push(found.clone())
+        },
+        .Foes(i, more) => {
+            if i >= s.foes.len() { return }
+            if more { s.foes[i].count = std.num.min(s.foes[i].count + 1, book.MOST_FOES); return }
+            if s.foes[i].count > 1 { s.foes[i].count -= 1; return }
+            let gone = s.foes[i].name.clone()
+            s.foes.retain({ f => f.name != gone })
+        },
+        .KeepFight => {
+            if s.foes.is_empty() { return }
+            let e = book.fight_entry(s.party_levels(), s.foes)
+            e.campaign = s.here.clone()
+            s.send(.KeepFight, web.Request.post_json("/api/entries", e), mut c)
+        },
+        .Hoard(on) => { s.hoard = on; s.loot = .None },
+        .Owner(n) => { s.owner = std.num.min(n, 30); s.loot = .None },
+        .RollLoot => {
+            let .Some(r) = s.rules else { return }
+            s.seed = s.seed.wrapping_add(0x9e37_79b9_7f4a_7c15)
+            s.loot = .Some(book.roll_loot(r, s.owner, s.hoard, s.seed))
+        },
+        .KeepLoot => {
+            let .Some(t) = s.loot.clone() else { return }
+            let e = book.loot_entry(t, s.hoard)
+            e.campaign = s.here.clone()
+            s.send(.KeepMade, web.Request.post_json("/api/entries", e), mut c)
+        },
         .Make(what) => {
-            if s.making != what { s.held = [] }
-            s.making = what
-            s.forge_note = Note {}
+            s.make(what, mut c)
         },
         .Walk(walk) => {
             s.walk = move walk

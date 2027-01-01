@@ -22,7 +22,7 @@ pub fn details_of(kind: str) -> Vec<DetailKind> {
         "quest" => [asked("reward", "What was promised", "200 gold, and a boat")],
         "clock" => [asked("steps", "What happens if nobody stops it, a step on each line", "They buy up every boat\nThe lighthouse goes dark\nThe harbor is theirs")],
         "god" => [asked("domain", "What they watch over", "Tides, debts and the newly drowned"), asked("signs", "Their signs and their faithful", "Salt on a doorstep")],
-        "monster" => [asked("habits", "How it behaves", "Hunts by sound, and never the same street twice"), asked("weakness", "What it can't stand", "Bells")],
+        "monster" => [asked("habits", "How it behaves", "Hunts by sound, and never the same street twice"), asked("weakness", "What it can't stand", "Bells"), asked("stats", "Stat block", "")],
         "handout" => [asked("private", "Only for you", "What it really means, or who wrote it")],
         _ => [],
     }
@@ -82,10 +82,10 @@ pub fn is_picture(name: str) -> bool {
     ["png", "jpg", "gif", "webp"].to_vec().contains(halves[1])
 }
 
-/// Everything written in an entry, for searching and for finding names.
+/// Everything written in an entry, for searching and for finding names. A stat block isn't notes: its words would match anything.
 pub fn Entry.words(e: Entry) -> str {
     let out = "${e.summary}\n${e.body}"
-    for d in e.details { out.push("\n${d.text}") }
+    for d in e.details { if d.key != "stats" { out.push("\n${d.text}") } }
     for t in e.ties { if !t.note.is_empty() { out.push("\n${t.note}") } }
     out
 }
