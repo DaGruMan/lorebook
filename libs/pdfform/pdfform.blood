@@ -1,0 +1,169 @@
+/// Reads what was filled in on a PDF form, by going over the boxes on its pages.
+///
+/// Some programs (PDFsharp among them) leave out the list of fields that a form should have, so this doesn't look
+/// for one. It reads names and values only: nothing in the file is run, drawn or followed out of it.
+namespace pdfform
+
+pub struct Field {
+    /// The full name. A field inside another has both names, with a dot between.
+    pub name: str,
+    /// Text as it was typed, with "\n" between lines. For a tick box, the name of its state: "Off", "Yes", "1".
+    pub value: str,
+    /// The page it is on, from 1.
+    pub page: u64,
+    /// Where its box starts, in points from the left and from the bottom of the page.
+    pub left: f64,
+    pub bottom: f64,
+}
+
+pub enum Trouble {
+    /// Not a PDF, or too broken to read.
+    Unreadable,
+    /// It needs a password.
+    Locked,
+    TooBig,
+}
+
+pub const MAX_BYTES: u64 = 20_000_000
+pub const MAX_FIELDS: u64 = 10_000
+pub const MAX_TEXT: u64 = 2_000_000
+
+/// Every field with a name, in the order of the pages. A form without any, or one that was printed to a new PDF, gives [].
+pub fn read(data: [u8]) -> Vec<Field> fails { Trouble } {
+    if data.len() > MAX_BYTES { fail .TooBig }
+    gather(data) catch {
+        pdf.Error.Unsupported { .. } => fail .Locked,
+        pdf.Error.LimitExceeded { .. } => fail .TooBig,
+        _ => fail .Unreadable,
+    }
+}
+
+priv fn gather(data: [u8]) -> Vec<Field> fails { pdf.Error } {
+    let doc = pdf.parse_doc(data)?
+    let pages = pdf.collect_pages(data, mut doc)?
+    let out: Vec<Field> = []
+    let left = MAX_TEXT
+    for n in 0..pages.len() {
+        let page = pdf.get_obj(data, mut doc, pages[n].obj_num)?
+        let .Some(boxes) = entry(data, mut doc, page, "Annots")? else { continue }
+        let pdf.Obj.Array { start, len } = pdf.arena_get(doc.arena, boxes) else { continue }
+        for i in 0..len.to_u64() {
+            let item = doc.arena.items()[start.to_u64() + i]
+            let box = pdf.resolve_obj(data, mut doc, item)?
+            let name = full_name(data, mut doc, box)?
+            if name.is_empty() { continue }
+            let value = value_of(data, mut doc, box)?
+            if out.len() >= MAX_FIELDS || name.len() + value.len() > left { fail .LimitExceeded { what: "form fields" } }
+            left -= name.len() + value.len()
+            let (left, bottom) = corner(data, mut doc, box)?
+            out.push(Field { name, value, page: n + 1, left, bottom })
+        }
+    }
+    out
+}
+
+/// What a dictionary has under `key`, with a reference followed.
+priv fn entry(data: [u8], mut doc: pdf.Doc, of: pdf.ObjId, key: str) -> Option<pdf.ObjId> fails { pdf.Error } {
+    let .Some(id) = pdf.dict_get(data, doc.arena, doc.objstm_pool.view_of(), of, std.bytes.of_str(key).view_of()) else { return .None }
+    .Some(pdf.resolve_obj(data, mut doc, id)?)
+}
+
+/// Where a box starts, or (0, 0) if it doesn't say.
+priv fn corner(data: [u8], mut doc: pdf.Doc, box: pdf.ObjId) -> (f64, f64) fails { pdf.Error } {
+    let .Some(rect) = entry(data, mut doc, box, "Rect")? else { return (0.0, 0.0) }
+    let pdf.Obj.Array { start, len } = pdf.arena_get(doc.arena, rect) else { return (0.0, 0.0) }
+    if len < 4 { return (0.0, 0.0) }
+    let at: Vec<f64> = []
+    for i in 0..4 {
+        let item = doc.arena.items()[start.to_u64() + i]
+        let id = pdf.resolve_obj(data, mut doc, item)?
+        at.push(number(data, doc, id))
+    }
+    (std.num.min(at[0], at[2]), std.num.min(at[1], at[3]))
+}
+
+priv fn number(data: [u8], doc: pdf.Doc, id: pdf.ObjId) -> f64 {
+    match pdf.arena_get(doc.arena, id) {
+        .Int(n) => n.to_f64(),
+        .Real(s) => std.num.parse_f64(pdf.span_to_str_lossy(data, doc.arena.pool(), doc.objstm_pool.view_of(), s)) ?? 0.0,
+        _ => 0.0,
+    }
+}
+
+/// How far up a field may sit inside others. A file whose fields are each other's parents stops here.
+priv const DEEPEST: u64 = 16
+
+priv fn full_name(data: [u8], mut doc: pdf.Doc, box: pdf.ObjId) -> str fails { pdf.Error } {
+    let name = ""
+    let at = box
+    for _ in 0..DEEPEST {
+        if entry(data, mut doc, at, "T")? is .Some(t) {
+            let part = text_of(data, doc, t)
+            if !part.is_empty() { name = if name.is_empty() { part } else { "$part.$name" } }
+        }
+        let .Some(up) = entry(data, mut doc, at, "Parent")? else { break }
+        at = up
+    }
+    name
+}
+
+/// Its own value, or the one of the field it is a part of. A tick box may have only the state it is drawn in.
+priv fn value_of(data: [u8], mut doc: pdf.Doc, box: pdf.ObjId) -> str fails { pdf.Error } {
+    let at = box
+    for _ in 0..DEEPEST {
+        if entry(data, mut doc, at, "V")? is .Some(v) { return text_of(data, doc, v) }
+        let .Some(up) = entry(data, mut doc, at, "Parent")? else { break }
+        at = up
+    }
+    if entry(data, mut doc, box, "AS")? is .Some(s) { return text_of(data, doc, s) }
+    ""
+}
+
+priv fn text_of(data: [u8], doc: pdf.Doc, id: pdf.ObjId) -> str {
+    let span = match pdf.arena_get(doc.arena, id) {
+        .Str(s) => s,
+        .Name(s) => s,
+        .Int(n) => return "$n",
+        _ => return "",
+    }
+    let raw = std.bytes.Bytes.new()
+    pdf.push_span(mut raw, data, doc.arena.pool(), doc.objstm_pool.view_of(), span)
+    decode(raw.view_of()).replace("\r\n", "\n").replace("\r", "\n")
+}
+
+/// PDF's own one-byte letters differ from Latin-1 in these two places.
+priv const FROM_18: [u32; 8] = [0x02D8, 0x02C7, 0x02C6, 0x02D9, 0x02DD, 0x02DB, 0x02DA, 0x02DC]
+priv const FROM_80: [u32; 33] = [
+    0x2022, 0x2020, 0x2021, 0x2026, 0x2014, 0x2013, 0x0192, 0x2044, 0x2039, 0x203A, 0x2212, 0x2030, 0x201E, 0x201C, 0x201D, 0x2018, 0x2019,
+    0x201A, 0x2122, 0xFB01, 0xFB02, 0x0141, 0x0152, 0x0160, 0x0178, 0x017D, 0x0131, 0x0142, 0x0153, 0x0161, 0x017E, 0xFFFD, 0x20AC,
+]
+
+/// A PDF's text: UTF-16 or UTF-8 if it starts with their mark, or else PDF's own letters.
+pub fn decode(raw: [u8]) -> str {
+    let out = std.text.Builder.new()
+    let n = raw.len()
+    if n >= 2 && raw[0] == 0xFE && raw[1] == 0xFF {
+        let i: u64 = 2
+        while i + 1 < n {
+            let unit = raw[i].to_u32() * 256 + raw[i + 1].to_u32()
+            i += 2
+            if unit >= 0xD800 && unit < 0xDC00 && i + 1 < n {
+                let low = raw[i].to_u32() * 256 + raw[i + 1].to_u32()
+                if low >= 0xDC00 && low < 0xE000 { unit = 0x10000 + (unit - 0xD800) * 1024 + (low - 0xDC00); i += 2 }
+            }
+            let _ = out.push_scalar(letter(unit))
+        }
+        return out.to_str()
+    }
+    if n >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF {
+        return std.text.from_utf8_lossy(raw[3..n])
+    }
+    for b in raw {
+        let c = b.to_u32()
+        let _ = out.push_scalar(letter(if c >= 0x18 && c < 0x20 { FROM_18[(c - 0x18).to_u64()] } else if c >= 0x80 && c <= 0xA0 { FROM_80[(c - 0x80).to_u64()] } else { c }))
+    }
+    out.to_str()
+}
+
+/// Half of a pair without its other half is no letter.
+priv fn letter(c: u32) -> u32 { if c >= 0xD800 && c < 0xE000 { 0xFFFD } else { c } }

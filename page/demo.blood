@@ -34,7 +34,7 @@ priv fn body_as<T: std.Json>(req: web.Request) -> T fails { book.Refusal } {
 priv fn State.pretend(mut s: State, why: Why, req: web.Request) -> web.Response fails { book.Refusal } {
     match why {
         .Load => reply(book.Notebook { shelf: s.stand_in.clone(), claude: false }),
-        .Create | .KeepStory | .KeepMade | .KeepAnswer(_) => {
+        .Create | .SheetIn | .KeepStory | .KeepMade | .KeepAnswer(_) => {
             let i = s.stand_in.add(body_as<book.Entry>(req)?)?
             reply(s.stand_in.entries[i])
         },

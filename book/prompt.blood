@@ -24,6 +24,7 @@ priv fn about(c: Campaign, e: Entry) -> str {
     if !e.summary.is_empty() { out.push("${e.summary}\n") }
     if !e.body.is_empty() { out.push("${clip(e.body, ENTRY_BYTES)}\n") }
     for d in details_of(e.kind) { if !e.detail(d.key).is_empty() { out.push("${d.title}: ${clip(e.detail(d.key), ENTRY_BYTES)}\n") } }
+    if e.sheet is .Some(s) { out.push("${clip(sheet_words(e.name, s), ENTRY_BYTES)}\n") }
     let facts = c.facts(e)
     if !facts.is_empty() { out.push("${std.text.join(facts, " ")}\n") }
     out

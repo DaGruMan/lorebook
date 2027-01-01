@@ -1,0 +1,97 @@
+/// How hard a fight is. The budgets and the way to spend them are from the SRD 5.2.1.
+namespace tabletop
+
+@derive(Copy, Eq, Ord, Show, std.Json)
+pub enum Difficulty { Low, Moderate, High }
+
+/// What each character of a level adds to the budget, for a low, a moderate and a high difficulty.
+priv const BUDGET: Vec<(u64, u64, u64)> = [
+    (50, 75, 100), (100, 150, 200), (150, 225, 400), (250, 375, 500), (500, 750, 1_100),
+    (600, 1_000, 1_400), (750, 1_300, 1_700), (1_000, 1_700, 2_100), (1_300, 2_000, 2_600), (1_600, 2_300, 3_100),
+    (1_900, 2_900, 4_100), (2_200, 3_700, 4_700), (2_600, 4_200, 5_400), (2_900, 4_900, 6_200), (3_300, 5_400, 7_800),
+    (3_800, 6_100, 9_800), (4_500, 7_200, 11_700), (5_000, 8_700, 14_200), (5_500, 10_700, 17_200), (6_400, 13_200, 22_000),
+]
+
+/// The experience to spend on creatures for a party, given as the level of each character.
+pub fn budget(levels: Vec<u64>, d: Difficulty) -> u64 {
+    let all: u64 = 0
+    for l in levels {
+        let row = BUDGET[std.num.clamp(l, 1, 20) - 1]
+        all += match d { .Low => row.0, .Moderate => row.1, .High => row.2 }
+    }
+    all
+}
+
+/// A fight, measured against a party.
+@derive(Eq, Show, std.Json)
+pub struct Fight {
+    /// The experience of all the creatures together.
+    pub xp: u64,
+    /// The easiest difficulty whose budget pays for it, or nothing if even a high one doesn't.
+    pub difficulty: Option<Difficulty>,
+    /// What to look out for, in words for the person running the game.
+    pub warnings: Vec<str>,
+}
+
+/// Measures a fight against creatures with these ratings. Name a rating once for each creature.
+pub fn measure(levels: Vec<u64>, creatures: Vec<Cr>) -> Fight {
+    let out = Fight { xp: 0, difficulty: .None, warnings: [] }
+    let lowest: u64 = 20
+    for l in levels { lowest = std.num.min(lowest, std.num.max(l, 1)) }
+    let strong = false
+    for c in creatures {
+        out.xp += c.xp()
+        if c.eighths > lowest * 8 { strong = true }
+    }
+    for d in [Difficulty.High, .Moderate, .Low] { if out.xp <= budget(levels, d) { out.difficulty = .Some(d) } }
+    if levels.is_empty() { return out }
+    if out.difficulty is .None { out.warnings.push("This is more than a high difficulty.") }
+    if strong { out.warnings.push("A creature's rating is above the level of a character, who it may take out with one action.") }
+    if creatures.len() > levels.len() * 2 { out.warnings.push("There are more than two creatures for each character. Choose ones that are easy to defeat.") }
+    out
+}
+
+/// A group of the same creature: `at` is its place in the list that was given.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Pack { pub at: u64, pub count: u64 }
+
+/// Chooses creatures for a fight from `from`, the ratings of those that fit the story. It spends as much of the budget
+/// as it can without going over, on up to three kinds of creature and two for each character, and on none with a
+/// rating above the lowest level. Gives nothing if there is no party or nothing fits.
+pub fn suggest(mut rng: std.rand.Rng, levels: Vec<u64>, d: Difficulty, from: Vec<Cr>) -> Vec<Pack> {
+    let best: Vec<Pack> = []
+    let best_xp: u64 = 0
+    if levels.is_empty() { return best }
+    let all = budget(levels, d)
+    let lowest: u64 = 20
+    for l in levels { lowest = std.num.min(lowest, std.num.max(l, 1)) }
+    // Creatures worth almost nothing would only fill the table.
+    let usable: Vec<u64> = []
+    for i in 0..from.len() {
+        if from[i].eighths <= lowest * 8 && from[i].xp() <= all && from[i].xp() * levels.len() * 8 >= all { usable.push(i) }
+    }
+    if usable.is_empty() { return best }
+    for _try in 0..24 {
+        let packs: Vec<Pack> = []
+        let left = all
+        let room = levels.len() * 2
+        let kinds = rng.below(3) + 1
+        for k in 0..kinds {
+            let i = usable[rng.below(usable.len())]
+            let xp = from[i].xp()
+            let most = std.num.min(left / xp, room)
+            if most == 0 { continue }
+            let same = packs.find_index { p => p.at == i }
+            // The last kind takes what is left, and the others leave something.
+            let n = if k + 1 == kinds { most } else { rng.below(most) + 1 }
+            left -= n * xp
+            room -= n
+            match same {
+                .Some(j) => { packs[j].count += n },
+                .None => packs.push(Pack { at: i, count: n }),
+            }
+        }
+        if all - left > best_xp { best_xp = all - left; best = move packs }
+    }
+    best
+}

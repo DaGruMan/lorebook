@@ -8,6 +8,9 @@ by reading the text, and rolls encounters, items and plots out of them. Initiati
 - **Characters** have notes of their own, and play in any number of campaigns. Each note belongs to one campaign, or
   goes to all of theirs. What happened in one campaign doesn't show up in another, and a campaign keeps what was
   written in it after a character leaves.
+- **Character sheets** for fifth edition: import the PDF that D&D Beyond exports, or fill one in by hand. Your browser reads
+  the PDF, and shows what it found before anything is saved. Every part can be edited, and hit points, spell slots and rests
+  have buttons. A newer PDF lists what changes, and leaves the character's notes alone.
 - **Items** know who has them and who had them before. **Secrets** keep what is true, what the party knows and where they
   could find out. **Quests** have a giver, a reward and an end. There are pages for gods, monsters and house rules too.
 - **Relationships** say who loves, hates or owes whom, and how each faction feels about the party, in words and as a web.
@@ -49,7 +52,7 @@ To run it on a Linux server instead, behind a password, see [`deploy/`](deploy/R
 Everything is in `data/lorebook.json`, which is plain text. A `data/campaign.json` from before there could be several
 campaigns is read once, and left as it is. Each day's first change copies the old file to
 `data/backups`. Pictures on handouts are files in `data/pictures`. A damaged file is never saved over. To move elsewhere, take the whole `data` folder, or use Files in the app for Markdown. A version
-from before items and quests, or from before random tables, can't open a file that has them.
+from before items and quests, from before random tables, or from before character sheets, can't open a file that has them.
 
 ## Claude
 
@@ -75,6 +78,9 @@ Everything is Blood, including the page, which runs in the browser as WebAssembl
 | `libs/rolls` | Library: random tables written as plain lines, with ranges and tables inside tables |
 | `libs/almanac` | Library: calendars for made-up worlds, with weeks, moons and holidays, and dates as people write them |
 | `libs/weave` | Library: lays out a small web of names so that what is tied sits close together |
+| `libs/pdfform` | Library: the filled-in boxes of a PDF form, with where each one is on the page |
+| `libs/beyond` | Library: a D&D Beyond character PDF as a `tabletop` sheet |
+| `libs/tabletop` | Library: fifth edition rules for sheets, stat blocks and encounters. A copy from [blood-libraries](https://github.com/DaGruMan/blood-libraries) |
 | `libs/drafts` | Library: saves while someone types, one save at a time, and tries again after a failure |
 | `deploy/` | Running it on a server: the locked-down service, the web server in front, and removing it again |
 | `web/` | Styles, fonts and the sample campaign |
@@ -111,4 +117,9 @@ let new = mentions.unknown("Lady Corwen Ash arrived.", ["Mara"], 8) // ["Lady Co
 
 ## License
 
-MIT, see `LICENSE`. The fonts, Spectral and Cormorant Garamond, have their own license in `web/fonts/LICENSE.txt`.
+Lorebook is unofficial, and not made or endorsed by Wizards of the Coast or D&D Beyond. This work includes material from the
+System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The
+SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at
+https://creativecommons.org/licenses/by/4.0/legalcode.
+
+The code is MIT, see `LICENSE`. The fonts, Spectral and Cormorant Garamond, have their own license in `web/fonts/LICENSE.txt`.

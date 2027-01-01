@@ -1,0 +1,97 @@
+/// The numbers that everything else is worked out from. The tables are from the SRD 5.2.1.
+namespace tabletop
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Ability { Str, Dex, Con, Int, Wis, Cha }
+
+pub const ABILITIES: Vec<Ability> = [.Str, .Dex, .Con, .Int, .Wis, .Cha]
+
+/// "STR".
+pub fn Ability.short(a: Ability) -> str {
+    match a { .Str => "STR", .Dex => "DEX", .Con => "CON", .Int => "INT", .Wis => "WIS", .Cha => "CHA" }
+}
+
+/// "Strength".
+pub fn Ability.title(a: Ability) -> str {
+    match a {
+        .Str => "Strength", .Dex => "Dexterity", .Con => "Constitution",
+        .Int => "Intelligence", .Wis => "Wisdom", .Cha => "Charisma",
+    }
+}
+
+/// Reads "STR", "Strength" or any start of it that is at least three letters long.
+pub fn Ability.from_name(name: str) -> Option<Ability> {
+    let n = std.text.lower(name.trim())
+    if n.len() < 3 { return .None }
+    for a in ABILITIES { if std.text.lower(a.title()).starts_with(n) { return .Some(a) } }
+    .None
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Scores {
+    pub str: i64 = 10,
+    pub dex: i64 = 10,
+    pub con: i64 = 10,
+    pub int: i64 = 10,
+    pub wis: i64 = 10,
+    pub cha: i64 = 10,
+}
+
+pub fn Scores.of(s: Scores, a: Ability) -> i64 {
+    match a { .Str => s.str, .Dex => s.dex, .Con => s.con, .Int => s.int, .Wis => s.wis, .Cha => s.cha }
+}
+
+pub fn Scores.set(mut s: Scores, a: Ability, score: i64) {
+    match a {
+        .Str => { s.str = score },
+        .Dex => { s.dex = score },
+        .Con => { s.con = score },
+        .Int => { s.int = score },
+        .Wis => { s.wis = score },
+        .Cha => { s.cha = score },
+    }
+}
+
+/// What a score adds to a roll: 10 and 11 give 0, 8 gives -1, 20 gives 5. A score outside 1 to 30 counts as
+/// the nearest one.
+pub fn modifier(score: i64) -> i64 {
+    std.num.clamp(score, 1, 30) / 2 - 5
+}
+
+/// "+3", "-1" or "+0".
+pub fn signed(n: i64) -> str {
+    if n < 0 { "$n" } else { "+$n" }
+}
+
+/// The proficiency bonus of a character of this level.
+pub fn proficiency(level: u64) -> i64 {
+    2 + ((std.num.clamp(level, 1, 20) - 1) / 4).to_i64()
+}
+
+/// The experience that each level starts at.
+pub const LEVEL_XP: Vec<u64> = [
+    0, 300, 900, 2_700, 6_500, 14_000, 23_000, 34_000, 48_000, 64_000,
+    85_000, 100_000, 120_000, 140_000, 165_000, 195_000, 225_000, 265_000, 305_000, 355_000,
+]
+
+/// The level that this much experience has earned.
+pub fn level_for(xp: u64) -> u64 {
+    let level: u64 = 0
+    for at in LEVEL_XP { if xp >= at { level += 1 } }
+    level
+}
+
+/// Every skill, with the ability it usually goes with.
+pub const SKILLS: Vec<(str, Ability)> = [
+    ("Acrobatics", .Dex), ("Animal Handling", .Wis), ("Arcana", .Int), ("Athletics", .Str), ("Deception", .Cha),
+    ("History", .Int), ("Insight", .Wis), ("Intimidation", .Cha), ("Investigation", .Int), ("Medicine", .Wis),
+    ("Nature", .Int), ("Perception", .Wis), ("Performance", .Cha), ("Persuasion", .Cha), ("Religion", .Int),
+    ("Sleight of Hand", .Dex), ("Stealth", .Dex), ("Survival", .Wis),
+]
+
+/// The ability a skill goes with, whatever its capitals.
+pub fn skill_ability(skill: str) -> Option<Ability> {
+    let want = std.text.lower(skill.trim())
+    for s in SKILLS { if std.text.lower(s.0) == want { return .Some(s.1) } }
+    .None
+}

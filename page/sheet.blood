@@ -1,0 +1,510 @@
+/// A character's sheet on their page, and the box that brings one in from a PDF.
+namespace page
+
+// ── Small pieces ─────────────────────────────────────────────────────────────
+
+/// A box for one part of the sheet. `key` is what [[book.set_part]] calls it.
+priv fn words_box(key: str, label: str, value: str, mut v: web.View<Msg>) {
+    let outer = "l-$key"
+    v.label(key: outer) { v =>
+        v.text("$label ")
+        v.field(key, "", value, autocomplete: "off") { move t => .Part(key.clone(), t) }
+    }
+}
+
+priv fn long_box(key: str, label: str, value: str, rows: str, mut v: web.View<Msg>) {
+    let outer = "l-$key"
+    v.label(key: outer) { v =>
+        v.text("$label ")
+        v.field(key, "", value, kind: .Area, attrs: [("rows", rows.clone())]) { move t => .Part(key.clone(), t) }
+    }
+}
+
+/// A number, taken when the cursor leaves the box, so that it can be emptied and typed again.
+priv fn number_box(key: str, label: str, value: str, hint: str, mut v: web.View<Msg>) {
+    let outer = "l-$key"
+    v.label(key: outer, class: "num") { v =>
+        v.text("$label ")
+        v.el("input", key: key) { v =>
+            v.attr("type", "number")
+            v.attr("step", "1")
+            if !hint.is_empty() { v.attr("placeholder", hint) }
+            v.value(value)
+            v.on_change { move t => .Part(key.clone(), t) }
+        }
+    }
+}
+
+priv fn tick_box(key: str, label: str, on: bool, mut v: web.View<Msg>) {
+    let outer = "l-$key"
+    v.label(key: outer, class: "tick") { v =>
+        v.checkbox(key, "", on) { on => .Part(key.clone(), if on { "yes" } else { "" }) }
+        v.text(label)
+    }
+}
+
+priv fn fact(name: str, value: str, mut v: web.View<Msg>) {
+    v.div(key: name) { v =>
+        v.el("dt") { v => v.text(name) }
+        v.el("dd") { v => v.text(value) }
+    }
+}
+
+priv fn prose(title: str, text: str, mut v: web.View<Msg>) {
+    if text.trim().is_empty() { return }
+    v.div(key: title, class: "prose") { v =>
+        v.el("b") { v => v.text(title) }
+        v.p { v => v.text(text) }
+    }
+}
+
+priv fn rank_word(r: tabletop.Rank) -> str {
+    match r { .None => "", .Half => "Half proficient", .Proficient => "Proficient", .Expert => "Expertise" }
+}
+
+priv fn rank_key(r: tabletop.Rank) -> str {
+    match r { .None => "none", .Half => "half", .Proficient => "proficient", .Expert => "expert" }
+}
+
+// ── On the character's page ──────────────────────────────────────────────────
+
+pub fn draw_sheet(s: State, e: book.Entry, mut v: web.View<Msg>) {
+    v.section(key: "sheet", label: "Character sheet", class: "sheet") { v =>
+        v.div(class: "home-head") { v =>
+            v.h3 { v => v.text("Character sheet") }
+            if e.sheet is .Some(_) {
+                v.button("sheet-edit", if s.sheet_open { "Done" } else { "Edit sheet" }, .EditSheet(!s.sheet_open), class: if s.sheet_open { "btn gold" } else { "btn" })
+            }
+        }
+        match e.sheet {
+            .Some(x) => if s.sheet_open { draw_sheet_form(x, mut v) } else { draw_sheet_view(s, x, mut v) },
+            .None => v.p(class: "note") { v => v.text("Bring one in from a D&D Beyond PDF, or fill one in here.") },
+        }
+        v.div(class: "row") { v =>
+            v.button("sheet-import", if e.sheet is .Some(_) { "Update from D&D Beyond" } else { "Import from D&D Beyond" }, .AskSheet(e.id.clone()), class: "btn")
+            if e.sheet is .None { v.button("sheet-blank", "Start a blank sheet", .BlankSheet, class: "btn quiet") }
+            if s.sheet_before is .Some(b) { if b.0 == e.id { v.button("sheet-undo", "Put the earlier sheet back", .SheetBack, class: "btn quiet") } }
+            if s.sheet_open && e.sheet is .Some(_) { v.button("sheet-drop", "Take the sheet away", .DropSheet, class: "link") }
+        }
+    }
+}
+
+priv fn draw_sheet_view(s: State, x: tabletop.Sheet, mut v: web.View<Msg>) {
+    v.div(key: "view") { v =>
+        let about: Vec<str> = []
+        for t in [book.sheet_line(x), x.background.clone(), x.alignment.clone()] { if !t.is_empty() { about.push(t.clone()) } }
+        if x.xp > 0 { about.push("${x.xp} XP") }
+        if !about.is_empty() { v.p(class: "who-line") { v => v.text(std.text.join(about, " · ")) } }
+        v.ul(class: "scores") { v =>
+            for a in tabletop.ABILITIES {
+                v.li(key: a.short()) { v =>
+                    v.span { v => v.text(a.title()) }
+                    v.el("b") { v => v.text(tabletop.signed(x.modifier(a))) }
+                    v.small { v => v.text("${x.abilities.of(a)}") }
+                    v.small(class: if x.saves.contains(a) { "trained" } else { "" }) { v => v.text("Save ${tabletop.signed(x.save(a))}") }
+                }
+            }
+        }
+        v.dl(class: "strip") { v =>
+            fact("Armor class", "${x.ac}", mut v)
+            fact("Initiative", tabletop.signed(x.initiative()), mut v)
+            if !x.speed.is_empty() { fact("Speed", x.speed, mut v) }
+            fact("Proficiency", tabletop.signed(x.proficiency()), mut v)
+            fact("Passive Perception", "${x.passive("Perception")}", mut v)
+            if !x.hit_dice.is_empty() { fact("Hit dice", x.hit_dice, mut v) }
+        }
+        draw_health(s, x, mut v)
+        draw_slots(x, mut v)
+        draw_rolls(x, mut v)
+        draw_lists(x, mut v)
+    }
+}
+
+priv fn draw_health(s: State, x: tabletop.Sheet, mut v: web.View<Msg>) {
+    v.div(key: "health", class: "health") { v =>
+        v.p(role: "status") { v =>
+            v.text("Hit points ")
+            v.el("b") { v => v.text("${x.hp_now} of ${x.hp_max}") }
+            if x.hp_temp > 0 { v.text(" and ${x.hp_temp} temporary") }
+        }
+        v.div(class: "row") { v =>
+            v.field("amount", "How many hit points", s.amount, kind: .Number, inputmode: "numeric", placeholder: "How many", attrs: [("min", "0")]) { move t => .Amount(t) }
+            v.button("hurt", "Damage", .Hurt, class: "btn")
+            v.button("heal", "Heal", .Heal, class: "btn")
+            v.button("rest", "Long rest", .Rest, class: "btn quiet")
+        }
+        tick_box("inspiration", "Heroic Inspiration", x.inspiration, mut v)
+    }
+}
+
+priv fn draw_slots(x: tabletop.Sheet, mut v: web.View<Msg>) {
+    if x.slots.is_empty() { return }
+    v.ul(key: "slots", class: "slots") { v =>
+        for i in 0..x.slots.len() {
+            let l = x.slots[i]
+            let key = "s$i"
+            v.li(key: key) { v =>
+                v.span { v => v.text("Level ${l.level} slots: ${l.total - std.num.min(l.used, l.total)} of ${l.total} left") }
+                let use_one = "Use a level ${l.level} slot"
+                let get_back = "Get a level ${l.level} slot back"
+                v.button("use", "Use", .Spend(l.level, false), class: "btn", label: use_one, disabled: l.used >= l.total)
+                v.button("back", "Undo", .Spend(l.level, true), class: "btn quiet", label: get_back, disabled: l.used == 0)
+            }
+        }
+    }
+}
+
+priv fn draw_rolls(x: tabletop.Sheet, mut v: web.View<Msg>) {
+    v.el("details", key: "skills") { v =>
+        v.attr("open", "")
+        v.summary { v => v.text("Skills") }
+        v.ul(class: "skills") { v =>
+            for k in tabletop.SKILLS {
+                let word = rank_word(x.rank(k.0))
+                v.li(key: k.0) { v =>
+                    v.el("b") { v => v.text(tabletop.signed(x.skill(k.0))) }
+                    v.span { v => v.text(k.0) }
+                    if !word.is_empty() { v.small { v => v.text(word) } }
+                }
+            }
+        }
+    }
+    if x.attacks.is_empty() { return }
+    v.el("details", key: "attacks") { v =>
+        v.attr("open", "")
+        v.summary { v => v.text("Attacks") }
+        v.ul(class: "things") { v =>
+            for i in 0..x.attacks.len() {
+                let a = x.attacks[i]
+                let key = "a$i"
+                let parts: Vec<str> = []
+                for t in [a.bonus.clone(), a.damage.clone(), a.notes.clone()] { if !t.is_empty() { parts.push(t.clone()) } }
+                v.li(key: key) { v =>
+                    v.el("b") { v => v.text(a.name) }
+                    v.span { v => v.text(std.text.join(parts, ", ")) }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_lists(x: tabletop.Sheet, mut v: web.View<Msg>) {
+    if !x.spells.is_empty() || !x.casting.is_empty() {
+        v.details(key: "spells") { v =>
+            v.summary { v => v.text("Spells (${x.spells.len()})") }
+            for c in x.casting {
+                let key = "c-${c.class}"
+                v.p(key: key, class: "note") { v => v.text("${c.class}: ${c.ability.title()}, save DC ${c.save_dc}, attack ${tabletop.signed(c.attack)}") }
+            }
+            for level in 0..10u64 {
+                if !(x.spells.any({ p => p.level == level })) { continue }
+                let key = "l$level"
+                v.h4(key: key) { v => v.text(if level == 0 { "Cantrips" } else { "Level $level" }) }
+                let list = "u$level"
+                v.ul(class: "things", key: list) { v =>
+                    for i in 0..x.spells.len() {
+                        let p = x.spells[i]
+                        if p.level != level { continue }
+                        let row = "p$i"
+                        let parts: Vec<str> = []
+                        for t in [p.time.clone(), p.range.clone(), p.roll.clone(), p.components.clone(), p.duration.clone(), p.notes.clone()] { if !t.is_empty() { parts.push(t.clone()) } }
+                        v.li(key: row) { v =>
+                            v.el("b") { v => v.text(if p.prepared { "${p.name} (prepared)" } else { p.name.clone() }) }
+                            v.span { v => v.text(std.text.join(parts, ", ")) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !x.items.is_empty() || x.coins.in_copper() > 0 {
+        v.details(key: "items") { v =>
+            v.summary { v => v.text("Items (${x.items.len()})") }
+            let coins: Vec<str> = []
+            for c in [(x.coins.pp, "pp"), (x.coins.gp, "gp"), (x.coins.ep, "ep"), (x.coins.sp, "sp"), (x.coins.cp, "cp")] { if c.0 > 0 { coins.push("${c.0} ${c.1}") } }
+            if !coins.is_empty() { v.p(class: "note") { v => v.text("Coins: ${std.text.join(coins, ", ")}") } }
+            v.ul(class: "things") { v =>
+                for i in 0..x.items.len() {
+                    let t = x.items[i]
+                    let key = "i$i"
+                    let parts: Vec<str> = []
+                    if t.equipped { parts.push("equipped") }
+                    if t.attuned { parts.push("attuned") }
+                    if !t.weight.is_empty() { parts.push(t.weight.clone()) }
+                    v.li(key: key) { v =>
+                        v.el("b") { v => v.text(if t.quantity == 1 { t.name.clone() } else { "${t.name} (${t.quantity})" }) }
+                        v.span { v => v.text(std.text.join(parts, ", ")) }
+                    }
+                }
+            }
+        }
+    }
+    if !x.features.is_empty() || !x.actions.is_empty() {
+        v.details(key: "features") { v =>
+            v.summary { v => v.text("Features and actions (${x.features.len()})") }
+            for i in 0..x.features.len() {
+                let f = x.features[i]
+                let key = "f$i"
+                v.div(key: key, class: "prose") { v =>
+                    v.el("b") { v => v.text(f.name) }
+                    if !f.source.is_empty() { v.small { v => v.text(" ${f.source}") } }
+                    if !f.text.is_empty() { v.p { v => v.text(f.text) } }
+                }
+            }
+            prose("Actions", x.actions, mut v)
+        }
+    }
+    let other = "${x.senses}${x.defenses}${x.languages}${x.proficiencies}${x.notes}"
+    if !x.about.is_empty() || !other.trim().is_empty() {
+        v.details(key: "more") { v =>
+            v.summary { v => v.text("Languages, proficiencies and background") }
+            prose("Senses", x.senses, mut v)
+            prose("Defenses", x.defenses, mut v)
+            prose("Languages", x.languages, mut v)
+            prose("Proficiencies", x.proficiencies, mut v)
+            for a in x.about { prose(a.title, a.text, mut v) }
+            prose("Notes", x.notes, mut v)
+        }
+    }
+}
+
+// ── Editing ──────────────────────────────────────────────────────────────────
+
+/// A list whose rows can be changed, added and dropped. `row` draws the boxes of one.
+priv fn draw_rows(title: str, list: str, n: u64, one: str, mut v: web.View<Msg>, row: (u64, mut web.View<Msg>) -> ()) {
+    let box = "rows-$list"
+    v.details(key: box) { v =>
+        v.summary { v => v.text("$title ($n)") }
+        for i in 0..n {
+            let key = "$list-$i"
+            v.div(key: key, class: "edit-row") { v =>
+                row(i, mut v)
+                let which = "Remove $one ${i + 1}"
+                v.button("drop", "Remove", .DropRow(list.clone(), i), class: "link", label: which)
+            }
+        }
+        v.button("add", "Add $one", .AddRow(list.clone()), class: "btn quiet")
+    }
+}
+
+priv fn draw_sheet_form(x: tabletop.Sheet, mut v: web.View<Msg>) {
+    v.div(key: "form", class: "sheet-form") { v =>
+        v.div(class: "boxes") { v =>
+            words_box("species", "Species", x.species, mut v)
+            words_box("background", "Background", x.background, mut v)
+            words_box("alignment", "Alignment", x.alignment, mut v)
+            number_box("xp", "Experience", "${x.xp}", "", mut v)
+        }
+        draw_rows("Classes", "class", x.classes.len(), "class", mut v) { i, mut v =>
+            words_box("class $i name", "Class", x.classes[i].name, mut v)
+            words_box("class $i subclass", "Subclass", x.classes[i].subclass, mut v)
+            number_box("class $i level", "Level", "${x.classes[i].level}", "", mut v)
+        }
+        v.div(class: "boxes") { v =>
+            number_box("ac", "Armor class", "${x.ac}", "", mut v)
+            number_box("hp_max", "Most hit points", "${x.hp_max}", "", mut v)
+            number_box("hp_now", "Hit points now", "${x.hp_now}", "", mut v)
+            number_box("hp_temp", "Temporary", "${x.hp_temp}", "", mut v)
+            words_box("speed", "Speed", x.speed, mut v)
+            words_box("hit_dice", "Hit dice", x.hit_dice, mut v)
+        }
+        v.h4 { v => v.text("Abilities") }
+        v.div(class: "boxes") { v =>
+            for a in tabletop.ABILITIES {
+                v.div(key: a.short()) { v =>
+                    number_box("score ${a.short()}", a.title(), "${x.abilities.of(a)}", "", mut v)
+                    tick_box("save ${a.short()}", "Save proficiency", x.saves.contains(a), mut v)
+                }
+            }
+        }
+        v.details(key: "edit-skills") { v =>
+            v.summary { v => v.text("Skills and totals") }
+            v.p(class: "note") { v => v.text("Totals are worked out. Type one only if an item or a feature changes it, and empty it to go back.") }
+            for k in tabletop.SKILLS {
+                let rank = x.rank(k.0)
+                v.div(key: k.0, class: "edit-row skill") { v =>
+                    v.label { v =>
+                        v.text("${k.0} ")
+                        v.select(key: "rank") { v =>
+                            v.on_change { move t => .Part("skill ${k.0}", t) }
+                            for r in [tabletop.Rank.None, .Half, .Proficient, .Expert] { v.option(rank_key(r), if r == tabletop.Rank.None { "Not proficient" } else { rank_word(r) }, r == rank) }
+                        }
+                    }
+                    draw_total(x, k.0, "Total", x.skill(k.0), mut v)
+                }
+            }
+            v.div(class: "boxes") { v =>
+                draw_total(x, "proficiency", "Proficiency bonus", x.proficiency(), mut v)
+                draw_total(x, "initiative", "Initiative", x.initiative(), mut v)
+                draw_total(x, "passive Perception", "Passive Perception", x.passive("Perception"), mut v)
+                for a in tabletop.ABILITIES { draw_total(x, "${a.short()} save", "${a.title()} save", x.save(a), mut v) }
+            }
+        }
+        draw_rows("Attacks", "attack", x.attacks.len(), "attack", mut v) { i, mut v =>
+            words_box("attack $i name", "Attack", x.attacks[i].name, mut v)
+            words_box("attack $i bonus", "To hit or DC", x.attacks[i].bonus, mut v)
+            words_box("attack $i damage", "Damage", x.attacks[i].damage, mut v)
+            words_box("attack $i notes", "Notes", x.attacks[i].notes, mut v)
+        }
+        draw_rows("Spellcasting", "casting", x.casting.len(), "spellcasting class", mut v) { i, mut v =>
+            let c = x.casting[i]
+            words_box("casting $i class", "Class", c.class, mut v)
+            v.label(key: "ability") { v =>
+                v.text("Ability ")
+                v.select(key: "casting-ability") { v =>
+                    v.on_change { move t => .Part("casting $i ability", t) }
+                    for a in tabletop.ABILITIES { v.option(a.short(), a.title(), a == c.ability) }
+                }
+            }
+            number_box("casting $i save_dc", "Save DC", "${c.save_dc}", "", mut v)
+            number_box("casting $i attack", "Attack", "${c.attack}", "", mut v)
+        }
+        draw_rows("Spell slots", "slots", x.slots.len(), "slot level", mut v) { i, mut v =>
+            number_box("slots $i level", "Slot level", "${x.slots[i].level}", "", mut v)
+            number_box("slots $i total", "How many", "${x.slots[i].total}", "", mut v)
+        }
+        draw_rows("Spells", "spell", x.spells.len(), "spell", mut v) { i, mut v =>
+            let p = x.spells[i]
+            words_box("spell $i name", "Spell", p.name, mut v)
+            number_box("spell $i level", "Level, 0 for a cantrip", "${p.level}", "", mut v)
+            words_box("spell $i time", "Casting time", p.time, mut v)
+            words_box("spell $i range", "Range", p.range, mut v)
+            words_box("spell $i components", "Components", p.components, mut v)
+            words_box("spell $i duration", "Duration", p.duration, mut v)
+            words_box("spell $i roll", "Save or attack", p.roll, mut v)
+            words_box("spell $i notes", "Notes", p.notes, mut v)
+            tick_box("spell $i prepared", "Prepared", p.prepared, mut v)
+        }
+        draw_rows("Items", "item", x.items.len(), "item", mut v) { i, mut v =>
+            words_box("item $i name", "Item", x.items[i].name, mut v)
+            number_box("item $i quantity", "How many", "${x.items[i].quantity}", "", mut v)
+            words_box("item $i weight", "Weight", x.items[i].weight, mut v)
+            tick_box("item $i equipped", "Equipped", x.items[i].equipped, mut v)
+            tick_box("item $i attuned", "Attuned", x.items[i].attuned, mut v)
+        }
+        v.div(class: "boxes") { v =>
+            number_box("pp", "Platinum", "${x.coins.pp}", "", mut v)
+            number_box("gp", "Gold", "${x.coins.gp}", "", mut v)
+            number_box("ep", "Electrum", "${x.coins.ep}", "", mut v)
+            number_box("sp", "Silver", "${x.coins.sp}", "", mut v)
+            number_box("cp", "Copper", "${x.coins.cp}", "", mut v)
+        }
+        draw_rows("Features", "feature", x.features.len(), "feature", mut v) { i, mut v =>
+            words_box("feature $i name", "Feature", x.features[i].name, mut v)
+            words_box("feature $i source", "Where it's from", x.features[i].source, mut v)
+            long_box("feature $i text", "What it does", x.features[i].text, "3", mut v)
+        }
+        long_box("actions", "Actions", x.actions, "3", mut v)
+        words_box("senses", "Senses", x.senses, mut v)
+        words_box("defenses", "Defenses", x.defenses, mut v)
+        words_box("languages", "Languages", x.languages, mut v)
+        long_box("proficiencies", "Proficiencies", x.proficiencies, "3", mut v)
+        draw_rows("About them", "about", x.about.len(), "part", mut v) { i, mut v =>
+            words_box("about $i title", "Title", x.about[i].title, mut v)
+            long_box("about $i text", "Text", x.about[i].text, "3", mut v)
+        }
+        long_box("notes", "Notes on the sheet", x.notes, "3", mut v)
+    }
+}
+
+/// A total that is worked out unless somebody has typed one.
+priv fn draw_total(x: tabletop.Sheet, name: str, label: str, now: i64, mut v: web.View<Msg>) {
+    number_box("total $name", label, if x.override_of(name) is .Some(n) { "$n" } else { "" }, tabletop.signed(now), mut v)
+}
+
+// ── Bringing one in ──────────────────────────────────────────────────────────
+
+pub const SHEET: str = "sheet-file"
+
+pub fn draw_sheet_box(s: State, mut v: web.View<Msg>) {
+    v.el("dialog", key: box_key(.Sheet), label: "Import from D&D Beyond", class: "broad") { v =>
+        v.h2 { v => v.text("Import from D&D Beyond") }
+        match s.sheet_found {
+            .None => v.div(key: "pick") { v =>
+                v.p { v => v.text("Export your character as a PDF on D&D Beyond, then choose that file here. Your browser reads it, so the PDF itself isn't sent anywhere. You see what was found before anything is saved.") }
+                draw_problem(s.sheet_note, mut v)
+                v.div(class: "row") { v =>
+                    draw_pick("Choose the PDF", "btn gold file", mut v)
+                    v.button("cancel", "Cancel", .Close(.Sheet), class: "btn quiet")
+                }
+            },
+            .Some(x) => draw_their_sheet(s, x, mut v),
+        }
+    }
+}
+
+priv fn draw_pick(text: str, class: str, mut v: web.View<Msg>) {
+    v.label(class: class) { v =>
+        v.text(text)
+        v.el("input", id: SHEET) { v =>
+            v.attr("type", "file")
+            v.attr("accept", ".pdf,application/pdf")
+            v.on(web.CHANGE) { _ => .Some(.PickSheet) }
+        }
+    }
+}
+
+priv fn draw_their_sheet(s: State, x: tabletop.Sheet, mut v: web.View<Msg>) {
+    let to = s.shelf.index_of(s.sheet_for)
+    v.div(key: "found") { v =>
+        v.h3 { v => v.text(if x.name.is_empty() { "No name" } else { x.name.clone() }) }
+        v.p { v => v.text(book.sheet_line(x)) }
+        v.ul(class: "scores small") { v =>
+            for a in tabletop.ABILITIES {
+                v.li(key: a.short()) { v =>
+                    v.span { v => v.text(a.short()) }
+                    v.el("b") { v => v.text("${x.abilities.of(a)}") }
+                }
+            }
+        }
+        v.p { v => v.text("Armor class ${x.ac}, ${x.hp_now} of ${x.hp_max} hit points. Found ${counted(x.attacks.len(), "attack", "attacks")}, ${counted(x.spells.len(), "spell", "spells")}, ${counted(x.items.len(), "item", "items")} and ${counted(x.features.len(), "feature", "features")}.") }
+        v.label(key: "for") { v =>
+            v.text("Put it on ")
+            v.select(key: "sheet-for") { v =>
+                v.on_change { move t => .SheetFor(t) }
+                v.option("", "A new character", to is .None)
+                for e in s.shelf.entries {
+                    if e.kind == "character" && !e.trashed { v.option(e.id, e.name, e.id == s.sheet_for) }
+                }
+            }
+        }
+        if to is .Some(i) {
+            if s.shelf.entries[i].sheet is .Some(old) {
+                let news = book.sheet_changes(old, x)
+                v.h3 { v => v.text("What changes") }
+                if news.is_empty() { v.p(class: "note") { v => v.text("Nothing you'd notice.") } }
+                v.ul(class: "news") { v => for n in news { v.li(key: n) { v => v.text(n) } } }
+                v.p(class: "note") { v => v.text("This replaces the sheet, so changes you made to it here are lost. Everything else stays: their notes, what you wrote about them, the sheet's own notes, and which spell slots are used.") }
+            } else {
+                v.p(class: "note") { v => v.text("${s.shelf.entries[i].name} gets this sheet. Their notes stay as they are.") }
+            }
+        }
+        draw_problem(s.sheet_note, mut v)
+        v.div(class: "row") { v =>
+            v.button("sheet-in", if to is .Some(i) { "Update ${s.shelf.entries[i].name}" } else { "Add ${x.name}" }, .SheetIn, class: "btn gold")
+            draw_pick("Choose another", "btn quiet file", mut v)
+            v.button("cancel", "Cancel", .Close(.Sheet), class: "btn quiet")
+        }
+    }
+}
+
+/// Reads the PDF, and picks the character of the same name if nobody was picked.
+pub fn State.look_at_sheet(mut s: State, data: [u8]) {
+    s.sheet_note = ""
+    s.sheet_found = .None
+    let x = beyond.read(data) catch { t => { s.sheet_note = t.text(); return } }
+    s.offer(move x)
+}
+
+/// Shows a sheet to be looked over. Nothing is saved yet.
+pub fn State.offer(mut s: State, move x: tabletop.Sheet) {
+    book.check_sheet(x) catch {
+        book.Refusal.Invalid(why) => { s.sheet_note = why.clone(); return },
+        _ => { s.sheet_note = "That sheet can't be used."; return },
+    }
+    if s.sheet_for.is_empty() {
+        let low = std.text.lower(x.name.trim())
+        for e in s.shelf.entries { if e.kind == "character" && !e.trashed && std.text.lower(e.name.trim()) == low { s.sheet_for = e.id.clone(); break } }
+    }
+    s.sheet_found = .Some(move x)
+}

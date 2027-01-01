@@ -1,0 +1,346 @@
+/// Turns the PDF that D&D Beyond exports into a [[tabletop.Sheet]].
+///
+/// The PDF is a form, and every value is in a named box. The names come with odd spaces ("CLASS  LEVEL", "DEXmod "), so
+/// they are compared without spaces or capitals. Long texts run on from one box to the next.
+namespace beyond
+
+pub enum Trouble {
+    /// Not a PDF that can be read, or too big.
+    Unreadable,
+    Locked,
+    /// A PDF without boxes to read, such as one that was printed to PDF again.
+    Flat,
+    /// A form, but not a character sheet.
+    Other,
+}
+
+/// What to tell somebody.
+pub fn Trouble.text(t: Trouble) -> str {
+    match t {
+        .Unreadable => "That file can't be read as a PDF.",
+        .Locked => "That PDF is locked with a password.",
+        .Flat => "That PDF has no boxes to read. Use the file D&D Beyond gives you with Export to PDF, not one that was printed or saved again from a viewer.",
+        .Other => "That PDF isn't a D&D Beyond character sheet.",
+    }
+}
+
+pub fn read(data: [u8]) -> tabletop.Sheet fails { Trouble } {
+    let fields = pdfform.read(data) catch {
+        pdfform.Trouble.Locked => fail .Locked,
+        _ => fail .Unreadable,
+    }
+    sheet_of(fields)?
+}
+
+priv struct Form { priv fields: Vec<pdfform.Field>, priv keys: Vec<str>, priv at: std.Map<str, u64> }
+
+priv fn key_of(name: str) -> str { std.text.lower(std.text.join(name.split_whitespace(), "")) }
+
+/// The first box with this name that has something in it. Some are on every page.
+priv fn Form.get(f: Form, name: str) -> str {
+    let key = key_of(name)
+    if !f.at.contains(key) { return "" }
+    f.fields[f.at.get(key) ?? 0].value.trim()
+}
+
+priv fn Form.int(f: Form, name: str) -> i64 { int_in(f.get(name)) ?? 0 }
+
+priv fn Form.count(f: Form, name: str) -> u64 { std.num.max(f.int(name), 0).to_u64() }
+
+/// "1,204", "+5", "-1" and "30 ft." as a number.
+priv fn int_in(text: str) -> Option<i64> {
+    let n: i64 = 0
+    let any = false
+    let minus = false
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= '0' && b <= '9' { if n < 1_000_000_000 { n = n * 10 + (b - '0').to_i64() }; any = true }
+        else if any { if b != ',' { break } }
+        else { minus = b == '-' }
+    }
+    if !any { return .None }
+    .Some(if minus { -n } else { n })
+}
+
+/// Empty for what D&D Beyond writes when there is nothing.
+priv fn given(text: str) -> str { if text == "--" || text == "-" { "" } else { text.clone() } }
+
+/// The values of Name0, Name1 and so on, joined up. One box can stop in the middle of a sentence.
+priv fn Form.run_on(f: Form, name: str) -> str {
+    let out = ""
+    for i in 0..30 {
+        let part = f.get("$name$i")
+        if part.is_empty() { continue }
+        if !out.is_empty() { out.push(if is_small(part.byte(0)) { " " } else { "\n" }) }
+        out.push(part)
+    }
+    out
+}
+
+priv fn is_small(b: u8) -> bool { b >= 'a' && b <= 'z' }
+
+pub fn sheet_of(fields: Vec<pdfform.Field>) -> tabletop.Sheet fails { Trouble } {
+    let at: std.Map<str, u64> = std.Map.new()
+    let keys: Vec<str> = []
+    for i in 0..fields.len() {
+        let key = key_of(fields[i].name)
+        if !fields[i].value.trim().is_empty() && !at.contains(key) { at.insert(key.clone(), i) }
+        keys.push(move key)
+    }
+    if at.is_empty() { fail .Flat }
+    let f = Form { fields: fields.clone(), keys, at }
+    if f.get("CharacterName").is_empty() || (f.get("STR").is_empty() && f.get("STRmod").is_empty()) { fail .Other }
+
+    let s = tabletop.Sheet {
+        name: f.get("CharacterName"),
+        player: f.get("PLAYER NAME"),
+        species: f.get("RACE"),
+        background: f.get("BACKGROUND"),
+        alignment: f.get("ALIGNMENT"),
+        classes: classes_in(f.get("CLASS LEVEL")),
+        ac: int_in(f.get("AC")) ?? 10,
+        speed: given(f.get("Speed")),
+        hp_max: f.int("MaxHP"),
+        hp_temp: f.int("TempHP"),
+        hit_dice: given(f.get("Total")),
+        senses: given(f.get("AdditionalSenses")),
+        defenses: given(f.get("Defenses")),
+        actions: f.run_on("Actions"),
+        features: features_in(f.run_on("FeaturesTraits")),
+    }
+    if s.species.is_empty() { s.species = f.get("SPECIES") }
+    s.hp_now = int_in(f.get("CurrentHP")) ?? s.hp_max
+    s.xp = f.count("EXPERIENCE POINTS")
+
+    // The totals come last, because each is compared with what the rules give for everything before it.
+    if int_in(f.get("ProfBonus")) is .Some(n) { s.set_total("proficiency", n) }
+    for a in tabletop.ABILITIES { s.abilities.set(a, f.score(a.short())) }
+    for a in tabletop.ABILITIES { if !f.get("${a.short()}Prof").is_empty() || !f.get("${save_box(a)}Prof").is_empty() { s.saves.push(a) } }
+    for k in tabletop.SKILLS {
+        let mark = std.text.lower(f.get("${k.0}Prof"))
+        if mark.is_empty() { continue }
+        let rank: tabletop.Rank = if mark.starts_with("e") { .Expert } else if mark.starts_with("h") { .Half } else { .Proficient }
+        s.skills.push(tabletop.Skill { name: k.0.clone(), rank })
+    }
+    for a in tabletop.ABILITIES { if int_in(f.get("ST ${a.title()}")) is .Some(n) { s.set_total("${a.short()} save", n) } }
+    for k in tabletop.SKILLS {
+        let box = if k.0 == "Animal Handling" { "Animal" } else { k.0.clone() }
+        if int_in(f.get(box)) is .Some(n) { s.set_total(k.0, n) }
+    }
+    if int_in(f.get("Init")) is .Some(n) { s.set_total("initiative", n) }
+    for p in [("Passive1", "Perception"), ("Passive2", "Insight"), ("Passive3", "Investigation")] {
+        if int_in(f.get(p.0)) is .Some(n) { s.set_total("passive ${p.1}", n) }
+    }
+
+    f.trained(mut s)
+    f.attacks(mut s)
+    f.goods(mut s)
+    f.casting(mut s)
+    f.spells(mut s)
+    f.about(mut s)
+    s
+}
+
+/// The box is "StrProf" on most sheets. Older ones have the whole word.
+priv fn save_box(a: tabletop.Ability) -> str { "ST ${a.title()}" }
+
+/// A sheet has the score in one box and the modifier in the other, and the modifier is the one with a sign.
+priv fn Form.score(f: Form, short: str) -> i64 {
+    let a = f.get(short)
+    let b = f.get("${short}mod")
+    let score = if a.starts_with("+") || a.starts_with("-") || a.is_empty() { b } else { a }
+    std.num.clamp(int_in(score) ?? 10, 1, 30)
+}
+
+/// "Cleric 5 / Wizard 2".
+pub fn classes_in(line: str) -> Vec<tabletop.Class> {
+    let out: Vec<tabletop.Class> = []
+    for part in line.split("/") {
+        let words = part.split_whitespace()
+        let level: u64 = 1
+        let name = ""
+        for w in words {
+            let n = std.num.parse_u64(w) ?? 0
+            if n > 0 { level = std.num.clamp(n, 1, 20); continue }
+            if !name.is_empty() { name.push(" ") }
+            name.push(w)
+        }
+        if !name.is_empty() { out.push(tabletop.Class { name, level }) }
+    }
+    out
+}
+
+/// "=== CLERIC FEATURES ===" gives "Cleric". "" if the line is no heading.
+priv fn heading(line: str) -> str {
+    let t = line.trim()
+    if !t.starts_with("===") || !t.ends_with("===") || t.len() < 7 { return "" }
+    let words: Vec<str> = []
+    for w in t[3..t.len() - 3].split_whitespace() {
+        let low = std.text.lower(w)
+        if low == "features" || low == "traits" { continue }
+        let plain = low.is_char_boundary(1)
+        words.push(if plain { "${std.text.upper(low[0..1])}${low[1..low.len()]}" } else { low })
+    }
+    if words.is_empty() { "Features" } else { std.text.join(words, " ") }
+}
+
+/// Each "* Name • PHB 59" starts a feature, and what follows is its text.
+pub fn features_in(text: str) -> Vec<tabletop.Feature> {
+    let out: Vec<tabletop.Feature> = []
+    let source = ""
+    let fresh = true
+    for line in text.split("\n") {
+        let title = heading(line)
+        if !title.is_empty() { source = move title; fresh = true; continue }
+        let t = line.trim()
+        if t.starts_with("* ") {
+            let name = t[2..t.len()].trim()
+            out.push(tabletop.Feature { name: book_left_out(name), source: source.clone() })
+            fresh = false
+            continue
+        }
+        if t.is_empty() && (fresh || out.is_empty()) { continue }
+        if fresh { out.push(tabletop.Feature { name: if source.is_empty() { "Features" } else { source.clone() }, source: source.clone() }); fresh = false }
+        let last = out.len() - 1
+        if !out[last].text.is_empty() { out[last].text.push("\n") }
+        out[last].text.push(t)
+    }
+    for f in mut out { f.text = f.text.trim() }
+    out
+}
+
+/// "Channel Divinity • PHB 59" without where it was printed.
+priv fn book_left_out(name: str) -> str {
+    name.split(" • ")[0].trim()
+}
+
+priv fn Form.trained(f: Form, mut s: tabletop.Sheet) {
+    let about = ""
+    for line in f.get("ProficienciesLang").split("\n") {
+        let title = heading(line)
+        if !title.is_empty() { about = move title; continue }
+        let t = line.trim()
+        if t.is_empty() { continue }
+        if about == "Languages" {
+            if !s.languages.is_empty() { s.languages.push(" ") }
+            s.languages.push(t)
+        } else {
+            let start = if about.is_empty() { "" } else { "$about: " }
+            if !s.proficiencies.is_empty() { s.proficiencies.push("\n") }
+            s.proficiencies.push("$start$t")
+        }
+    }
+}
+
+priv fn Form.attacks(f: Form, mut s: tabletop.Sheet) {
+    for i in 1..=10 {
+        let name = if i == 1 { f.get("Wpn Name") } else { f.get("Wpn Name $i") }
+        if name.is_empty() { name = f.get("Wpn Name$i") }
+        if name.is_empty() { continue }
+        s.attacks.push(tabletop.Attack { name, bonus: given(f.get("Wpn$i AtkBonus")), damage: given(f.get("Wpn$i Damage")), notes: given(f.get("Wpn Notes $i")) })
+    }
+}
+
+priv fn Form.goods(f: Form, mut s: tabletop.Sheet) {
+    for i in 0..200 {
+        let name = f.get("Eq Name$i")
+        if name.is_empty() { continue }
+        s.items.push(tabletop.Item { name, quantity: std.num.max(int_in(f.get("Eq Qty$i")) ?? 1, 0).to_u64(), weight: given(f.get("Eq Weight$i")) })
+    }
+    // Attuned things have a list of their own, and may be in the other one too.
+    for i in 0..10 {
+        let name = f.get("Attuned Name$i")
+        if name.is_empty() { continue }
+        let known = false
+        for it in mut s.items { if it.name == name && !known { it.attuned = true; known = true } }
+        if !known { s.items.push(tabletop.Item { name, weight: given(f.get("Attuned Weight$i")), attuned: true }) }
+    }
+    s.coins = tabletop.Coins { cp: f.count("CP"), sp: f.count("SP"), ep: f.count("EP"), gp: f.count("GP"), pp: f.count("PP") }
+}
+
+/// One value may stand for all of them.
+priv fn nth(from: Vec<str>, i: u64) -> str { if from.is_empty() { "" } else { from[std.num.min(i, from.len() - 1)].trim() } }
+
+/// Two casting classes share each box: "Cleric / Wizard" and "14 / 15".
+priv fn Form.casting(f: Form, mut s: tabletop.Sheet) {
+    let names = f.get("spellCastingClass0").split("/")
+    let abilities = f.get("spellCastingAbility0").split("/")
+    let saves = f.get("spellSaveDC0").split("/")
+    let attacks = f.get("spellAtkBonus0").split("/")
+    for i in 0..names.len() {
+        let name = names[i].trim()
+        if name.is_empty() { continue }
+        s.casting.push(tabletop.Casting {
+            class: name,
+            ability: tabletop.Ability.from_name(nth(abilities, i)) ?? .Int,
+            save_dc: int_in(nth(saves, i)) ?? 0,
+            attack: int_in(nth(attacks, i)) ?? 0,
+        })
+    }
+}
+
+/// The number at the end of a name, if the rest is `start`.
+priv fn numbered(key: str, start: str) -> Option<u64> {
+    if !key.starts_with(start) { return .None }
+    .Some(std.num.parse_u64(key[start.len()..key.len()]) catch { _ => return .None })
+}
+
+/// The rows of spells say nothing about their level. It is in the nearest heading above, maybe on the page before.
+priv fn Form.spells(f: Form, mut s: tabletop.Sheet) {
+    let rows: Vec<u64> = []
+    for i in 0..f.keys.len() {
+        if f.fields[i].value.trim().is_empty() { continue }
+        if numbered(f.keys[i], "spellheader") is .Some(_) || numbered(f.keys[i], "spellname") is .Some(_) { rows.push(i) }
+        if numbered(f.keys[i], "spellslotheader") is .Some(n) {
+            // The heading beside it says the level. Without one, its own number is the best guess.
+            let level = std.num.clamp(int_in(f.get("spellHeader$n")) ?? std.num.min(n, 10).to_i64(), 0, 10)
+            if level > 0 && level < 10 { add_slots(mut s, level.to_u64(), f.fields[i].value) }
+        }
+    }
+    // The file's order comes last, so one that doesn't say where its boxes are keeps its own.
+    let place: Vec<(u64, i64, u64)> = []
+    for r in rows { place.push((f.fields[r].page, -(f.fields[r].bottom.clamp(-10000.0, 10000.0) * 10.0).to_i64(), r)) }
+    place.sort()
+    let level: u64 = 0
+    for x in place {
+        let r = x.2
+        let value = f.fields[r].value.trim()
+        if numbered(f.keys[r], "spellheader") is .Some(_) { level = std.num.clamp(int_in(value) ?? 0, 0, 9).to_u64(); continue }
+        let .Some(n) = numbered(f.keys[r], "spellname") else { continue }
+        s.spells.push(tabletop.Spell {
+            name: value,
+            level,
+            prepared: std.text.upper(f.get("spellPrepared$n")) == "P",
+            source: given(f.get("spellSource$n")),
+            time: given(f.get("spellCastingTime$n")),
+            range: given(f.get("spellRange$n")),
+            components: given(f.get("spellComponents$n")),
+            duration: given(f.get("spellDuration$n")),
+            roll: given(f.get("spellSaveHit$n")),
+            notes: given(f.get("spellNotes$n")),
+        })
+    }
+}
+
+/// "3 Slots OOO | 2 Pact OO". The heading is on every page of spells, so a level counts once.
+priv fn add_slots(mut s: tabletop.Sheet, level: u64, text: str) {
+    for x in s.slots { if x.level == level { return } }
+    let total: u64 = 0
+    for part in text.split("|") { total += std.num.clamp(int_in(part) ?? 0, 0, 20).to_u64() }
+    if total > 0 { s.slots.push(tabletop.Slots { level, total }) }
+}
+
+priv const ABOUT: Vec<(str, str)> = [
+    ("GENDER", "Gender"), ("AGE", "Age"), ("SIZE", "Size"), ("HEIGHT", "Height"), ("WEIGHT", "Weight"), ("FAITH", "Faith"),
+    ("SKIN", "Skin"), ("EYES", "Eyes"), ("HAIR", "Hair"), ("Appearance", "Appearance"), ("CharacterAppearance", "Appearance"),
+    ("PersonalityTraits", "Personality"), ("Ideals", "Ideals"), ("Bonds", "Bonds"), ("Flaws", "Flaws"),
+    ("Backstory", "Backstory"), ("AlliesOrganizations", "Allies and organizations"),
+    ("AdditionalNotes1", "More notes"), ("AdditionalNotes2", "More notes, continued"),
+]
+
+priv fn Form.about(f: Form, mut s: tabletop.Sheet) {
+    for a in ABOUT {
+        let text = given(f.get(a.0))
+        if !text.is_empty() { s.about.push(tabletop.About { title: a.1.clone(), text }) }
+    }
+}

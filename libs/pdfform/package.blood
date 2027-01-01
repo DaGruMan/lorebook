@@ -1,0 +1,7 @@
+/// The filled-in fields of a PDF form.
+Package {
+    name: "pdfform"
+    src: "."
+    caps: []
+    deps: [Dep { name: "pdf", source: .Git { url: "https://github.com/anomalyco/blood.git", tag: "v0.0.30", path: "pkg/pdf" } }]
+}

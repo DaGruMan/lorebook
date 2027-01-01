@@ -1,0 +1,137 @@
+/// What the party finds. The value of magic items is from the SRD 5.2.1, which has no tables for treasure. How much there
+/// is, and every gem and piece of art, was made up for this library.
+namespace tabletop
+
+@derive(Copy, Eq, Ord, Show, std.Json)
+pub enum Rarity { Common, Uncommon, Rare, VeryRare, Legendary }
+
+pub fn Rarity.title(r: Rarity) -> str {
+    match r { .Common => "Common", .Uncommon => "Uncommon", .Rare => "Rare", .VeryRare => "Very Rare", .Legendary => "Legendary" }
+}
+
+/// What an item of this rarity is worth, in gold pieces.
+pub fn Rarity.worth(r: Rarity) -> u64 {
+    match r { .Common => 100, .Uncommon => 400, .Rare => 4_000, .VeryRare => 40_000, .Legendary => 200_000 }
+}
+
+/// A magic item that could be found. One that is used up, such as a potion, is worth half as much.
+@derive(Eq, Show, std.Json)
+pub struct Prize { pub name: str = "", pub rarity: Rarity = .Common, pub used_up: bool = false }
+
+pub fn Prize.worth(p: Prize) -> u64 { if p.used_up { p.rarity.worth() / 2 } else { p.rarity.worth() } }
+
+/// A gem or a piece of art, and its worth in gold pieces.
+@derive(Eq, Show, std.Json)
+pub struct Valuable { pub name: str = "", pub worth: u64 = 0 }
+
+@derive(Eq, Show, std.Json)
+pub struct Treasure { pub coins: Coins = Coins {}, pub valuables: Vec<Valuable> = [], pub items: Vec<Prize> = [] }
+
+/// The coins and the valuables together, in gold pieces. Magic items aren't counted.
+pub fn Treasure.gold(t: Treasure) -> u64 {
+    let all = t.coins.in_copper() / 100
+    for v in t.valuables { all += v.worth }
+    all
+}
+
+priv const GEMS: Vec<str> = [
+    "chip of sea-green glass", "banded river agate", "smoky quartz", "string of freshwater pearls", "moonstone with a flaw like a feather",
+    "blood-red garnet", "polished piece of amber with a wasp in it", "violet amethyst", "black pearl", "star sapphire",
+    "emerald the size of a thumbnail", "uncut ruby", "fire opal", "yellow diamond",
+]
+
+priv const ART: Vec<str> = [
+    "carved bone comb", "pewter cup with a family's arms", "small painting of a stern aunt", "silver ewer shaped like a heron", "brass spyglass",
+    "embroidered altar cloth", "set of ivory chess pieces, one queen missing", "silver mirror", "gilded harp without strings", "jeweled dagger that was never sharp",
+    "gold signet ring", "illuminated book of hours", "gold mask of a laughing king", "crown from a country nobody remembers",
+]
+
+/// About three quarters to five quarters of `n`.
+priv fn around(mut rng: std.rand.Rng, n: u64) -> u64 { n * (75 + rng.below(51)) / 100 }
+
+/// Turns gold into coins that somebody of this rating would carry.
+priv fn as_coins(mut rng: std.rand.Rng, gold: u64, c: Cr) -> Coins {
+    let out = Coins {}
+    let copper = gold * 100
+    if c.eighths >= 88 {
+        out.pp = copper * (30 + rng.below(40)) / 100 / 1000
+        copper -= out.pp * 1000
+    } else if c.eighths < 40 {
+        // Small change, but never so much that nobody could carry it.
+        out.sp = std.num.min(copper * (10 + rng.below(40)) / 100 / 10, 1_000 + rng.below(1_000))
+        copper -= out.sp * 10
+        out.cp = std.num.min(copper * rng.below(10) / 100, 200 + rng.below(800))
+        copper -= out.cp
+    }
+    out.gp = copper / 100
+    copper -= out.gp * 100
+    out.sp += copper / 10
+    out.cp += copper % 10
+    out
+}
+
+/// What one creature of this rating has on it: coins worth about a twentieth of its experience, so 10 gold pieces for a
+/// rating of 1 and 295 for a rating of 10.
+pub fn pocket(mut rng: std.rand.Rng, c: Cr) -> Treasure {
+    let copper = around(mut rng, c.xp() * 5)
+    Treasure { coins: if copper < 100 { Coins { sp: copper / 10, cp: copper % 10 } } else { as_coins(mut rng, copper / 100, c) } }
+}
+
+/// Chances in a hundred for each rarity, by the rating of whoever owns the hoard.
+priv fn chances(c: Cr) -> Vec<u64> {
+    if c.eighths < 40 { [40, 50, 10, 0, 0] }
+    else if c.eighths < 88 { [15, 50, 30, 5, 0] }
+    else if c.eighths < 136 { [0, 20, 45, 30, 5] }
+    else { [0, 5, 30, 45, 20] }
+}
+
+/// The store of a creature of this rating, or of its whole lair. Coins and valuables are worth about twice its
+/// experience: 400 gold pieces for a rating of 1, 11,800 for 10 and 50,000 for 20. The magic items, up to four, come
+/// from `prizes`, and stronger owners have rarer ones. Without any in `prizes`, there are no items.
+pub fn hoard(mut rng: std.rand.Rng, c: Cr, prizes: Vec<Prize>) -> Treasure {
+    let gold = std.num.max(around(mut rng, c.xp() * 2), 10)
+    let out = Treasure {}
+    let left = gold
+    let pieces = rng.below(5) + 1
+    for _i in 0..pieces {
+        // A round price, and never more than a third of what is left.
+        let most = left / 3
+        if most < 10 { break }
+        let price = round_price(most * (30 + rng.below(71)) / 100)
+        if price == 0 { continue }
+        let list = if rng.below(2) == 0 { GEMS } else { ART }
+        // The lists go from cheap to dear, so a price picks from its own end of them.
+        let place = if price < 50 { 0 } else if price < 500 { 4 } else if price < 2_500 { 7 } else { 10 }
+        out.valuables.push(Valuable { name: list[place + rng.below(4)].clone(), worth: price })
+        left -= price
+    }
+    out.coins = as_coins(mut rng, left, c)
+    let wanted: u64 = match rng.below(10) { 0 | 1 => 0, 2 | 3 | 4 | 5 => 1, 6 | 7 => 2, 8 => 3, _ => 4 }
+    let odds = chances(c)
+    for _i in 0..wanted {
+        let roll = rng.below(100)
+        let rarity = Rarity.Common
+        for r in [Rarity.Common, .Uncommon, .Rare, .VeryRare, .Legendary] {
+            let n = odds[match r { .Common => 0, .Uncommon => 1, .Rare => 2, .VeryRare => 3, .Legendary => 4 }]
+            if roll < n { rarity = r; break }
+            roll -= n
+        }
+        let fit: Vec<u64> = []
+        for i in 0..prizes.len() {
+            let had = out.items.any { p => p.name == prizes[i].name }
+            if prizes[i].rarity == rarity && !had { fit.push(i) }
+        }
+        if fit.is_empty() { continue }
+        out.items.push(prizes[fit[rng.below(fit.len())]].clone())
+    }
+    out
+}
+
+/// Down to a price that looks like one: 10, 25, 50, 75, 100, 250 and so on. Less than 10 gives 0.
+priv fn round_price(n: u64) -> u64 {
+    if n < 10 { return 0 }
+    let unit: u64 = 10
+    while n >= unit * 10 { unit *= 10 }
+    for step in [75u64, 50, 25] { if n >= unit * step / 10 { return unit * step / 10 } }
+    unit
+}

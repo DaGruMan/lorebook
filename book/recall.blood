@@ -66,6 +66,7 @@ pub fn Campaign.recall(c: Campaign, question: str) -> Reply {
         // What is set down comes before what is told, so that "who has it" quotes the plain answer.
         let text = "${std.text.join(c.facts(e), "\n")}\n${e.words()}"
         if !e.player.is_empty() { text.push("\nPlayed by ${e.player}.") }
+        if e.sheet is .Some(s) { text.push("\n${sheet_words(e.name, s)}") }
         if !e.date.is_empty() { text.push("\n${e.name}: ${e.date}.") }
         docs.push(recall.Doc { about: move about, text: move text, from: spans[i].0, to: spans[i].1, dated: e.session > 0 })
         at.push(i)

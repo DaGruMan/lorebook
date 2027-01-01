@@ -1,0 +1,412 @@
+/// Stat blocks: read from the way they are printed, and written back the same way.
+namespace tabletop
+
+/// A challenge rating: 0, 1/8, 1/4, 1/2, or 1 to 30. Kept in eighths, so that ratings can be compared.
+@derive(Copy, Eq, Ord, Show, std.Json)
+pub struct Cr { pub eighths: u64 = 0 }
+
+pub fn Cr.of(n: u64) -> Cr { Cr { eighths: std.num.min(n, 30) * 8 } }
+
+/// Reads "1/4" or "12".
+pub fn Cr.read(text: str) -> Option<Cr> {
+    match text.trim().clone() {
+        "1/8" => .Some(Cr { eighths: 1 }),
+        "1/4" => .Some(Cr { eighths: 2 }),
+        "1/2" => .Some(Cr { eighths: 4 }),
+        t => {
+            let n = std.num.parse_u64(t) ?? 99
+            if n > 30 { .None } else { .Some(Cr.of(n)) }
+        },
+    }
+}
+
+pub fn Cr.text(c: Cr) -> str {
+    match c.eighths { 1 => "1/8", 2 => "1/4", 4 => "1/2", n => "${n / 8}" }
+}
+
+priv const CR_XP: Vec<u64> = [
+    10, 200, 450, 700, 1_100, 1_800, 2_300, 2_900, 3_900, 5_000, 5_900,
+    7_200, 8_400, 10_000, 11_500, 13_000, 15_000, 18_000, 20_000, 22_000, 25_000,
+    33_000, 41_000, 50_000, 62_000, 75_000, 90_000, 105_000, 120_000, 135_000, 155_000,
+]
+
+/// The experience for beating a creature of this rating. A rating of 0 gives 10 here, though a harmless creature gives
+/// none: [[Creature.xp]] has what its own stat block says.
+pub fn Cr.xp(c: Cr) -> u64 {
+    match c.eighths { 1 => 25, 2 => 50, 4 => 100, n => CR_XP[std.num.min(n / 8, 30)] }
+}
+
+pub fn Cr.proficiency(c: Cr) -> i64 {
+    let n = std.num.clamp(c.eighths / 8, 1, 30)
+    2 + ((n - 1) / 4).to_i64()
+}
+
+/// Something a creature has or does: a name and what it says.
+@derive(Eq, Show, std.Json)
+pub struct Deed { pub name: str = "", pub text: str = "" }
+
+/// "Traits", "Actions", "Legendary Actions" and so on. `intro` is what stands above the first one.
+@derive(Eq, Show, std.Json)
+pub struct Part { pub title: str = "", pub intro: str = "", pub deeds: Vec<Deed> = [] }
+
+/// A save that isn't just the ability's modifier.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Save { pub ability: Ability = .Str, pub bonus: i64 = 0 }
+
+@derive(Eq, Show, std.Json)
+pub struct Creature {
+    pub name: str = "",
+    /// "Small", or "Medium or Small".
+    pub size: str = "",
+    /// "Fey", or "Swarm of Tiny Beasts".
+    pub kind: str = "",
+    /// What stands in brackets after it: "Goblinoid".
+    pub tags: str = "",
+    pub alignment: str = "",
+    pub ac: i64 = 10,
+    /// "leather armor, shield".
+    pub ac_note: str = "",
+    pub initiative: i64 = 0,
+    pub hp: i64 = 1,
+    /// "3d6 + 2".
+    pub hp_dice: str = "",
+    pub speed: str = "",
+    pub scores: Scores = Scores {},
+    pub saves: Vec<Save> = [],
+    pub skills: str = "",
+    pub vulnerabilities: str = "",
+    pub resistances: str = "",
+    /// Damage, then ";", then conditions.
+    pub immunities: str = "",
+    pub gear: str = "",
+    pub senses: str = "",
+    pub languages: str = "",
+    pub cr: Cr = Cr {},
+    pub xp: u64 = 0,
+    /// What it is worth in its lair, or 0 if that makes no difference.
+    pub xp_lair: u64 = 0,
+    pub parts: Vec<Part> = [],
+}
+
+pub fn Creature.save(c: Creature, a: Ability) -> i64 {
+    for s in c.saves { if s.ability == a { return s.bonus } }
+    modifier(c.scores.of(a))
+}
+
+/// The part with this title, if it has one.
+pub fn Creature.part(c: Creature, title: str) -> Option<Part> { c.parts.find { p => p.title == title } }
+
+/// The text isn't a stat block: it has no name, or no line that starts with "AC" and "HP".
+@derive(Copy, Eq, Show)
+pub struct NotACreature {}
+
+priv const TITLES: Vec<str> = ["Traits", "Actions", "Bonus Actions", "Reactions", "Legendary Actions", "Mythic Actions", "Lair Actions", "Regional Effects"]
+
+/// The line without the marks that Markdown puts around words, and with plain dashes.
+priv fn plain(line: str) -> str {
+    let s = line.replace("*", "").replace("\u{2212}", "-").replace("\u{2013}", "-").replace("\u{2019}", "'").replace("\r", "")
+    while s.starts_with("#") || s.starts_with(">") { s = s[1..s.len()].trim().clone() }
+    s
+}
+
+/// What follows `label` at the start of the line.
+priv fn after(line: str, label: str) -> Option<str> {
+    if line.len() < label.len() || !std.text.lower(line).starts_with(std.text.lower(label)) { return .None }
+    let rest = line[label.len()..line.len()]
+    if !rest.is_empty() && rest.byte(0) != ' ' && rest.byte(0) != ':' { return .None }
+    let out = rest.trim().clone()
+    if out.starts_with(":") { out = out[1..out.len()].trim().clone() }
+    .Some(out)
+}
+
+/// Where `what` first stands at or after `from`.
+priv fn position(s: str, what: str, from: u64) -> Option<u64> {
+    try { Option.Some(s.find_from(what, from)?) } catch { std.NotFound { .. } => .None }
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// The first number at or after `at`, with its sign, and where it ends. Commas in thousands are fine.
+priv fn next_number(s: str, at: u64) -> Option<(i64, u64)> {
+    let i = at
+    while i < s.len() && !is_digit(s.byte(i)) { i += 1 }
+    if i >= s.len() { return .None }
+    let minus = i > 0 && i > at && s.byte(i - 1) == '-'
+    let n: i64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if is_digit(b) {
+            if n < 100_000_000 { n = n * 10 + (b - '0').to_i64() }
+        } else if b != ',' || i + 1 >= s.len() || !is_digit(s.byte(i + 1)) { break }
+        i += 1
+    }
+    .Some((if minus { -n } else { n }, i))
+}
+
+priv fn first_number(s: str, otherwise: i64) -> i64 {
+    match next_number(s, 0) { .Some(n) => n.0, .None => otherwise }
+}
+
+/// What the first brackets hold, or nothing.
+priv fn in_brackets(s: str) -> str {
+    let .Some(open) = position(s, "(", 0) else { return "" }
+    let .Some(close) = position(s, ")", open) else { return "" }
+    s[open + 1..close].clone()
+}
+
+/// Joins two lists, such as damage and conditions.
+priv fn joined(a: str, b: str) -> str {
+    if a.is_empty() { b.clone() } else if b.is_empty() { a.clone() } else { "$a; $b" }
+}
+
+/// "Name. What it does", where the name is short, starts with a capital or a digit and may hold brackets.
+priv fn deed(line: str) -> Option<Deed> {
+    if line.is_empty() { return .None }
+    let b = line.byte(0)
+    if !(b >= 'A' && b <= 'Z') { return .None }
+    let depth: u64 = 0
+    for i in 0..std.num.min(line.len(), 90) {
+        let c = line.byte(i)
+        if c == '(' { depth += 1 }
+        if c == ')' && depth > 0 { depth -= 1 }
+        if depth == 0 && (c == ',' || c == ':' || c == ';') { return .None }
+        if c == '.' && depth == 0 && (i + 1 == line.len() || line.byte(i + 1) == ' ') {
+            let name = line[0..i].clone()
+            if !titled(name) { return .None }
+            return .Some(Deed { name: move name, text: line[i + 1..line.len()].trim().clone() })
+        }
+    }
+    .None
+}
+
+/// Every longer word outside brackets starts with a capital, as in a name and not as in a sentence.
+priv fn titled(name: str) -> bool {
+    let depth: u64 = 0
+    for w in name.split(" ") {
+        if w.starts_with("(") { depth += 1 }
+        if depth == 0 && w.len() > 4 {
+            let b = w.byte(0)
+            if b >= 'a' && b <= 'z' && w != "against" && w != "without" && w != "under" && w != "within" { return false }
+        }
+        if w.ends_with(")") && depth > 0 { depth -= 1 }
+    }
+    true
+}
+
+/// "Small Fey (Goblinoid), Chaotic Neutral".
+priv fn read_kind(mut c: Creature, line: str) {
+    let rest = line.clone()
+    let depth: u64 = 0
+    for i in 0..line.len() {
+        let b = line.byte(i)
+        if b == '(' { depth += 1 }
+        if b == ')' && depth > 0 { depth -= 1 }
+        if b == ',' && depth == 0 {
+            c.alignment = line[i + 1..line.len()].trim().clone()
+            rest = line[0..i].trim().clone()
+            break
+        }
+    }
+    c.tags = in_brackets(rest)
+    if position(rest, "(", 0) is .Some(at) { rest = rest[0..at].trim().clone() }
+    let words = rest.split(" ")
+    let take: u64 = if words.len() > 3 && words[1] == "or" { 3 } else { 1 }
+    for i in 0..words.len() {
+        let out = words[i].clone()
+        if i < take {
+            if !c.size.is_empty() { c.size.push(" ") }
+            c.size.push(out)
+        } else {
+            if !c.kind.is_empty() { c.kind.push(" ") }
+            c.kind.push(out)
+        }
+    }
+}
+
+/// Reads the abilities from "STR 8 -1 -1  DEX 15 +2 +2", or from the older way with the names first: "STR DEX CON
+/// INT WIS CHA", then "8 (-1) 15 (+2)" and so on. Says whether the line was about abilities.
+priv fn read_abilities(mut c: Creature, line: str, mut waiting: Vec<Ability>) -> bool {
+    let names: Vec<(Ability, u64)> = []
+    let upper = std.text.upper(line)
+    for a in ABILITIES {
+        if position(upper, a.short(), 0) is .Some(at) {
+            let end = at + 3
+            let starts = at == 0 || line.byte(at - 1) == ' ' || line.byte(at - 1) == '|'
+            if starts && (end == line.len() || line.byte(end) == ' ' || line.byte(end) == '|') { names.push((a, end)) }
+        }
+    }
+    if names.is_empty() {
+        if waiting.is_empty() { return false }
+        let at: u64 = 0
+        while !waiting.is_empty() {
+            let .Some(n) = next_number(line, at) else { break }
+            c.scores.set(waiting[0], n.0)
+            waiting = waiting[1..waiting.len()].to_vec()
+            at = n.1
+            // The modifier that stands in brackets after it.
+            while at < line.len() && line.byte(at) == ' ' { at += 1 }
+            if at < line.len() && line.byte(at) == '(' { at = line.find_from(")", at) ?? line.len() }
+        }
+        return true
+    }
+    for i in 0..names.len() {
+        let stop = if i + 1 < names.len() { names[i + 1].1 - 3 } else { line.len() }
+        let part = line[names[i].1..stop]
+        let .Some(score) = next_number(part, 0) else { waiting.push(names[i].0); continue }
+        let a = names[i].0
+        c.scores.set(a, score.0)
+        let .Some(m) = next_number(part, score.1) else { continue }
+        let .Some(save) = next_number(part, m.1) else { continue }
+        if save.0 != modifier(score.0) { c.saves.push(Save { ability: a, bonus: save.0 }) }
+    }
+    true
+}
+
+/// "Dex +6, Con +13".
+priv fn read_saves(mut c: Creature, text: str) {
+    for p in text.split(",") {
+        let t = p.trim().clone()
+        if t.len() < 3 { continue }
+        let .Some(a) = Ability.from_name(t[0..3]) else { continue }
+        let .Some(n) = next_number(t, 3) else { continue }
+        c.saves.push(Save { ability: a, bonus: n.0 })
+    }
+}
+
+/// Reads one stat block. It knows the layout of the SRD 5.2.1 and the older one with "Armor Class" and "Challenge",
+/// and doesn't mind Markdown. A deed starts a line with its name and a full stop. A line that doesn't, or that is
+/// indented, goes on with the deed before it.
+pub fn read_creature(text: str) -> Creature fails { NotACreature } {
+    let c = Creature {}
+    let waiting: Vec<Ability> = []
+    let has_ac = false
+    let has_hp = false
+    let has_initiative = false
+    let in_parts = false
+    for raw in text.split("\n") {
+        let line = plain(raw.trim().clone()).trim().clone()
+        if line.is_empty() || line == "---" { continue }
+        if c.name.is_empty() { c.name = move line; continue }
+        if c.size.is_empty() && !has_ac {
+            if after(line, "AC") is .None && after(line, "Armor Class") is .None { read_kind(mut c, line); continue }
+        }
+        let title = TITLES.find { t => std.text.lower(t) == std.text.lower(line) }
+        if title is .Some(t) {
+            c.parts.push(Part { title: t })
+            in_parts = true
+            continue
+        }
+        if !in_parts {
+            let armor = after(line, "AC") ?? (after(line, "Armor Class") ?? "")
+            if !armor.is_empty() {
+                c.ac = first_number(armor, 10)
+                has_ac = true
+                if position(armor, "Initiative", 0) is .Some(at) {
+                    c.initiative = first_number(armor[at..armor.len()].clone(), 0)
+                    has_initiative = true
+                } else { c.ac_note = in_brackets(armor) }
+                continue
+            }
+            if after(line, "Initiative") is .Some(v) { c.initiative = first_number(v, 0); has_initiative = true; continue }
+            let hp = after(line, "HP") ?? (after(line, "Hit Points") ?? "")
+            if !hp.is_empty() { c.hp = first_number(hp, 1); c.hp_dice = in_brackets(hp); has_hp = true; continue }
+            if after(line, "Speed") is .Some(v) { c.speed = v; continue }
+            if after(line, "Saving Throws") is .Some(v) { read_saves(mut c, v); continue }
+            if after(line, "Skills") is .Some(v) { c.skills = v; continue }
+            if after(line, "Vulnerabilities") is .Some(v) { c.vulnerabilities = v; continue }
+            if after(line, "Damage Vulnerabilities") is .Some(v) { c.vulnerabilities = v; continue }
+            if after(line, "Resistances") is .Some(v) { c.resistances = v; continue }
+            if after(line, "Damage Resistances") is .Some(v) { c.resistances = v; continue }
+            if after(line, "Immunities") is .Some(v) { c.immunities = v; continue }
+            if after(line, "Damage Immunities") is .Some(v) { c.immunities = joined(v, c.immunities); continue }
+            if after(line, "Condition Immunities") is .Some(v) { c.immunities = joined(c.immunities, v); continue }
+            if after(line, "Gear") is .Some(v) { c.gear = v; continue }
+            if after(line, "Senses") is .Some(v) { c.senses = v; continue }
+            if after(line, "Languages") is .Some(v) { c.languages = v; continue }
+            if after(line, "Proficiency Bonus") is .Some(_) { continue }
+            let rating = after(line, "CR") ?? (after(line, "Challenge Rating") ?? (after(line, "Challenge") ?? ""))
+            if !rating.is_empty() {
+                let end = rating.find(" ") ?? rating.len()
+                c.cr = Cr.read(rating[0..end]) ?? Cr {}
+                c.xp = c.cr.xp()
+                if next_number(rating, end) is .Some(n) { c.xp = std.num.max(n.0, 0).to_u64() }
+                if position(rating, " in lair", 0) is .Some(at) {
+                    let from = rating.find(" or ") ?? 0
+                    if from < at { c.xp_lair = std.num.max(first_number(rating[from..at].clone(), 0), 0).to_u64() }
+                }
+                continue
+            }
+            if read_abilities(mut c, line, mut waiting) { continue }
+        }
+        // Older stat blocks have their traits without a heading.
+        let indented = raw.starts_with("  ") || raw.starts_with("\t")
+        let found = if indented { Option<Deed>.None } else { deed(line) }
+        if c.parts.is_empty() {
+            if found is .None { continue }
+            c.parts.push(Part { title: "Traits" })
+            in_parts = true
+        }
+        let p = c.parts.len() - 1
+        if found is .Some(d) { c.parts[p].deeds.push(d); continue }
+        let n = c.parts[p].deeds.len()
+        if n == 0 {
+            if !c.parts[p].intro.is_empty() { c.parts[p].intro.push("\n") }
+            c.parts[p].intro.push(line)
+        } else {
+            c.parts[p].deeds[n - 1].text.push("\n")
+            c.parts[p].deeds[n - 1].text.push(line)
+        }
+    }
+    if c.name.is_empty() || !has_ac || !has_hp { fail NotACreature {} }
+    if !has_initiative { c.initiative = modifier(c.scores.dex) }
+    c
+}
+
+/// 20000 as "20,000".
+priv fn thousands(n: u64) -> str {
+    let s = "$n"
+    let out = ""
+    for i in 0..s.len() {
+        if i > 0 && (s.len() - i) % 3 == 0 { out.push(",") }
+        out.push(s[i..i + 1])
+    }
+    out
+}
+
+priv fn add_line(mut out: str, label: str, value: str) {
+    if !value.is_empty() { out.push("$label $value\n") }
+}
+
+/// The stat block as text, in the layout of the SRD 5.2.1. [[read_creature]] gives the same creature back.
+pub fn Creature.to_text(c: Creature) -> str {
+    let out = "${c.name}\n${c.size} ${c.kind}"
+    if !c.tags.is_empty() { out.push(" (${c.tags})") }
+    if !c.alignment.is_empty() { out.push(", ${c.alignment}") }
+    out.push("\nAC ${c.ac}")
+    if !c.ac_note.is_empty() { out.push(" (${c.ac_note})\n") } else { out.push(" ") }
+    out.push("Initiative ${signed(c.initiative)} (${c.initiative + 10})\nHP ${c.hp}")
+    if !c.hp_dice.is_empty() { out.push(" (${c.hp_dice})") }
+    out.push("\n")
+    add_line(mut out, "Speed", c.speed)
+    for a in ABILITIES {
+        if a != .Str { out.push("  ") }
+        let s = c.scores.of(a)
+        out.push("${a.short()} $s ${signed(modifier(s))} ${signed(c.save(a))}")
+    }
+    out.push("\n")
+    add_line(mut out, "Skills", c.skills)
+    add_line(mut out, "Vulnerabilities", c.vulnerabilities)
+    add_line(mut out, "Resistances", c.resistances)
+    add_line(mut out, "Immunities", c.immunities)
+    add_line(mut out, "Gear", c.gear)
+    add_line(mut out, "Senses", c.senses)
+    add_line(mut out, "Languages", c.languages)
+    let lair = if c.xp_lair == 0 { "" } else { ", or ${thousands(c.xp_lair)} in lair" }
+    out.push("CR ${c.cr.text()} (XP ${thousands(c.xp)}$lair; PB ${signed(c.cr.proficiency())})\n")
+    for p in c.parts {
+        out.push("${p.title}\n")
+        if !p.intro.is_empty() { out.push("${p.intro}\n") }
+        for d in p.deeds { out.push("${d.name}. ${d.text.replace("\n", "\n  ")}\n") }
+    }
+    out
+}

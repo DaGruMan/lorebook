@@ -1,0 +1,290 @@
+/// A character's sheet: changing one part of it, what happens to it in play, and bringing in a newer one.
+namespace book
+
+/// A sheet this big isn't somebody's character.
+priv const MOST_ROWS: u64 = 400
+priv const MOST_TEXT: u64 = 400_000
+priv const MOST: i64 = 1_000_000_000
+
+pub fn check_sheet(s: tabletop.Sheet) fails { Refusal } {
+    for n in [s.classes.len(), s.saves.len(), s.skills.len(), s.attacks.len(), s.features.len(), s.items.len(), s.casting.len(), s.slots.len(), s.spells.len(), s.about.len(), s.overrides.len()] {
+        if n > MOST_ROWS { fail .Invalid("That character sheet has too many rows.") }
+    }
+    // The page adds these up, so a number from a file mustn't be too big to add to.
+    for n in [s.ac, s.hp_max, s.hp_now, s.hp_temp, s.abilities.str, s.abilities.dex, s.abilities.con, s.abilities.int, s.abilities.wis, s.abilities.cha] { in_bounds(n)? }
+    for o in s.overrides { in_bounds(o.value)? }
+    for x in s.casting { in_bounds(x.save_dc)?; in_bounds(x.attack)? }
+    for x in s.slots { if x.level < 1 || x.level > 9 || x.total > 99 || x.used > x.total { fail .Invalid("Those spell slots can't be right.") } }
+    for x in s.spells { if x.level > 9 { fail .Invalid("A spell's level is 0 to 9.") } }
+    if s.to_json().len() > MOST_TEXT { fail .Invalid("That character sheet has too much text.") }
+}
+
+priv fn in_bounds(n: i64) fails { Refusal } { if n > MOST || n < -MOST { fail .Invalid("A number on that character sheet is too big.") } }
+
+/// "High Elf, Cleric 5, Wizard 2".
+pub fn sheet_line(s: tabletop.Sheet) -> str {
+    let parts: Vec<str> = []
+    if !s.species.is_empty() { parts.push(s.species.clone()) }
+    if !s.classes.is_empty() { parts.push(s.class_line()) }
+    std.text.join(parts, ", ")
+}
+
+/// The sheet in sentences, for Ask, prompts and the Markdown copy. Without the rules text, which would bury the notes.
+pub fn sheet_words(name: str, s: tabletop.Sheet) -> str {
+    let out: Vec<str> = []
+    if !sheet_line(s).is_empty() { out.push("$name is a ${sheet_line(s)}.") }
+    if !s.background.is_empty() { out.push("$name's background is ${s.background}.") }
+    let things: Vec<str> = []
+    for i in s.items { things.push(if i.quantity == 1 { i.name.clone() } else { "${i.name} (${i.quantity})" }) }
+    if !things.is_empty() { out.push("$name carries ${std.text.join(things, ", ")}.") }
+    let attacks: Vec<str> = []
+    for a in s.attacks { attacks.push(a.name.clone()) }
+    if !attacks.is_empty() { out.push("$name fights with ${std.text.join(attacks, ", ")}.") }
+    let gifts: Vec<str> = []
+    for f in s.features { gifts.push(f.name.clone()) }
+    if !gifts.is_empty() { out.push("$name's features are ${std.text.join(gifts, ", ")}.") }
+    let spells: Vec<str> = []
+    for p in s.spells { spells.push(p.name.clone()) }
+    if !spells.is_empty() { out.push("$name can cast ${std.text.join(spells, ", ")}.") }
+    for a in s.about { out.push("${a.title}: ${a.text}") }
+    if !s.notes.is_empty() { out.push(s.notes.clone()) }
+    std.text.join(out, "\n")
+}
+
+// ── In play ──────────────────────────────────────────────────────────────────
+
+/// Temporary hit points go first, and nobody goes below 0.
+pub fn hurt(mut s: tabletop.Sheet, by: u64) {
+    let n = std.num.min(by, 1_000_000).to_i64()
+    let soaked = std.num.min(std.num.max(s.hp_temp, 0), n)
+    s.hp_temp -= soaked
+    s.hp_now = std.num.max(s.hp_now - (n - soaked), 0)
+}
+
+pub fn heal(mut s: tabletop.Sheet, by: u64) {
+    s.hp_now = std.num.max(std.num.min(s.hp_now + std.num.min(by, 1_000_000).to_i64(), s.hp_max), s.hp_now)
+}
+
+/// One more slot of this level used, or one fewer.
+pub fn spend(mut s: tabletop.Sheet, level: u64, back: bool) {
+    for x in mut s.slots {
+        if x.level != level { continue }
+        if back { if x.used > 0 { x.used -= 1 } } else if x.used < x.total { x.used += 1 }
+    }
+}
+
+/// Hit points and spell slots back, temporary hit points gone.
+pub fn long_rest(mut s: tabletop.Sheet) {
+    s.hp_now = std.num.max(s.hp_now, s.hp_max)
+    s.hp_temp = 0
+    for x in mut s.slots { x.used = 0 }
+}
+
+// ── Changing a part ──────────────────────────────────────────────────────────
+
+/// The lists somebody can add a row to.
+pub const ROWS: Vec<str> = ["class", "attack", "feature", "item", "casting", "slots", "spell", "about"]
+
+pub fn add_row(mut s: tabletop.Sheet, list: str) {
+    match list {
+        "class" => s.classes.push(tabletop.Class {}),
+        "attack" => s.attacks.push(tabletop.Attack {}),
+        "feature" => s.features.push(tabletop.Feature {}),
+        "item" => s.items.push(tabletop.Item {}),
+        "casting" => s.casting.push(tabletop.Casting {}),
+        "slots" => if s.slots.len() < 9 { s.slots.push(tabletop.Slots { level: s.slots.len() + 1, total: 1 }) },
+        "spell" => s.spells.push(tabletop.Spell {}),
+        "about" => s.about.push(tabletop.About {}),
+        _ => {},
+    }
+}
+
+pub fn drop_row(mut s: tabletop.Sheet, list: str, i: u64) {
+    match list {
+        "class" => take_out(mut s.classes, i),
+        "attack" => take_out(mut s.attacks, i),
+        "feature" => take_out(mut s.features, i),
+        "item" => take_out(mut s.items, i),
+        "casting" => take_out(mut s.casting, i),
+        "slots" => take_out(mut s.slots, i),
+        "spell" => take_out(mut s.spells, i),
+        "about" => take_out(mut s.about, i),
+        _ => {},
+    }
+}
+
+priv fn take_out<T>(mut v: Vec<T>, i: u64) {
+    if i >= v.len() { return }
+    let n: u64 = 0
+    v.retain({ _ => { n += 1; n - 1 != i } })
+}
+
+priv fn whole(text: str) -> i64 { std.num.clamp(std.num.parse_i64(text.trim()) ?? 0, -MOST, MOST) }
+priv fn count(text: str) -> u64 { std.num.max(whole(text), 0).to_u64() }
+
+/// Changes what one box of the sheet says. `key` is what the page calls it: "ac", "score DEX", "save WIS",
+/// "skill Arcana", "total Arcana", or for a row its list, number and box, such as "item 3 name".
+pub fn set_part(mut s: tabletop.Sheet, key: str, text: str) {
+    let k = key.split(" ")
+    let rest = if k.len() > 1 { key[k[0].len() + 1..key.len()].clone() } else { "" }
+    match k[0] {
+        "player" => s.player = text.clone(),
+        "species" => s.species = text.clone(),
+        "background" => s.background = text.clone(),
+        "alignment" => s.alignment = text.clone(),
+        "xp" => s.xp = count(text),
+        "ac" => s.ac = whole(text),
+        "speed" => s.speed = text.clone(),
+        "hp_max" => s.hp_max = whole(text),
+        "hp_now" => s.hp_now = whole(text),
+        "hp_temp" => s.hp_temp = whole(text),
+        "hit_dice" => s.hit_dice = text.clone(),
+        "inspiration" => s.inspiration = text == "yes",
+        "senses" => s.senses = text.clone(),
+        "defenses" => s.defenses = text.clone(),
+        "languages" => s.languages = text.clone(),
+        "proficiencies" => s.proficiencies = text.clone(),
+        "actions" => s.actions = text.clone(),
+        "notes" => s.notes = text.clone(),
+        "cp" => s.coins.cp = count(text),
+        "sp" => s.coins.sp = count(text),
+        "ep" => s.coins.ep = count(text),
+        "gp" => s.coins.gp = count(text),
+        "pp" => s.coins.pp = count(text),
+        "score" => if tabletop.Ability.from_name(rest) is .Some(a) { s.abilities.set(a, std.num.clamp(whole(text), 0, 30)) },
+        "save" => if tabletop.Ability.from_name(rest) is .Some(a) {
+            s.saves.retain({ x => x != a })
+            if text == "yes" { s.saves.push(a) }
+        },
+        "skill" => {
+            s.skills.retain({ x => x.name != rest })
+            let rank: tabletop.Rank = match text { "half" => .Half, "proficient" => .Proficient, "expert" => .Expert, _ => .None }
+            if rank != tabletop.Rank.None { s.skills.push(tabletop.Skill { name: rest, rank }) }
+        },
+        // An empty box goes back to what the rules give.
+        "total" => {
+            let low = std.text.lower(rest)
+            s.overrides.retain({ o => std.text.lower(o.name) != low })
+            if !text.trim().is_empty() { s.set_total(rest, std.num.clamp(whole(text), -1000, 1000)) }
+        },
+        _ => if k.len() >= 3 { set_row(mut s, k[0], std.num.parse_u64(k[1]) ?? 99_999, k[2], text) },
+    }
+}
+
+priv fn set_row(mut s: tabletop.Sheet, list: str, i: u64, box: str, text: str) {
+    let t = text.clone()
+    match list {
+        "class" => if i < s.classes.len() {
+            match box { "name" => s.classes[i].name = t, "subclass" => s.classes[i].subclass = t, _ => s.classes[i].level = std.num.clamp(count(text), 1, 20) }
+        },
+        "attack" => if i < s.attacks.len() {
+            match box { "name" => s.attacks[i].name = t, "bonus" => s.attacks[i].bonus = t, "damage" => s.attacks[i].damage = t, _ => s.attacks[i].notes = t }
+        },
+        "feature" => if i < s.features.len() {
+            match box { "name" => s.features[i].name = t, "source" => s.features[i].source = t, _ => s.features[i].text = t }
+        },
+        "item" => if i < s.items.len() {
+            match box {
+                "name" => s.items[i].name = t,
+                "quantity" => s.items[i].quantity = count(text),
+                "weight" => s.items[i].weight = t,
+                "equipped" => s.items[i].equipped = text == "yes",
+                _ => s.items[i].attuned = text == "yes",
+            }
+        },
+        "casting" => if i < s.casting.len() {
+            match box {
+                "class" => s.casting[i].class = t,
+                "ability" => s.casting[i].ability = tabletop.Ability.from_name(text) ?? .Int,
+                "save_dc" => s.casting[i].save_dc = whole(text),
+                _ => s.casting[i].attack = whole(text),
+            }
+        },
+        "slots" => if i < s.slots.len() {
+            match box { "level" => s.slots[i].level = std.num.clamp(count(text), 1, 9), _ => s.slots[i].total = std.num.min(count(text), 99) }
+            s.slots[i].used = std.num.min(s.slots[i].used, s.slots[i].total)
+        },
+        "spell" => if i < s.spells.len() {
+            match box {
+                "name" => s.spells[i].name = t,
+                "level" => s.spells[i].level = std.num.min(count(text), 9),
+                "prepared" => s.spells[i].prepared = text == "yes",
+                "time" => s.spells[i].time = t,
+                "range" => s.spells[i].range = t,
+                "components" => s.spells[i].components = t,
+                "duration" => s.spells[i].duration = t,
+                "roll" => s.spells[i].roll = t,
+                _ => s.spells[i].notes = t,
+            }
+        },
+        "about" => if i < s.about.len() {
+            match box { "title" => s.about[i].title = t, _ => s.about[i].text = t }
+        },
+        _ => {},
+    }
+}
+
+// ── A newer one ──────────────────────────────────────────────────────────────
+
+/// What a newer sheet changes, in short lines. What it doesn't have any more comes with "Gone: ".
+pub fn sheet_changes(old: tabletop.Sheet, new: tabletop.Sheet) -> Vec<str> {
+    let out: Vec<str> = []
+    changed(mut out, "Classes", old.class_line(), new.class_line())
+    changed(mut out, "Armor class", "${old.ac}", "${new.ac}")
+    changed(mut out, "Hit points", "${old.hp_now} of ${old.hp_max}", "${new.hp_now} of ${new.hp_max}")
+    for a in tabletop.ABILITIES { changed(mut out, a.title(), "${old.abilities.of(a)}", "${new.abilities.of(a)}") }
+    for k in tabletop.SKILLS { changed(mut out, k.0, tabletop.signed(old.skill(k.0)), tabletop.signed(new.skill(k.0))) }
+    changed(mut out, "Coins", "${old.coins.in_copper() / 100} gp in all", "${new.coins.in_copper() / 100} gp in all")
+    let a: Vec<str> = []
+    let b: Vec<str> = []
+    for x in old.features { a.push(x.name.clone()) }
+    for x in new.features { b.push(x.name.clone()) }
+    come_and_gone(mut out, "features", a, b)
+    a = []
+    b = []
+    for x in old.spells { a.push(x.name.clone()) }
+    for x in new.spells { b.push(x.name.clone()) }
+    come_and_gone(mut out, "spells", a, b)
+    a = []
+    b = []
+    for x in old.items { a.push(if x.quantity == 1 { x.name.clone() } else { "${x.name} (${x.quantity})" }) }
+    for x in new.items { b.push(if x.quantity == 1 { x.name.clone() } else { "${x.name} (${x.quantity})" }) }
+    come_and_gone(mut out, "things", a, b)
+    a = []
+    b = []
+    for x in old.attacks { a.push(x.name.clone()) }
+    for x in new.attacks { b.push(x.name.clone()) }
+    come_and_gone(mut out, "attacks", a, b)
+    out
+}
+
+priv fn changed(mut out: Vec<str>, what: str, old: str, new: str) {
+    if old != new { out.push("$what: ${if old.is_empty() { "none" } else { old }}, now ${if new.is_empty() { "none" } else { new }}") }
+}
+
+priv fn come_and_gone(mut out: Vec<str>, what: str, old: Vec<str>, new: Vec<str>) {
+    let more: Vec<str> = []
+    let gone: Vec<str> = []
+    for x in new { if !old.contains(x) { more.push(x.clone()) } }
+    for x in old { if !new.contains(x) { gone.push(x.clone()) } }
+    if !more.is_empty() { out.push("New $what: ${std.text.join(more, ", ")}") }
+    if !gone.is_empty() { out.push("Gone: ${std.text.join(gone, ", ")}") }
+}
+
+/// Puts a newer sheet in the place of `old`. What was written in the sheet's own notes stays, and so does which spell
+/// slots are used, because the PDF doesn't say.
+pub fn newer_sheet(old: tabletop.Sheet, new: tabletop.Sheet) -> tabletop.Sheet {
+    let out = new.clone()
+    if !old.notes.is_empty() { out.notes = old.notes.clone() }
+    for x in mut out.slots {
+        for o in old.slots { if o.level == x.level { x.used = std.num.min(o.used, x.total) } }
+    }
+    out
+}
+
+/// A new character from a sheet.
+pub fn character_of(s: tabletop.Sheet, here: str) -> Entry {
+    let plays: Vec<str> = if here.is_empty() { [] } else { [here.clone()] }
+    let name = s.name[0..s.name.floor_char_boundary(std.num.min(200, s.name.len()))].trim()
+    Entry { kind: "character", name, status: "active", player: s.player.clone(), summary: sheet_line(s), plays, sheet: .Some(s.clone()) }
+}

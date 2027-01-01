@@ -29,6 +29,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
     if !s.demo { draw_files(s, mut v) }
     draw_dates(s, mut v)
     draw_bring(s, mut v)
+    draw_sheet_box(s, mut v)
 }
 
 priv fn draw_mast(s: State, mut v: web.View<Msg>) {
@@ -77,7 +78,10 @@ priv fn draw_home(s: State, mut v: web.View<Msg>) {
         }
         v.div(class: "home-head") { v =>
             v.h2 { v => v.text("Characters") }
-            v.button("new-character", "New character", .AskNew("character", ""), class: "btn gold")
+            v.div(class: "row") { v =>
+                v.button("import-character", "Import from D&D Beyond", .AskSheet(""), class: "btn quiet")
+                v.button("new-character", "New character", .AskNew("character", ""), class: "btn gold")
+            }
         }
         let any = false
         v.div(class: "cards", key: "characters") { v =>
@@ -103,6 +107,11 @@ priv fn draw_home(s: State, mut v: web.View<Msg>) {
                     }
                 }
             }
+        }
+        v.details(key: "credit", class: "credit") { v =>
+            v.summary { v => v.text("About the rules in Lorebook") }
+            v.p(class: "note") { v => v.text(RULES_CREDIT) }
+            v.p(class: "note") { v => v.text("Lorebook is unofficial. It isn't made or endorsed by Wizards of the Coast or D&D Beyond.") }
         }
     }
 }
@@ -405,7 +414,7 @@ priv fn draw_editor(s: State, e: book.Entry, mut v: web.View<Msg>) {
                 v.button("drop-map", "Take the map off this page", .DropMap, class: "link")
             }
         }
-        if e.kind == "character" { draw_notes(s, e, mut v) }
+        if e.kind == "character" { draw_sheet(s, e, mut v); draw_notes(s, e, mut v) }
         if e.kind == "handout" { draw_picture(s, e, mut v) }
         let after = e.kind == "secret" || e.kind == "handout"
         if !after { draw_details(e, mut v) }
@@ -582,3 +591,6 @@ priv fn draw_ends(label: str, b: Box, mut v: web.View<Msg>) {
         v.button("cancel", "Cancel", .Close(b), class: "btn quiet")
     }
 }
+
+/// The license of the rules asks for this text wherever they are shown.
+priv const RULES_CREDIT: str = "This work includes material from the System Reference Document 5.2.1 (“SRD 5.2.1”) by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode."

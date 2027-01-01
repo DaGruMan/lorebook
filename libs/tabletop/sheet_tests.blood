@@ -1,0 +1,59 @@
+namespace tabletop
+
+priv fn rogue() -> Sheet {
+    Sheet {
+        name: "Adda Reed",
+        classes: [Class { name: "Rogue", subclass: "Thief", level: 4 }, Class { name: "Wizard", level: 1 }],
+        abilities: Scores { str: 8, dex: 17, con: 12, int: 14, wis: 11, cha: 13 },
+        saves: [.Dex, .Int],
+        skills: [Skill { name: "Stealth", rank: .Expert }, Skill { name: "Perception" }, Skill { name: "Arcana", rank: .Half }],
+    }
+}
+
+test "modifiers follow the printed table" {
+    let printed: Vec<(i64, i64)> = [(1, -5), (2, -4), (3, -4), (8, -1), (9, -1), (10, 0), (11, 0), (12, 1), (20, 5), (29, 9), (30, 10), (0, -5), (99, 10)]
+    for p in printed { assert modifier(p.0) == p.1 }
+}
+
+test "levels, experience and the proficiency bonus" {
+    let printed: Vec<(u64, i64)> = [(1, 2), (4, 2), (5, 3), (8, 3), (9, 4), (12, 4), (13, 5), (16, 5), (17, 6), (20, 6)]
+    for p in printed { assert proficiency(p.0) == p.1 }
+    assert level_for(0) == 1 && level_for(299) == 1 && level_for(300) == 2 && level_for(354_999) == 19 && level_for(9_999_999) == 20
+}
+
+test "totals are worked out" {
+    let s = rogue()
+    assert s.level() == 5 && s.proficiency() == 3
+    assert s.class_line() == "Rogue 4 (Thief), Wizard 1"
+    assert s.initiative() == 3
+    assert s.save(.Dex) == 6 && s.save(.Str) == -1
+    assert s.skill("stealth") == 9 && s.skill("Perception") == 3 && s.skill("Arcana") == 3 && s.skill("Athletics") == -1
+    assert s.passive("Perception") == 13
+    assert s.skill("Juggling") == 0
+}
+
+test "a printed total is kept only when the rules give another" {
+    let s = rogue()
+    s.set_total("Stealth", 9)
+    s.set_total("DEX save", 6)
+    assert s.overrides.is_empty()
+    s.set_total("Stealth", 11)
+    s.set_total("dex save", 7)
+    s.set_total("Passive Perception", 18)
+    assert s.skill("Stealth") == 11 && s.save(.Dex) == 7 && s.passive("perception") == 18 && s.overrides.len() == 3
+    s.set_total("stealth", 9)
+    assert s.skill("Stealth") == 9 && s.overrides.len() == 2
+    s.set_total("Sailing", 4)
+    assert s.total("sailing") == .Some(4) && s.total("Cooking") == .None
+}
+
+test "a sheet survives being saved, and an old one still opens" {
+    let s = rogue()
+    s.coins = Coins { gp: 12, sp: 5 }
+    s.casting.push(Casting { class: "Wizard", ability: .Int, save_dc: 13, attack: 5 })
+    s.about.push(About { title: "Eyes", text: "Grey, \"like rain\"" })
+    assert std.json.decode<Sheet>(s.to_json())? == s
+    let old = std.json.decode<Sheet>("{\"name\":\"Bo\",\"skills\":[{\"name\":\"Arcana\"}]}")?
+    assert old.name == "Bo" && old.ac == 10 && old.skill("Arcana") == 2 && old.coins.in_copper() == 0
+    assert s.coins.in_copper() == 1250
+}

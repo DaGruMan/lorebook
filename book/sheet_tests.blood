@@ -1,0 +1,87 @@
+namespace book
+
+priv fn wren() -> tabletop.Sheet {
+    tabletop.Sheet {
+        name: "Wren", player: "Sam", species: "High Elf", classes: [tabletop.Class { name: "Cleric", level: 5 }], hp_max: 30, hp_now: 30,
+        items: [tabletop.Item { name: "Mace" }, tabletop.Item { name: "Ration", quantity: 10 }], slots: [tabletop.Slots { level: 1, total: 4, used: 1 }],
+        features: [tabletop.Feature { name: "Turning Aside", text: "You push things away." }],
+    }
+}
+
+test "damage takes temporary hit points first, and healing stops at the most" {
+    let s = wren()
+    s.hp_temp = 5
+    hurt(mut s, 12)
+    assert s.hp_temp == 0 && s.hp_now == 23
+    heal(mut s, 100)
+    assert s.hp_now == 30
+    hurt(mut s, 18_446_744_073_709_551_615)
+    assert s.hp_now == 0
+    spend(mut s, 1, false)
+    assert s.slots[0].used == 2
+    long_rest(mut s)
+    assert s.hp_now == 30 && s.slots[0].used == 0
+    spend(mut s, 1, true)
+    assert s.slots[0].used == 0
+}
+
+test "each box of a sheet can be changed" {
+    let s = wren()
+    for p in [("ac", "17"), ("score DEX", "16"), ("save DEX", "yes"), ("skill Animal Handling", "expert"), ("item 1 quantity", "9"), ("item 0 equipped", "yes"), ("class 0 level", "6"), ("gp", "12"), ("slots 0 total", "1"), ("item 77 name", "x"), ("nonsense", "x"), ("item", "x")] { set_part(mut s, p.0, p.1) }
+    assert s.ac == 17 && s.save(.Dex) == 6 && s.skill("Animal Handling") == 6
+    assert s.items[1].quantity == 9 && s.items[0].equipped && s.level() == 6 && s.coins.gp == 12 && s.slots[0].used == 1
+    set_part(mut s, "save DEX", "")
+    set_part(mut s, "skill Animal Handling", "none")
+    assert s.saves.is_empty() && s.skills.is_empty()
+    for r in ROWS { add_row(mut s, r) }
+    assert s.items.len() == 3 && s.about.len() == 1
+    drop_row(mut s, "item", 0)
+    drop_row(mut s, "item", 9)
+    assert s.items.len() == 2 && s.items[0].name == "Ration"
+    check_sheet(s)?
+}
+
+test "a total can be set, and goes back to the rules when it is emptied" {
+    let s = wren()
+    set_part(mut s, "total Stealth", "7")
+    assert s.skill("Stealth") == 7
+    set_part(mut s, "total Stealth", " ")
+    assert s.skill("Stealth") == 0 && s.overrides.is_empty()
+}
+
+test "a newer sheet says what it changes, and keeps what only Lorebook knows" {
+    let old = wren()
+    old.notes = "Owes the baker."
+    let new = wren()
+    new.classes[0].level = 6
+    new.items = [tabletop.Item { name: "Mace" }, tabletop.Item { name: "Grey Cloak" }]
+    assert sheet_changes(old, new) == ["Classes: Cleric 5, now Cleric 6", "New things: Grey Cloak", "Gone: Ration (10)"]
+    assert sheet_changes(old, old).is_empty()
+    let out = newer_sheet(old, new)
+    assert out.notes == "Owes the baker." && out.slots[0].used == 1 && out.level() == 6
+}
+
+test "only a character has a sheet, and not an impossible one" {
+    let shelf = Shelf {}
+    let c = shelf.entitle(Title { name: "Bell" })?
+    let home = shelf.campaigns[c].id.clone()
+    let i = shelf.add(character_of(wren(), home))?
+    assert shelf.entries[i].player == "Sam" && shelf.entries[i].summary == "High Elf, Cleric 5" && shelf.entries[i].plays == [home.clone()]
+    let refused = try { let _ = shelf.add(Entry { kind: "npc", name: "Osk", campaign: home.clone(), sheet: .Some(wren()) })?; false } catch { _ => true }
+    assert refused
+    let big = wren()
+    big.overrides = [tabletop.Override { name: "proficiency", value: 9_000_000_000_000_000_000 }]
+    assert try { check_sheet(big)?; false } catch { _ => true }
+}
+
+test "a campaign can be asked about a sheet" {
+    let c = Campaign { entries: [Entry { id: "e1", kind: "character", name: "Wren", sheet: .Some(wren()) }] }
+    let got = c.recall("who carries the mace?")
+    assert !got.finds.is_empty()
+    assert c.to_markdown().contains("Wren carries Mace, Ration (10).")
+}
+
+test "a notebook from before there were sheets still opens" {
+    let e = std.json.decode<Entry>("{\"id\":\"e1\",\"kind\":\"character\",\"name\":\"Wren\"}")?
+    assert e.sheet is .None
+}

@@ -1,0 +1,68 @@
+namespace pdfform
+
+/// A PDF with these objects, numbered from 1. The first is the catalog.
+priv fn file_of(objects: Vec<str>) -> str {
+    let out = "%PDF-1.4\n"
+    let starts: Vec<u64> = []
+    for i in 0..objects.len() {
+        starts.push(out.len())
+        out = "$out${i + 1} 0 obj\n${objects[i]}\nendobj\n"
+    }
+    let at = out.len()
+    out = "${out}xref\n0 ${objects.len() + 1}\n0000000000 65535 f \n"
+    for s in starts { std.text.push_u64_pad_start(mut out, s, 10, std.text.Char(48)); out = "$out 00000 n \n" }
+    "${out}trailer\n<< /Size ${objects.len() + 1} /Root 1 0 R >>\nstartxref\n$at\n%%EOF\n"
+}
+
+/// One page whose boxes are `boxes`, as D&D Beyond makes them: the catalog says nothing about a form.
+priv fn form(boxes: Vec<str>) -> str {
+    let refs = ""
+    let all: Vec<str> = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", ""]
+    for i in 0..boxes.len() { refs = "$refs ${i + 4} 0 R"; all.push("<< /Type /Annot /Subtype /Widget ${boxes[i]} >>") }
+    all[2] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [$refs] >>"
+    file_of(all)
+}
+
+priv fn shown(pdf: str) -> Vec<str> {
+    let fields = read(std.bytes.of_str(pdf).view_of()) catch { _ => return ["trouble"] }
+    let out: Vec<str> = []
+    for f in fields { out.push("${f.page} ${f.name}=${f.value}") }
+    out
+}
+
+test "text, lines, brackets and boxes that are ticked" {
+    let pdf = form(["/T (CharacterName) /V (Tam \\(the Younger\\))", "/T (Notes) /V (one\\rtwo\\r\\nthree)", "/T (Check Box 12) /V /Yes", "/T (Check Box 13) /AS /Off", "/T (Empty)", "/V (no name)"])
+    assert shown(pdf) == ["1 CharacterName=Tam (the Younger)", "1 Notes=one\ntwo\nthree", "1 Check Box 12=Yes", "1 Check Box 13=Off", "1 Empty="]
+}
+
+test "letters beyond plain ones, in each way a PDF writes them" {
+    // UTF-16 with a pair, PDF's own letters, and UTF-8.
+    let pdf = form(["/T (A) /V <FEFF00C9006C006F0064006900650020D83DDC09>", "/T (B) /V (Ren\\351e\\220s \\200)", "/T (C) /V <EFBBBFC3A9>"])
+    assert shown(pdf) == ["1 A=Élodie 🐉", "1 B=Renée’s •", "1 C=é"]
+}
+
+test "a field inside another has both names and can share its value" {
+    let pdf = form(["/T (size) /Parent 5 0 R", "/T (dress) /V (small)"])
+    assert shown(pdf) == ["1 dress.size=small", "1 dress=small"]
+}
+
+test "files that go in circles, or are no PDF, come to an end" {
+    assert shown(form(["/T (a) /Parent 5 0 R", "/T (b) /Parent 4 0 R"])).len() == 2
+    assert shown("hello") == ["trouble"]
+    assert shown("") == ["trouble"]
+    let whole = form(["/T (a) /V (b)"])
+    assert shown(whole[0..whole.len() / 2]) == ["trouble"]
+    assert shown(form([])).is_empty()
+}
+
+test "a locked file says so" {
+    let pdf = form(["/T (a) /V (b)"]).replace("/Root 1 0 R", "/Root 1 0 R /Encrypt 4 0 R")
+    let why = try { let _ = read(std.bytes.of_str(pdf).view_of())?; "read" } catch { Trouble.Locked => "locked", _ => "other" }
+    assert why == "locked"
+}
+
+test "where a box is, whichever corner the file starts from" {
+    let fields = read(std.bytes.of_str(form(["/T (a) /Rect [100 50.5 20 80]", "/T (b) /Rect [1 2]"])).view_of())?
+    assert fields[0].left == 20.0 && fields[0].bottom == 50.5
+    assert fields[1].left == 0.0
+}

@@ -1,0 +1,102 @@
+namespace beyond
+
+priv fn box(name: str, value: str) -> pdfform.Field { pdfform.Field { name: name.clone(), value: value.clone(), page: 1, left: 0.0, bottom: 0.0 } }
+
+priv fn boxes(all: Vec<(str, str)>) -> Vec<pdfform.Field> {
+    let out: Vec<pdfform.Field> = []
+    for b in all { out.push(box(b.0, b.1)) }
+    out
+}
+
+/// Somebody invented, with the names of D&D Beyond's boxes, odd spaces and all.
+priv const WREN: Vec<(str, str)> = [
+    ("CharacterName", "Wren Talloway"), ("CLASS  LEVEL", "Cleric 5 / Wizard 2"), ("PLAYER NAME", "Sam"), ("RACE", "High Elf"), ("BACKGROUND", "Sage"), ("EXPERIENCE POINTS", "(Milestone)"),
+    ("STR", "8"), ("STRmod", "-1"), ("DEX", "14"), ("DEXmod ", "+2"), ("CON", "14"), ("CONmod", "+2"), ("INT", "+3"), ("INTmod", "16"), ("WIS", "18"), ("WISmod", "+4"), ("CHA", "10"), ("CHamod", "+0"),
+    ("ProfBonus", "+3"), ("WisProf", "•"), ("ChaProf", "•"), ("ST Strength", "-1"), ("ST Dexterity", "+2"), ("ST Constitution", "+3"), ("ST Intelligence", "+3"), ("ST Wisdom", "+7"), ("ST Charisma", "+3"),
+    ("ArcanaProf", "E"), ("Arcana", "+9"), ("AnimalHandlingProf", "P"), ("Animal", "+7"), ("SleightofHand", "+2"), ("Stealth ", "+5"), ("Passive1", "14"), ("Passive2", "14"), ("Passive3", "13"),
+    ("Init", "+2"), ("AC", "18"), ("Speed", "30 ft. (Walking)"), ("MaxHP", "1,052"), ("CurrentHP", ""), ("TempHP", "--"), ("Total", "5d8+2d6"), ("Defenses", "Resistances - Poison"),
+    ("ProficienciesLang", "=== ARMOR ===\nLight Armor, Shields\n\n=== LANGUAGES ===\nCommon, Elvish"),
+    ("Actions1", "=== ACTIONS ===\nStandard Actions\nAttack, and you"), ("Actions2", "can also dash."),
+    ("FeaturesTraits1", "=== CLERIC FEATURES ===\n\n* Turning Aside • XYZ 59\nYou push things away and then you"), ("FeaturesTraits2", "rest.\n\n* Second Thing\n\n=== HIGH ELF SPECIES TRAITS ===\n* Good Ears"),
+    ("Wpn Name", "Mace"), ("Wpn1 AtkBonus", "+2"), ("Wpn1 Damage", "1d6-1 Bludgeoning"), ("Wpn Name 2", "Cold Hands"), ("Wpn2 AtkBonus ", "DC 15 WIS"), ("Wpn2 Damage ", "--"), ("Wpn Notes 2", "60 ft."),
+    ("Eq Name0", "Mace"), ("Eq Qty0", "1"), ("Eq Weight0", "4 lb."), ("Eq Name1", "Lucky Pebble"), ("Eq Qty1", "1"), ("Eq Weight1", "--"), ("Eq Name3", "Ration"), ("Eq Qty3", "10"),
+    ("Attuned Name1", "Lucky Pebble"), ("Attuned Name2", "Grey Cloak"), ("GP", "1,204"), ("SP", "3"),
+    ("spellCastingClass0", "Cleric / Wizard"), ("spellCastingAbility0", "WIS / INT"), ("spellSaveDC0", "15 / 14"), ("spellAtkBonus0", "+7 / +6"),
+    ("Bonds", "The library must not burn twice."), ("EYES", "Grey"), ("SKIN", "--"),
+]
+
+test "a whole sheet" {
+    let s = sheet_of(boxes(WREN))?
+    assert s.name == "Wren Talloway" && s.player == "Sam" && s.species == "High Elf"
+    assert s.class_line() == "Cleric 5, Wizard 2"
+    assert [s.abilities.str, s.abilities.dex, s.abilities.int, s.abilities.wis] == [8, 14, 16, 18]
+    assert s.saves == [.Wis, .Cha]
+    assert s.skill("Arcana") == 9 && s.skill("Animal Handling") == 7
+    assert s.ac == 18 && s.hp_max == 1052 && s.hp_now == 1052 && s.hp_temp == 0 && s.xp == 0
+    assert s.hit_dice == "5d8+2d6" && s.speed == "30 ft. (Walking)"
+    assert s.languages == "Common, Elvish" && s.proficiencies == "Armor: Light Armor, Shields"
+    assert s.actions.contains("and you can also dash.")
+    assert s.coins == tabletop.Coins { gp: 1204, sp: 3 }
+}
+
+test "a total that the rules don't give is kept, and the others aren't" {
+    let s = sheet_of(boxes(WREN))?
+    assert s.skill("Stealth") == 5
+    assert s.save(.Con) == 3
+    let names: Vec<str> = []
+    for o in s.overrides { names.push(o.name.clone()) }
+    assert names == ["con save", "stealth"]
+}
+
+test "features, without where they were printed, across two boxes" {
+    let s = sheet_of(boxes(WREN))?
+    assert s.features.len() == 3
+    assert s.features[0].name == "Turning Aside" && s.features[0].source == "Cleric"
+    assert s.features[0].text == "You push things away and then you rest."
+    assert s.features[2].name == "Good Ears" && s.features[2].source == "High Elf Species"
+    assert features_in("Just some words")[0].text == "Just some words"
+}
+
+test "attacks, things and what is attuned" {
+    let s = sheet_of(boxes(WREN))?
+    assert s.attacks.len() == 2
+    assert s.attacks[1].bonus == "DC 15 WIS" && s.attacks[1].damage == "" && s.attacks[1].notes == "60 ft."
+    assert s.items.len() == 4
+    assert s.items[1].attuned && s.items[1].weight == ""
+    assert s.items[2].quantity == 10
+    assert s.items[3].name == "Grey Cloak" && s.items[3].attuned
+    assert s.casting.len() == 2
+    assert s.casting[1] == tabletop.Casting { class: "Wizard", ability: .Int, save_dc: 14, attack: 6 }
+    assert s.about == [tabletop.About { title: "Eyes", text: "Grey" }, tabletop.About { title: "Bonds", text: "The library must not burn twice." }]
+}
+
+test "a spell has the level of the heading above it, also from the page before" {
+    let all = boxes(WREN)
+    // In the order a file might have them, which isn't the order on the page.
+    let rows: Vec<(str, str, u64, f64)> = [("spellName2", "Third", 2, 700.0), ("spellName0", "First", 1, 600.0), ("spellPrepared1", "P", 1, 400.0), ("spellName1", "Second", 1, 400.0), ("spellHeader0", "=== CANTRIPS ===", 1, 650.0),
+        ("spellHeader1", "=== 1st LEVEL ===", 1, 500.0), ("spellSlotHeader1", "4 Slots OOOO | 2 Pact OO", 1, 500.0), ("spellPrepared0", "O", 1, 600.0), ("spellSaveHit2", "--", 2, 700.0), ("spellName3", "", 2, 650.0)]
+    for x in rows {
+        all.push(pdfform.Field { name: x.0.clone(), value: x.1.clone(), page: x.2, left: 0.0, bottom: x.3 })
+    }
+    let s = sheet_of(all)?
+    let got: Vec<str> = []
+    for p in s.spells { got.push("${p.name} ${p.level} ${p.prepared}") }
+    assert got == ["First 0 false", "Second 1 true", "Third 1 false"]
+    assert s.slots == [tabletop.Slots { level: 1, total: 6 }]
+}
+
+priv fn why(f: Vec<pdfform.Field>) -> str {
+    try { let _ = sheet_of(f)?; "fine" } catch { Trouble.Flat => "flat", Trouble.Other => "other", _ => "else" }
+}
+
+test "what isn't a sheet says why" {
+    assert why([]) == "flat"
+    assert why(boxes([("Name", "Tax form 12")])) == "other"
+    assert why(boxes([("CharacterName", "Bare"), ("STR", "10")])) == "fine"
+}
+
+test "slots have the level their heading gives, whatever its number is" {
+    let all = boxes([("CharacterName", "Wren"), ("CLASS  LEVEL", "Cleric 1"), ("STR", "10"), ("spellHeader2", "=== 1st LEVEL ==="), ("spellSlotHeader2", "4 Slots OOOO"), ("spellSlotHeader3", "2 Slots OO")])
+    let s = sheet_of(all)?
+    assert s.slots == [tabletop.Slots { level: 1, total: 4 }, tabletop.Slots { level: 3, total: 2 }]
+}
