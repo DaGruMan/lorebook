@@ -4,46 +4,69 @@ fn shelf() -> Shelf fails { Refusal } {
     let s = Shelf {}
     s.entitle(Title { name: "First" })?
     s.entitle(Title { name: "Second" })?
-    s.add(Entry { kind: "character", name: "Tamsin", campaign: "c1" })?
-    s.add(Entry { kind: "note", name: "Day one", session: 1, owner: "e3", body: "We found a boy under the wagon. His name is Pip." })?
+    s.add(Entry { kind: "character", name: "Tamsin", plays: ["c1"] })?
+    s.add(Entry { kind: "note", name: "Day one", session: 1, campaign: "c1", owner: "e3", body: "We found a boy under the wagon. His name is Pip." })?
     s.add(Entry { kind: "session", name: "Session 5", session: 5, campaign: "c1", body: "They slept in the watchtower." })?
     s.add(Entry { kind: "npc", name: "Old Marrow", campaign: "c2", body: "A witch." })?
     s
 }
 
-fn move_to(mut s: Shelf, id: str, campaign: str) fails { Refusal } {
+fn change(mut s: Shelf, id: str, plays: Vec<str>, campaign: str) fails { Refusal } {
     let i = s.index_of(id) ?? 0
     let e = s.entries[i].clone()
+    e.plays = plays.clone()
     e.campaign = campaign.clone()
     let _ = s.update(move e)?
 }
 
-test "a character takes their notes along, and the old campaign keeps them too" {
+test "a character plays in two campaigns, and neither hears what happened in the other" {
     let s = shelf()?
-    assert s.campaign("c1").entries.len() == 3
-    move_to(mut s, "e3", "c2")?
-    let old = s.campaign("c1")
-    assert old.entries.len() == 2
-    assert old.recall("what was the kid's name").name == "Pip"
-    let new = s.campaign("c2")
-    assert new.entries.len() == 3
-    assert new.latest_session() == 0
-    assert new.recall("what was the kid's name").finds[0].label.contains("from First")
+    change(mut s, "e3", ["c1", "c2"], "")?
+    s.add(Entry { kind: "note", name: "Winter day one", session: 1, campaign: "c2", owner: "e3", body: "We met a girl at the well. Her name is Nim." })?
+    assert s.campaign("c1").recall("what was the kid's name").name == "Pip"
+    assert s.campaign("c2").recall("what was the kid's name").name == "Nim"
+    assert s.campaign("c1").recall("who is Nim").finds.is_empty()
+    assert !s.campaign("c2").to_markdown().contains("Pip")
 }
 
-test "a character without a campaign keeps what they wrote" {
+test "a note for all of a character's campaigns goes everywhere, without a session" {
     let s = shelf()?
-    move_to(mut s, "e3", "")?
-    assert s.campaign("").entries.len() == 2
+    change(mut s, "e3", ["c1", "c2"], "")?
+    s.add(Entry { kind: "note", name: "Home", session: 9, owner: "e3", body: "My sister is named Anneke." })?
+    assert s.campaign("c1").recall("what is the sister's name").name == "Anneke"
+    assert s.campaign("c2").recall("what is the sister's name").name == "Anneke"
+    assert s.campaign("c2").latest_session() == 0
+}
+
+test "what a character wrote in a campaign stays when they leave, and says who wrote it" {
+    let s = shelf()?
+    change(mut s, "e3", ["c2"], "")?
+    let old = s.campaign("c1")
+    assert old.entries.len() == 2
+    let r = old.recall("what was the kid's name")
+    assert r.name == "Pip"
+    assert r.finds[0].label.contains("by Tamsin")
+    assert s.campaign("c2").recall("what was the kid's name").name != "Pip"
+}
+
+test "a character without a campaign keeps what goes everywhere" {
+    let s = shelf()?
+    change(mut s, "e3", [], "")?
+    assert s.campaign("").entries.len() == 1
     s.add(Entry { kind: "note", name: "Between", owner: "e3" })?
-    assert s.campaign("").entries.len() == 3
+    assert s.campaign("").entries.len() == 2
     assert s.campaign("c1").entries.len() == 2
 }
 
-test "only a character can change campaign" {
+test "only a character's note can move, and a character joins a campaign once" {
     let s = shelf()?
-    move_to(mut s, "e6", "c1")?
-    assert s.entries[3].campaign == "c2"
+    change(mut s, "e6", ["c1"], "c1")?
+    assert s.entries[3].campaign == "c2" && s.entries[3].plays.is_empty()
+    change(mut s, "e4", [], "c2")?
+    assert s.entries[1].campaign == "c2"
+    change(mut s, "e3", ["c1", "c1"], "c1")?
+    assert s.entries[0].plays == ["c1"] && s.entries[0].campaign.is_empty()
+    assert try { change(mut s, "e3", ["c9"], "")?; false } catch { Refusal.Invalid(_) => true, _ => false }
 }
 
 test "an entry needs a campaign, and a note's writer must be a character" {
@@ -70,6 +93,7 @@ test "a campaign from before the shelf is taken in whole, next to the others" {
     let c = s.campaign(s.campaigns[at].id)
     assert c.entries.len() == 2
     assert c.entries[1].owner == c.entries[0].id
+    assert c.entries[0].plays == [s.campaigns[at].id.clone()]
     assert s.campaign("c1").entries.len() == 3
 }
 

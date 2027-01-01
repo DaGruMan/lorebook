@@ -1,5 +1,6 @@
 /// Every campaign and every character. A character is kept apart from the campaigns, with their
-/// own notes, and plays in one campaign at a time or in none.
+/// own notes, and plays in any number of campaigns. Nothing from one campaign shows up in another,
+/// except what is written about a character and the notes that say they go everywhere.
 namespace book
 
 @derive(std.Json, Eq)
@@ -42,12 +43,13 @@ pub fn Shelf.title_of(s: Shelf, id: str) -> str {
     }
 }
 
-/// Whether entry `e` shows up in campaign `here`. What a character writes goes where they go, and
-/// what they wrote in a campaign stays part of it after they leave. `here` of "" stands for the
-/// characters who aren't playing in anything.
+/// Whether entry `e` shows up in campaign `here`: what belongs to it, who plays in it, and the
+/// notes those characters take everywhere. What a character wrote in a campaign stays part of it
+/// after they leave. `here` of "" stands for the characters who aren't playing in anything.
 pub fn Shelf.holds(s: Shelf, here: str, e: Entry) -> bool {
-    if e.campaign == here && (!here.is_empty() || e.owner.is_empty()) { return true }
-    if s.index_of(e.owner) is .Some(w) { return s.entries[w].campaign == here }
+    if e.kind == "character" { return if here.is_empty() { e.plays.is_empty() } else { e.plays.contains(here) } }
+    if !e.campaign.is_empty() { return e.campaign == here }
+    if s.index_of(e.owner) is .Some(w) { return s.holds(here, s.entries[w]) }
     false
 }
 
@@ -58,8 +60,8 @@ pub fn Shelf.binned(s: Shelf, e: Entry) -> bool {
     false
 }
 
-/// A copy of one campaign. A note that a character brought along from another campaign says so,
-/// and loses its session number, which counted that other campaign's sessions.
+/// A copy of one campaign. A note that goes everywhere has no session, because each campaign
+/// counts its own. A note whose writer has left says who that was.
 pub fn Shelf.campaign(s: Shelf, here: str) -> Campaign {
     let out = Campaign { next_id: s.next_id }
     if s.title_at(here) is .Some(i) {
@@ -71,9 +73,9 @@ pub fn Shelf.campaign(s: Shelf, here: str) -> Campaign {
         if !s.holds(here, e) { continue }
         let copy = e.clone()
         copy.trashed = s.binned(e)
-        if e.campaign != here && !e.campaign.is_empty() {
-            copy.session = 0
-            copy.status = "from ${s.title_of(e.campaign)}"
+        if e.campaign.is_empty() { copy.session = 0 }
+        if s.index_of(e.owner) is .Some(w) {
+            if !s.holds(here, s.entries[w]) { copy.status = "by ${s.entries[w].name}" }
         }
         out.entries.push(move copy)
     }
@@ -83,7 +85,18 @@ pub fn Shelf.campaign(s: Shelf, here: str) -> Campaign {
 /// Settles where an entry belongs, and refuses one that belongs nowhere.
 priv fn Shelf.place(s: Shelf, mut e: Entry) fails { Refusal } {
     check_entry(e)?
-    if e.kind != "character" { e.player = "" }
+    if e.kind == "character" {
+        e.campaign = ""
+        let plays: Vec<str> = []
+        for id in e.plays {
+            if s.title_at(id) is .None { fail .Invalid("That campaign isn't here any more.") }
+            if !plays.contains(id) { plays.push(id.clone()) }
+        }
+        e.plays = move plays
+    } else {
+        e.player = ""
+        e.plays = []
+    }
     if !e.owner.is_empty() {
         let .Some(w) = s.index_of(e.owner) else { fail .Invalid("That character isn't here any more.") }
         if e.kind != "note" || s.entries[w].kind != "character" { fail .Invalid("Only a character can keep notes of their own.") }
@@ -95,10 +108,8 @@ priv fn Shelf.place(s: Shelf, mut e: Entry) fails { Refusal } {
     }
 }
 
-/// Adds `e` under a new id and returns its position. A character's note belongs to the campaign
-/// they are playing in.
+/// Adds `e` under a new id and returns its position.
 pub fn Shelf.add(mut s: Shelf, move e: Entry) -> u64 fails { Refusal } {
-    if s.index_of(e.owner) is .Some(w) { e.campaign = s.entries[w].campaign.clone() }
     s.place(mut e)?
     e.id = "e${s.next_id}"
     e.rev = 1
@@ -108,13 +119,13 @@ pub fn Shelf.add(mut s: Shelf, move e: Entry) -> u64 fails { Refusal } {
 }
 
 /// Replaces the entry with the same id. Fails `Stale` when `e` was edited from an older copy.
-/// Only a character can move to another campaign, and nothing changes its kind or its writer.
+/// Only a character's note can move to another campaign, and nothing changes its kind or its writer.
 pub fn Shelf.update(mut s: Shelf, move e: Entry) -> u64 fails { Refusal } {
     let .Some(i) = s.index_of(e.id) else { fail .Missing }
     if s.entries[i].rev != e.rev { fail .Stale }
     e.kind = s.entries[i].kind.clone()
     e.owner = s.entries[i].owner.clone()
-    if e.kind != "character" { e.campaign = s.entries[i].campaign.clone() }
+    if e.owner.is_empty() { e.campaign = s.entries[i].campaign.clone() }
     s.place(mut e)?
     e.rev += 1
     s.entries[i] = move e
@@ -149,7 +160,7 @@ pub fn Shelf.take_in(mut s: Shelf, c: Campaign) -> u64 fails { Refusal } {
     for i in 0..c.entries.len() {
         let e = c.entries[i].clone()
         e.id = "e${first + i}"
-        e.campaign = home.clone()
+        if e.kind == "character" { e.plays = [home.clone()] } else { e.campaign = home.clone() }
         if c.index_of(e.owner) is .Some(w) { e.owner = "e${first + w}" }
         s.entries.push(move e)
     }

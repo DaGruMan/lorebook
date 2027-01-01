@@ -98,9 +98,7 @@ priv fn State.open(mut s: State, id: str) {
     if id != s.current { s.saves.hurry() }
     s.current = id.clone()
     if s.open_at() is .Some(i) {
-        let room = s.room_of(s.shelf.entries[i])
-        // What a character wrote before they left is still read where it was written.
-        if s.home || !s.shelf.holds(s.here, s.shelf.entries[i]) { s.here = room }
+        s.here = s.room_of(s.shelf.entries[i])
     }
     s.home = false
     s.reread()
@@ -162,13 +160,17 @@ priv fn State.edit(mut s: State, field: Field, move text: str) {
         .Status => s.shelf.entries[i].status = move text,
         .Player => s.shelf.entries[i].player = move text,
         .Session => s.shelf.entries[i].session = std.num.min(std.num.parse_u64(text.trim()) ?? 0, 9999),
-        // The page follows a character into their new campaign.
         .Campaign => {
-            s.here = text.clone()
             s.shelf.entries[i].campaign = move text
-            s.reread()
+            s.follow(i)
         },
     }
+}
+
+/// Goes along when the open entry leaves the open campaign.
+priv fn State.follow(mut s: State, i: u64) {
+    s.here = s.room_of(s.shelf.entries[i])
+    s.reread()
 }
 
 /// Adds an entry the server has just accepted, and opens it.
@@ -244,6 +246,8 @@ priv fn State.start_new(mut s: State, kind: str, name: str) {
 priv fn State.start_note(mut s: State, owner: str) {
     s.start_new("note", "")
     s.new_owner = owner.clone()
+    s.new_place = s.here.clone()
+    if s.here.is_empty() { return }
     let latest = s.campaign.latest_session()
     if latest > 0 { s.new_name = "Session $latest" }
 }
@@ -577,6 +581,16 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             c.show_modal(box_id(.New))
             c.focus_target(.Select("#new-name"))
         },
+        .NewPlace(id) => s.new_place = move id,
+        .Join(id, on) => {
+            let .Some(i) = s.open_at() else { return }
+            s.shelf.entries[i].plays.retain({ p => p != id })
+            if on { s.shelf.entries[i].plays.push(move id) }
+            s.follow(i)
+            s.touch(mut c)
+            c.storage_set(HERE, s.here)
+            c.set_title(s.page_title())
+        },
         .NewKind(kind) => {
             s.new_kind = move kind
             s.suggest_name()
@@ -592,7 +606,8 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
                 status: if choices.is_empty() { "" } else { choices[0].clone() },
                 session,
                 kind,
-                campaign: if s.home { "" } else { s.here.clone() },
+                campaign: if !s.new_owner.is_empty() { s.new_place.clone() } else { s.here.clone() },
+                plays: if s.home || s.here.is_empty() { [] } else { [s.here.clone()] },
                 owner: s.new_owner.clone(),
             }
             s.send(.Create, web.Request.post_json("/api/entries", e), mut c)

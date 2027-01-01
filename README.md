@@ -5,8 +5,9 @@ trial of the language. It keeps people, places, factions, events, lore, loose th
 by reading the text, and rolls encounters out of them. Initiative stays in D&D Beyond.
 
 - **Campaigns** have their own notes, sessions and everything else, and characters who play in them.
-- **Characters** have notes of their own, by session. They play in one campaign at a time, or none. When one moves,
-  their notes go along, and the campaign they leave still has what was written there.
+- **Characters** have notes of their own, and play in any number of campaigns. Each note belongs to one campaign, or
+  goes to all of theirs. What happened in one campaign doesn't show up in another, and a campaign keeps what was
+  written in it after a character leaves.
 - **Ask** answers questions such as "what was the kid they met at the beginning called?" from all of those notes. It
   quotes the lines it found and says whose notes they're from. This is a search that runs in the browser, not an AI:
   it knows many words for the same thing and when things happened, but it can't reason, and it says so when the notes

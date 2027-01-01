@@ -89,6 +89,11 @@ textarea{resize:vertical;line-height:1.6}
 .their-notes{margin:4px 0 20px}
 .their-notes .home-head{margin:0 0 4px}
 .their-notes h3{margin:0}
+.place{margin:10px 0 0;color:var(--gilt);font-size:14px}
+.plays{border:0;margin:0 0 16px;padding:0;min-width:0;display:flex;flex-wrap:wrap;gap:0 22px}
+.plays legend{padding:0;color:var(--dim);font-size:14px}
+.plays label{display:flex;flex-direction:row;align-items:center;gap:9px;min-height:44px;margin:0;color:var(--vellum);font-size:16px}
+.plays input{width:20px;height:20px;min-height:0;margin:0;accent-color:var(--gilt)}
 .empty{padding:12vh 30px 30px;max-width:620px;margin:0 auto;width:100%}
 .empty h2{font-size:34px}
 

@@ -21,9 +21,12 @@ pub struct Entry {
     /// Goes up by one on each save, so a stale tab can't overwrite newer text.
     pub rev: u64 = 0,
     pub trashed: bool = false,
-    /// The campaign it belongs to. A character's is the one they play in now, or "" for none.
+    /// The campaign it belongs to. Always "" for a character, who has `plays` instead. A
+    /// character's note may have "" too: then it goes wherever its writer does.
     pub campaign: str = "",
-    /// For a note a character wrote: that character's id. Such a note stays with its writer.
+    /// For a character: the campaigns they play in.
+    pub plays: Vec<str> = [],
+    /// For a note a character wrote: that character's id.
     pub owner: str = "",
     /// For a character: who plays them.
     pub player: str = "",

@@ -178,8 +178,8 @@ fn two_campaigns() -> book.Shelf fails { book.Refusal } {
     let s = sample()
     s.campaigns.push(book.Title { id: "c2", name: "Another" })
     s.next_id = 10
-    s.add(book.Entry { kind: "character", name: "Tamsin", campaign: "c1" })?
-    s.add(book.Entry { kind: "note", name: "Day one", session: 1, owner: "e10", body: "We found a boy under the wagon. His name is Pip." })?
+    s.add(book.Entry { kind: "character", name: "Tamsin", plays: ["c1"] })?
+    s.add(book.Entry { kind: "note", name: "Day one", session: 1, campaign: "c1", owner: "e10", body: "We found a boy under the wagon. His name is Pip." })?
     s
 }
 
@@ -204,15 +204,26 @@ test "a question is answered from a character's notes, without the server" {
     assert t.render_html().contains("notes: Day one, session 1")
 }
 
-test "a character moves to another campaign with their notes, and the page follows" {
+test "a character joins a second campaign, and the page follows when they leave the open one" {
     let t = opened(two_campaigns()?)?
     t.send(.Open("e10"))
-    t.send(.Edit(.Campaign, "c2"))
+    t.send(.Join("c2", true))
+    assert t.state().here == "c1"
+    t.send(.Join("c1", false))
     assert t.state().here == "c2"
-    let html = t.render_html()
-    assert html.contains("From Test.")
+    assert t.render_html().contains("Day one")
     t.send(.Visible(false))
-    assert body_of(only(t).1).contains("\"campaign\":\"c2\"")
+    assert body_of(only(t).1).contains("\"plays\":[\"c2\"]")
+}
+
+test "a note can be for one campaign or for all of them" {
+    let t = opened(two_campaigns()?)?
+    t.send(.Open("e11"))
+    assert t.render_html().contains("All their campaigns")
+    t.send(.Edit(.Campaign, ""))
+    assert t.state().here == "c1"
+    t.send(.Visible(false))
+    assert body_of(only(t).1).contains("\"campaign\":\"\"")
 }
 
 test "a note belongs to the character it was started from" {
@@ -222,7 +233,7 @@ test "a note belongs to the character it was started from" {
     assert t.state().new_name == "Session 1"
     t.send(.Create)
     let sent = std.json.decode<book.Entry>(body_of(only(t).1)) ?? book.Entry { kind: "", name: "" }
-    assert sent.kind == "note" && sent.owner == "e10" && sent.session == 1
+    assert sent.kind == "note" && sent.owner == "e10" && sent.session == 1 && sent.campaign == "c1"
 }
 
 test "a new campaign opens, and one that is put away leaves the list" {

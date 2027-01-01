@@ -29,7 +29,7 @@ pub fn Campaign.source_of(c: Campaign, i: u64) -> str {
         .None => if e.kind == "session" { e.name.clone() } else { "${kind_name(e.kind)}: ${e.name}" },
     }
     if e.session > 0 && e.kind != "session" && std.text.lower(e.name) != "session ${e.session}" { out.push(", session ${e.session}") }
-    if e.status.starts_with("from ") { out.push(", ${e.status}") }
+    if e.status.starts_with("by ") { out.push(", ${e.status}") }
     out
 }
 
