@@ -1,6 +1,6 @@
 /// The forge's stock phrases. `{who}`, `{other}`, `{place}`, `{event}`, `{thread}`, `{faction}` and
 /// `{elsewhere}` are filled from the campaign, and a phrase is only drawn when the campaign can fill it.
-namespace lorebook
+namespace book
 
 pub const MOODS: Vec<str> = ["fight", "talk", "explore", "mystery"]
 

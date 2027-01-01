@@ -1,0 +1,149 @@
+/// A queue that saves things while they are being edited. It waits for a pause in the typing,
+/// sends one save at a time so that replies can't overtake each other, and tries again when the
+/// network fails. It never holds the text itself, only the key of what has changed, so each save
+/// sends what is there at that moment.
+///
+/// Call [[Queue.touch]] on every edit and [[Queue.listen]] in `listen`. Pass its events to
+/// [[Queue.step]], act on the outcome, and then send whatever [[Queue.next]] hands out.
+namespace drafts
+
+/// How long typing has to pause before a save.
+pub const PAUSE: std.time.Duration = std.time.millis(700)
+/// How long to wait before trying again after the network or the server failed.
+pub const RETRY: std.time.Duration = std.time.seconds(5)
+
+@derive(Eq, Show, Default)
+pub struct Queue {
+    /// Changed since they were last sent, oldest first.
+    priv dirty: Vec<str>
+    priv sending: Option<(str, web.RequestId)>
+    /// Turned down by the server. Sending the same thing again wouldn't help.
+    priv refused: Vec<str>
+    /// The last attempt failed, so the next one waits for [[RETRY]].
+    priv failing: bool
+    /// Send without waiting for a pause.
+    priv hurried: bool
+    /// Changes with every edit, which starts the wait again.
+    priv turn: u64
+}
+
+pub enum Event {
+    Due
+    Replied(Result<web.Response, web.NetError>)
+}
+
+/// What became of a save.
+pub enum Outcome {
+    /// Nothing to act on.
+    Waiting
+    /// The server took it. Its reply may hold a new version number to keep.
+    Saved { key: str, reply: web.Response }
+    /// The server turned it down (any 4xx). It isn't sent again until the next edit.
+    Refused { key: str, status: u16, body: str }
+    /// It didn't get through, and will be tried again.
+    Failed { key: str, why: web.NetError }
+}
+
+pub fn Queue.new() -> Queue {
+    Queue { dirty: [], sending: .None, refused: [], failing: false, hurried: false, turn: 0 }
+}
+
+/// Notes that `key` has changed.
+pub fn Queue.touch(mut q: Queue, key: str) {
+    if !q.dirty.contains(key) { q.dirty.push(key.clone()) }
+    q.refused.retain({ k => k != key })
+    q.failing = false
+    q.turn += 1
+}
+
+/// Sends everything that has changed as soon as possible, for example when the page is hidden.
+pub fn Queue.hurry(mut q: Queue) {
+    if !q.dirty.is_empty() { q.hurried = true }
+}
+
+/// The key to save now, if there is one. Send its request and give the id to [[Queue.sent]].
+pub fn Queue.next(mut q: Queue) -> Option<str> {
+    if q.dirty.is_empty() { q.hurried = false }
+    if !q.hurried || q.sending is .Some(_) { return .None }
+    let key = q.dirty[0].clone()
+    q.dirty.retain({ k => k != key })
+    .Some(key)
+}
+
+pub fn Queue.sent(mut q: Queue, key: str, id: web.RequestId) {
+    q.sending = .Some((key.clone(), id))
+}
+
+/// Drops `key`, for example because what it stood for has been replaced.
+pub fn Queue.forget(mut q: Queue, key: str) {
+    q.dirty.retain({ k => k != key })
+    q.refused.retain({ k => k != key })
+}
+
+/// Something has changed that no server has confirmed.
+pub fn Queue.unsaved(q: Queue) -> bool {
+    !q.dirty.is_empty() || q.sending is .Some(_) || !q.refused.is_empty()
+}
+
+/// `key` has changes that no server has confirmed.
+pub fn Queue.holds(q: Queue, key: str) -> bool {
+    if q.sending is .Some(save) {
+        if save.0 == key { return true }
+    }
+    q.dirty.contains(key) || q.refused.contains(key)
+}
+
+/// Nothing is on its way, and nothing is about to be unless the network comes back.
+pub fn Queue.settled(q: Queue) -> bool {
+    !(q.sending is .Some(_)) && (q.dirty.is_empty() || q.failing)
+}
+
+pub fn Queue.listen<M>(q: Queue, mut sub: web.Subs<M>, lift: (move Event) -> M) {
+    match q.sending {
+        .Some(save) => sub.response(save.1) { move r => lift(.Replied(move r)) },
+        .None => {
+            if !q.dirty.is_empty() {
+                sub.after("drafts-${q.turn}", if q.failing { RETRY } else { PAUSE }, lift(.Due))
+            }
+        },
+    }
+}
+
+pub fn Queue.step(mut q: Queue, move ev: Event) -> Outcome {
+    let result = match move ev {
+        .Due => {
+            q.hurried = true
+            return .Waiting
+        },
+        .Replied(r) => move r,
+    }
+    let .Some(save) = q.sending else { return .Waiting }
+    let key = save.0.clone()
+    q.sending = .None
+    match move result {
+        .Ok(reply) => {
+            q.failing = false
+            .Saved { key, reply: move reply }
+        },
+        .Err(.Status(status, body)) => {
+            if status < 400 || status >= 500 {
+                q.fail_with(key)
+                return .Failed { key, why: .Status(status, move body) }
+            }
+            // Anything typed since then is still worth sending.
+            if !q.dirty.contains(key) { q.refused.push(key.clone()) }
+            .Refused { key, status, body: move body }
+        },
+        .Err(why) => {
+            q.fail_with(key)
+            .Failed { key, why: move why }
+        },
+    }
+}
+
+priv fn Queue.fail_with(mut q: Queue, key: str) {
+    if !q.dirty.contains(key) { q.dirty.push(key.clone()) }
+    q.failing = true
+    q.hurried = false
+    q.turn += 1
+}

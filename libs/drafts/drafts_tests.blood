@@ -1,0 +1,115 @@
+/// A page with two boxes and nothing else, to drive the queue the way a real page does.
+namespace drafts
+
+@derive(Eq, Show, Default)
+struct Page { a: str, b: str, saves: Queue, log: Vec<str> }
+
+enum Msg { Type(str, str), Leave, Save(Event) }
+
+fn on(mut s: Page, move msg: Msg, mut c: web.Cmds<Msg>) {
+    match move msg {
+        .Type(key, text) => {
+            if key == "a" { s.a = text.clone() } else { s.b = text.clone() }
+            s.saves.touch(key)
+        },
+        .Leave => s.saves.hurry(),
+        .Save(ev) => match s.saves.step(move ev) {
+            .Waiting => (),
+            .Saved { key, .. } => s.log.push("saved $key"),
+            .Refused { key, status, .. } => s.log.push("refused $key $status"),
+            .Failed { key, .. } => s.log.push("failed $key"),
+        },
+    }
+    if s.saves.next() is .Some(key) {
+        let text = if key == "a" { s.a.clone() } else { s.b.clone() }
+        let id = c.fetch(web.Request.post("/$key", .Text(text)))
+        s.saves.sent(key, id)
+    }
+}
+
+fn draw(s: Page, mut v: web.View<Msg>) { v.text(s.a) }
+fn listen(s: Page, mut sub: web.Subs<Msg>) { s.saves.listen(mut sub) { move ev => .Save(move ev) } }
+
+fn page() -> web.App<Page, Msg> { web.App.new("page", draw, on).listen(listen) }
+
+fn body_of(r: web.Request) -> str {
+    match r.body { .Text(t) => t.clone(), _ => "?" }
+}
+
+test "it waits for a pause, then sends the newest text once" {
+    let t = web.TestApp.new(page(), ())?
+    t.send(.Type("a", "o"))
+    t.send(.Type("a", "one"))
+    assert t.pending_fetches().is_empty()
+    t.tick("drafts-1")
+    assert t.pending_fetches().is_empty()
+    t.tick("drafts-2")
+    let waiting = t.pending_fetches()
+    assert waiting.len() == 1
+    assert body_of(waiting[0].1) == "one"
+    t.reply_text(waiting[0].0, 200, "")
+    assert !t.state().saves.unsaved()
+    assert t.state().log == ["saved a"]
+}
+
+test "typing during a save leads to a second save after the first" {
+    let t = web.TestApp.new(page(), ())?
+    t.send(.Type("a", "one"))
+    t.send(.Leave)
+    t.send(.Type("a", "one two"))
+    t.send(.Leave)
+    let first = t.pending_fetches()
+    assert first.len() == 1
+    t.reply_text(first[0].0, 200, "")
+    let second = t.pending_fetches()
+    assert second.len() == 1
+    assert body_of(second[0].1) == "one two"
+    assert t.state().saves.unsaved()
+}
+
+test "leaving one box for another saves both, one at a time" {
+    let t = web.TestApp.new(page(), ())?
+    t.send(.Type("a", "A"))
+    t.send(.Type("b", "B"))
+    t.send(.Leave)
+    let first = t.pending_fetches()
+    assert first.len() == 1
+    assert first[0].1.url == "/a"
+    t.reply_text(first[0].0, 200, "")
+    let second = t.pending_fetches()
+    assert second.len() == 1
+    assert second[0].1.url == "/b"
+}
+
+test "a refusal isn't repeated until the next edit" {
+    let t = web.TestApp.new(page(), ())?
+    t.send(.Type("a", ""))
+    t.send(.Leave)
+    t.reply_text(t.pending_fetches()[0].0, 409, "")
+    assert t.state().log == ["refused a 409"]
+    assert t.state().saves.settled()
+    assert t.state().saves.unsaved()
+    t.send(.Leave)
+    assert t.pending_fetches().is_empty()
+    t.send(.Type("a", "x"))
+    t.send(.Leave)
+    assert t.pending_fetches().len() == 1
+}
+
+test "a failure is tried again with the newest text" {
+    let t = web.TestApp.new(page(), ())?
+    t.send(.Type("a", "x"))
+    t.send(.Leave)
+    t.reply_error(t.pending_fetches()[0].0, .Offline)
+    assert t.state().log == ["failed a"]
+    assert t.pending_fetches().is_empty()
+    assert t.state().saves.settled()
+    t.tick("drafts-2")
+    let again = t.pending_fetches()
+    assert again.len() == 1
+    t.reply_text(again[0].0, 503, "")
+    assert t.state().saves.unsaved()
+    t.tick("drafts-3")
+    t.reply_text(t.pending_fetches()[0].0, 200, "")
+    assert !t.state().saves.unsaved()
+}

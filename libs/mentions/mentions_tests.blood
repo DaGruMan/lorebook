@@ -1,0 +1,43 @@
+namespace mentions
+
+test "whole words, any case, possessives, and the longest name wins" {
+    let ix = Index.new()
+    ix.add("Mara", 0)
+    ix.add("Mara Vell", 1)
+    ix.add("The Salt Crown", 2)
+    assert ix.scan("The marathon.").is_empty()
+    assert ix.scan("MARA's coat") == [Hit { owner: 0, count: 1 }]
+    assert ix.scan("Mara Vell slept at the salt crown. Mara Vell left.") == [Hit { owner: 1, count: 2 }, Hit { owner: 2, count: 1 }]
+}
+
+test "a shared name counts for both owners, and very short names for nobody" {
+    let ix = Index.new()
+    ix.add("Tam", 4)
+    ix.add("Tam", 7)
+    ix.add("Jo", 9)
+    assert ix.scan("Tam met Jo") == [Hit { owner: 4, count: 1 }, Hit { owner: 7, count: 1 }]
+}
+
+test "curly quotes and accents" {
+    assert words_of("Élodie’s “Keep”—gone…") == ["élodie", "s", "keep", "gone"]
+}
+
+test "unknown names are found once, without openers and possessives" {
+    let none: Vec<str> = []
+    assert unknown("When Lady Corwen Ash's boat came, Lady Corwen Ash waved.", none, 8) == ["Lady Corwen Ash"]
+    assert unknown("The Order of the Lamp met Élodie Marsh.", none, 8) == ["Order of the Lamp", "Élodie Marsh"]
+    assert unknown("We left. Then Tam spoke. He saw Osk, Tam and The Wick.", none, 8).is_empty()
+    assert unknown("They went to Gray\nHarbor Street", none, 8) == ["Harbor Street"]
+}
+
+test "a name that is or contains a known one isn't unknown" {
+    assert unknown("Old Mara Vell and The Salt Crown and Jon Reed", ["Mara Vell", "The Salt Crown"], 8) == ["Jon Reed"]
+    assert unknown("Ann Bell, Bea Cole, Cat Dunn", [], 2).len() == 2
+}
+
+test "a word ending in an opener or a joiner at the end of the text" {
+    let none: Vec<str> = []
+    assert unknown("House of", none, 8).is_empty()
+    assert unknown("", none, 8).is_empty()
+    assert unknown("The", none, 8).is_empty()
+}

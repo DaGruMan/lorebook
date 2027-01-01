@@ -1,0 +1,305 @@
+/// The whole page for a given state. The three columns are always there; `data-view` tells the
+/// stylesheet which of them a narrow screen shows.
+namespace page
+
+pub fn draw(s: State, mut v: web.View<Msg>) {
+    let view = match s.panel { .List => "list", .Write => "write", .Tools(_) => "side" }
+    v.div(class: "app") { v =>
+        v.attr("data-view", view)
+        draw_mast(s, mut v)
+        v.nav(class: "views", label: "Panels") { v =>
+            draw_tab(s.panel == Panel.List, "go-list", "Notebook", .List, mut v)
+            draw_tab(s.panel == Panel.Write, "go-write", "Write", .Write, mut v)
+            draw_tools(s.panel is .Tools(_), s.side, mut v)
+        }
+        v.main(class: "grid") { v =>
+            v.section(class: "col list", label: "Notebook") { v => draw_list(s, mut v) }
+            v.section(class: "col write", label: "Write") { v => draw_write(s, mut v) }
+            v.section(class: "col side", label: "Tools") { v =>
+                v.div(class: "tabs") { v => draw_tools(true, s.side, mut v) }
+                match s.side {
+                    .Links => draw_links(s, mut v),
+                    .Forge => draw_forge(s, mut v),
+                    .Ask => draw_ask(s, mut v),
+                }
+            }
+        }
+    }
+    draw_new(s, mut v)
+    draw_about(s, mut v)
+    draw_files(s, mut v)
+}
+
+priv fn draw_mast(s: State, mut v: web.View<Msg>) {
+    let name = if s.phase != Phase.Open { "Lorebook" } else if s.campaign.name.is_empty() { "Name your campaign" } else { s.campaign.name }
+    v.header(class: "mast") { v =>
+        v.button_with("about-open", .AskAbout, class: "title", title: "Name, party and tone") { v =>
+            v.span(class: "campaign") { v => v.text(name) }
+            v.span(class: "pencil", decorative: true) { v => v.text("✎") }
+        }
+        v.p(id: "saved", class: if s.saved.bad { "saved bad" } else { "saved" }, role: "status") { v => v.text(s.saved.text) }
+        v.button("files-open", "Files", .AskFiles, class: "btn quiet")
+    }
+}
+
+priv fn draw_tab(on: bool, key: str, label: str, to: Panel, mut v: web.View<Msg>) {
+    v.button(key, label, .Go(to), class: if on { "on" } else { "" })
+}
+
+priv fn draw_tools(shown: bool, side: Side, mut v: web.View<Msg>) {
+    draw_tab(shown && side == Side.Links, "go-links", "Links", .Tools(.Links), mut v)
+    draw_tab(shown && side == Side.Forge, "go-forge", "Forge", .Tools(.Forge), mut v)
+    draw_tab(shown && side == Side.Ask, "go-ask", "Ask", .Tools(.Ask), mut v)
+}
+
+priv fn draw_note(id: str, n: Note, mut v: web.View<Msg>) {
+    v.p(id: id, class: if n.bad { "note bad" } else { "note" }, role: "status") { v => v.text(n.text) }
+}
+
+// ── The notebook ─────────────────────────────────────────────────────────────
+
+priv fn draw_list(s: State, mut v: web.View<Msg>) {
+    v.div(class: "list-head") { v =>
+        v.field("search", "Search everything", s.search, kind: .Search, placeholder: "Search everything") { move t => .Search(t) }
+        v.button("new-open", "New", .AskNew("", ""), class: "btn gold")
+    }
+    v.div(class: "scroll", key: "entries") { v =>
+        let wanted = std.text.lower(s.search.trim())
+        let shown = false
+        for kind in book.KINDS {
+            let rows = rows_of(s, kind, wanted)
+            if rows.is_empty() { continue }
+            shown = true
+            draw_group(s, kind, book.kind_title(kind), rows, !wanted.is_empty(), mut v)
+        }
+        let binned = rows_of(s, "bin", wanted)
+        if !binned.is_empty() {
+            shown = true
+            draw_group(s, "bin", "Bin", binned, !wanted.is_empty(), mut v)
+        }
+        if !shown && s.phase == Phase.Open {
+            v.p(class: "note") { v =>
+                v.text(if wanted.is_empty() { "Nothing here yet." } else { "Nothing mentions “${s.search.trim()}”." })
+            }
+        }
+    }
+}
+
+priv fn matches(e: book.Entry, wanted: str) -> bool {
+    if wanted.is_empty() { return true }
+    std.text.lower(e.name).contains(wanted) || std.text.lower(e.aka).contains(wanted)
+        || std.text.lower(e.summary).contains(wanted) || std.text.lower(e.body).contains(wanted)
+}
+
+/// The entries of one kind that a search leaves, or those in the bin. Sessions come newest first,
+/// events and encounters in the order they were written, and the rest by name.
+priv fn rows_of(s: State, kind: str, wanted: str) -> Vec<u64> {
+    let rows: Vec<u64> = []
+    let all = s.campaign.entries
+    for i in 0..all.len() {
+        let here = if kind == "bin" { all[i].trashed } else { !all[i].trashed && all[i].kind == kind }
+        if here && matches(all[i], wanted) { rows.push(i) }
+    }
+    match kind {
+        "session" => rows.sort_by { (a: u64, b: u64) -> Ordering => all[b].session.cmp(all[a].session) },
+        "event" | "encounter" | "bin" => (),
+        _ => rows.sort_by { (a: u64, b: u64) -> Ordering => std.text.lower(all[a].name).cmp(std.text.lower(all[b].name)) },
+    }
+    rows
+}
+
+priv fn draw_group(s: State, kind: str, title: str, rows: Vec<u64>, searching: bool, mut v: web.View<Msg>) {
+    let open = searching || !s.folded.contains(kind)
+    v.div(key: kind) { v =>
+        v.button_with("fold", .Fold(kind.clone()), class: "group") { v =>
+            v.aria(.Expanded(open))
+            v.text(title)
+            v.span { v => v.text("${rows.len()}") }
+        }
+        if open {
+            for i in rows { draw_row(s, s.campaign.entries[i], mut v) }
+        }
+    }
+}
+
+priv fn draw_row(s: State, e: book.Entry, mut v: web.View<Msg>) {
+    let over = e.status == "dead" || e.status == "resolved"
+    let class = if e.id == s.current { if over { "item on gone" } else { "item on" } } else if over { "item gone" } else { "item" }
+    v.button_with(e.id, .Open(e.id.clone()), class: class) { v =>
+        v.text(e.name)
+        if !e.summary.is_empty() { v.small { v => v.text(e.summary) } }
+    }
+}
+
+// ── Writing ──────────────────────────────────────────────────────────────────
+
+priv fn draw_write(s: State, mut v: web.View<Msg>) {
+    match s.phase {
+        .Loading => draw_empty("Opening the notebook…", "", mut v),
+        .Broken => draw_empty("The notebook didn't open", s.trouble, mut v),
+        .Open => {
+            if s.open_at() is .Some(i) {
+                draw_editor(s.campaign.entries[i], mut v)
+            } else if s.is_empty() {
+                draw_welcome(mut v)
+            } else {
+                draw_empty("Pick something to work on", "Choose an entry from the notebook, or roll an encounter in the forge.", mut v)
+            }
+        },
+    }
+}
+
+priv fn draw_empty(title: str, text: str, mut v: web.View<Msg>) {
+    v.div(class: "empty scroll") { v =>
+        v.h2 { v => v.text(title) }
+        v.p { v => v.text(text) }
+    }
+}
+
+priv fn draw_welcome(mut v: web.View<Msg>) {
+    v.div(class: "empty scroll", key: "welcome") { v =>
+        v.h2 { v => v.text("An empty notebook") }
+        v.p { v => v.text("Start with what you know: a place the party has been, someone they met there, and a few lines about your last session. Names link themselves as you write.") }
+        v.div(class: "row") { v =>
+            v.button("own", "Add a place", .AskNew("place", ""), class: "btn gold")
+            v.button("sample", "Look around a sample campaign", .LookAround, class: "btn quiet")
+        }
+    }
+}
+
+priv fn upper_first(t: str) -> str {
+    if t.is_empty() { "" } else { "${std.text.upper(t[0..1])}${t[1..t.len()]}" }
+}
+
+/// Keyed by entry, so that the cursor, the scroll position and undo start afresh with each one.
+priv fn draw_editor(e: book.Entry, mut v: web.View<Msg>) {
+    let choices = book.statuses(e.kind)
+    v.div(key: e.id, id: "editor", class: "scroll") { v =>
+        v.div(class: "editor-top") { v =>
+            v.span(class: "kind") { v => v.text(book.kind_name(e.kind)) }
+            v.button("bin", if e.trashed { "Take out of the bin" } else { "Put in the bin" }, .Bin, class: "link")
+        }
+        v.field("f-name", "Name", e.name, class: "name", autocomplete: "off", attrs: [("maxlength", "200")]) { move t => .Edit(.Name, t) }
+        v.div(class: "fields") { v =>
+            if e.kind != "session" {
+                v.label { v =>
+                    v.text("Also called ")
+                    v.field("f-aka", "", e.aka, autocomplete: "off", placeholder: "Other names, with commas") { move t => .Edit(.Aka, t) }
+                }
+            }
+            if !choices.is_empty() {
+                v.label(class: "small") { v =>
+                    v.text("Status ")
+                    v.select(key: "f-status") { v =>
+                        v.on_change { move t => .Edit(.Status, t) }
+                        if !choices.contains(e.status) { v.option(e.status, "Not set", true) }
+                        for c in choices { v.option(c, upper_first(c), c == e.status) }
+                    }
+                }
+            }
+            v.label(class: "small") { v =>
+                v.text("Session ")
+                let n = if e.session == 0 { "" } else { "${e.session}" }
+                v.field("f-session", "", n, kind: .Number, inputmode: "numeric", attrs: [("min", "0"), ("max", "9999")]) { move t => .Edit(.Session, t) }
+            }
+        }
+        v.label { v =>
+            v.text("In one line ")
+            v.field("f-summary", "", e.summary, autocomplete: "off", attrs: [("id", "f-summary")]) { move t => .Edit(.Summary, t) }
+        }
+        v.label(class: "grow") { v =>
+            v.text("Notes ")
+            v.field("f-body", "", e.body, kind: .Area, attrs: [("spellcheck", "true")],
+                placeholder: "Write freely. When you use the name of anyone or anywhere in the notebook, the link makes itself.",
+            ) { move t => .Edit(.Body, t) }
+        }
+    }
+}
+
+// ── Dialogs ──────────────────────────────────────────────────────────────────
+
+priv fn draw_new(s: State, mut v: web.View<Msg>) {
+    v.el("dialog", key: box_key(.New), label: "New entry") { v =>
+        v.form("new", "", { move _f => .Create }) { v =>
+            v.h2 { v => v.text("New entry") }
+            v.label { v =>
+                v.text("What is it? ")
+                v.select(key: "new-kind") { v =>
+                    v.on_change { move t => .NewKind(t) }
+                    for k in book.KINDS { v.option(k, book.kind_name(k), k == s.new_kind) }
+                }
+            }
+            v.label { v =>
+                v.text("Name ")
+                v.field("new-name", "", s.new_name, autocomplete: "off", attrs: [("id", "new-name"), ("maxlength", "200")]) { move t => .NewName(t) }
+            }
+            draw_problem(s.new_note, mut v)
+            draw_ends("Add it", .New, mut v)
+        }
+    }
+}
+
+priv fn draw_about(s: State, mut v: web.View<Msg>) {
+    v.el("dialog", key: box_key(.About), label: "The campaign") { v =>
+        v.form("about", "", { move _f => .SaveAbout }) { v =>
+            v.h2 { v => v.text("The campaign") }
+            v.label { v =>
+                v.text("Name ")
+                v.field("a-name", "", s.about.name, autocomplete: "off") { move t => .About(.Name, t) }
+            }
+            v.label { v =>
+                v.text("The party ")
+                v.field("a-party", "", s.about.party, kind: .Area, placeholder: "Who they are, and their level", attrs: [("rows", "3")]) { move t => .About(.Party, t) }
+            }
+            v.label { v =>
+                v.text("Tone ")
+                v.field("a-tone", "", s.about.tone, autocomplete: "off", placeholder: "Grim but funny") { move t => .About(.Tone, t) }
+            }
+            v.p(class: "note") { v => v.text("The party and tone are only used in what you send to Claude.") }
+            draw_problem(s.about_note, mut v)
+            draw_ends("Save", .About, mut v)
+        }
+    }
+}
+
+priv fn draw_files(s: State, mut v: web.View<Msg>) {
+    v.el("dialog", key: box_key(.Files), label: "Files") { v =>
+        v.h2 { v => v.text("Files") }
+        v.p { v =>
+            v.text("Your campaign is one readable file, ")
+            v.code { v => v.text("data/campaign.json") }
+            v.text(". A copy is kept for each day you make changes.")
+        }
+        v.div(class: "stack") { v =>
+            v.link("/api/export.md", class: "btn") { v =>
+                v.attr("download", "")
+                v.text("Download to read (.md)")
+            }
+            v.link("/api/export.json", class: "btn") { v =>
+                v.attr("download", "")
+                v.text("Download a full copy (.json)")
+            }
+            v.label(class: "btn file") { v =>
+                v.text("Replace this campaign from a copy")
+                v.el("input", id: PICKER) { v =>
+                    v.attr("type", "file")
+                    v.attr("accept", ".json,application/json")
+                    v.on(web.CHANGE) { _ => .Some(.PickFile) }
+                }
+            }
+        }
+        draw_problem(s.files_note, mut v)
+        v.div(class: "row") { v => v.button("close", "Close", .Close(.Files), class: "btn quiet") }
+    }
+}
+
+priv fn draw_problem(text: str, mut v: web.View<Msg>) {
+    v.p(class: "note bad", role: "alert") { v => v.text(text) }
+}
+
+priv fn draw_ends(label: str, b: Box, mut v: web.View<Msg>) {
+    v.div(class: "row") { v =>
+        v.submit(label, class: "btn gold")
+        v.button("cancel", "Cancel", .Close(b), class: "btn quiet")
+    }
+}

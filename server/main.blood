@@ -11,7 +11,7 @@ pub fn main() -> u8 {
             } catch { _ => 1u8 }
         }
         try {
-            if !std.sys.Fs.exists("web/index.html")? {
+            if !std.sys.Fs.exists("web/page.wasm")? {
                 std.sys.Stdio.eprintln("Lorebook can't find its web folder. Start it from the folder it came in.")
                 return 1
             }

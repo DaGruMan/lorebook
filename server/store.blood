@@ -12,24 +12,24 @@ pub struct Unreadable {
     pub reason: str,
 }
 
-pub fn load() -> Campaign needs { std.sys.Fs } fails { std.sys.IoError, Unreadable } {
-    if !std.sys.Fs.exists(FILE)? { return Campaign {} }
+pub fn load() -> book.Campaign needs { std.sys.Fs } fails { std.sys.IoError, Unreadable } {
+    if !std.sys.Fs.exists(FILE)? { return book.Campaign {} }
     let text = std.sys.Fs.read_text(FILE) catch {
         std.Malformed { .. } => fail Unreadable { reason: "$FILE is not plain text any more." },
         _ => ?
     }
-    let c = std.json.decode<Campaign>(text) catch {
+    let c = std.json.decode<book.Campaign>(text) catch {
         bad => fail Unreadable { reason: "$FILE is damaged: ${bad.format_in(text)}." },
     }
     c.check() catch {
-        Refusal.Invalid(why) => fail Unreadable { reason: "$FILE can't be used. $why" },
+        book.Refusal.Invalid(why) => fail Unreadable { reason: "$FILE can't be used. $why" },
         _ => fail Unreadable { reason: "$FILE can't be used." },
     }
     c
 }
 
 /// Saves `c`. The first save of each day first copies yesterday's file to the backups folder.
-pub fn save(c: Campaign) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+pub fn save(c: book.Campaign) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     back_up("campaign-${today()}.json", false)?
     let text = std.json.format_pretty(std.json.encode(c)) catch { _ => std.json.encode(c) }
     std.sys.write_text(FILE, text)?

@@ -1,4 +1,4 @@
-namespace lorebook
+namespace book
 
 fn entry(kind: str, name: str, body: str) -> Entry {
     Entry { kind: kind.clone(), name: name.clone(), body: body.clone() }
@@ -54,7 +54,7 @@ test "the longest name wins and parts of words don't count" {
 }
 
 test "curly quotes and accents" {
-    assert words_of("Élodie’s “Keep”—gone…") == ["élodie", "s", "keep", "gone"]
+    assert mentions.words_of("Élodie’s “Keep”—gone…") == ["élodie", "s", "keep", "gone"]
 }
 
 test "a stale save is refused and nothing changes" {
