@@ -82,7 +82,7 @@ measurements of one piece written in both.
 Each is a package of its own. Add one to a `package.blood` with the commit you want:
 
 ```blood
-Dep { name: "mentions", source: .Git { url: "https://github.com/edgrussing/lorebook.git", rev: "<commit>", path: "libs/mentions" } }
+Dep { name: "mentions", source: .Git { url: "https://github.com/DaGruMan/lorebook.git", rev: "<commit>", path: "libs/mentions" } }
 ```
 
 ```blood
