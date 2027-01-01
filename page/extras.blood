@@ -73,6 +73,8 @@ pub fn draw_clock(e: book.Entry, mut v: web.View<Msg>) {
 
 pub fn draw_details(e: book.Entry, mut v: web.View<Msg>) {
     for d in book.details_of(e.kind) {
+        // A stat block has a place of its own. See [[draw_stats]].
+        if d.key == "stats" { continue }
         let box = "detail-${d.key}"
         let key = "f-${d.key}"
         v.label(key: box) { v =>

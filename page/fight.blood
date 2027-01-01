@@ -1,0 +1,299 @@
+/// Stat blocks, fights that fit the party, and loot by the rules.
+namespace page
+
+pub fn draw_credit(mut v: web.View<Msg>) {
+    v.details(key: "credit", class: "credit") { v =>
+        v.summary { v => v.text("Where the creatures and items come from") }
+        v.p(class: "note") { v => v.text(RULES_CREDIT) }
+    }
+}
+
+/// Gets the rules, which are only fetched once somebody wants them.
+priv fn draw_wait(s: State, text: str, mut v: web.View<Msg>) {
+    v.button("need-rules", if s.rules_asked { "Opening the rules…" } else { text }, .NeedRules, class: "btn wide", disabled: s.rules_asked)
+    draw_problem(s.rules_note, mut v)
+}
+
+// ── A stat block ─────────────────────────────────────────────────────────────
+
+priv fn said_line(title: str, text: str, mut v: web.View<Msg>) {
+    if text.is_empty() { return }
+    v.p(key: title) { v =>
+        v.el("b") { v => v.text(title) }
+        v.text(" $text")
+    }
+}
+
+priv fn with_note(text: str, note: str) -> str { if note.is_empty() { text.clone() } else { "$text ($note)" } }
+
+pub fn draw_creature(x: tabletop.Creature, mut v: web.View<Msg>) {
+    v.div(key: "stat-block", class: "stats") { v =>
+        v.h3 { v => v.text(x.name) }
+        v.p(class: "note") { v => v.text("${x.size} ${with_note(x.kind, x.tags)}, ${x.alignment}") }
+        v.dl(class: "strip") { v =>
+            fact("Armor class", with_note("${x.ac}", x.ac_note), mut v)
+            fact("Hit points", with_note("${x.hp}", x.hp_dice), mut v)
+            fact("Initiative", tabletop.signed(x.initiative), mut v)
+            fact("Speed", x.speed, mut v)
+            fact("Challenge", "${x.cr.text()}, ${x.xp} XP", mut v)
+        }
+        v.ul(class: "scores") { v =>
+            for a in tabletop.ABILITIES {
+                v.li(key: a.short()) { v =>
+                    v.span { v => v.text(a.short()) }
+                    v.el("b") { v => v.text("${x.scores.of(a)}") }
+                    v.small { v => v.text(tabletop.signed(tabletop.modifier(x.scores.of(a)))) }
+                    v.small { v => v.text("Save ${tabletop.signed(x.save(a))}") }
+                }
+            }
+        }
+        said_line("Skills", x.skills, mut v)
+        said_line("Vulnerabilities", x.vulnerabilities, mut v)
+        said_line("Resistances", x.resistances, mut v)
+        said_line("Immunities", x.immunities, mut v)
+        said_line("Gear", x.gear, mut v)
+        said_line("Senses", x.senses, mut v)
+        said_line("Languages", x.languages, mut v)
+        for p in x.parts {
+            v.div(key: p.title) { v =>
+                v.h4 { v => v.text(p.title) }
+                if !p.intro.is_empty() { v.p { v => v.text(p.intro) } }
+                for d in p.deeds { prose(d.name, d.text, mut v) }
+            }
+        }
+    }
+}
+
+/// Ways to narrow the creatures down: by challenge rating, kind and name.
+priv fn draw_hunt(s: State, mine: bool, mut v: web.View<Msg>) {
+    v.div(key: "hunt", class: "fields") { v =>
+        v.label { v =>
+            v.text("CR from ")
+            v.select(key: "cr-low") { v =>
+                v.on_change { move t => .CrLow(t) }
+                draw_ratings(s.hunt.low, mut v)
+            }
+        }
+        v.label { v =>
+            v.text("CR to ")
+            v.select(key: "cr-high") { v =>
+                v.on_change { move t => .CrHigh(t) }
+                draw_ratings(s.hunt.high, mut v)
+            }
+        }
+        v.label { v =>
+            v.text("What kind ")
+            v.select(key: "beast-sort") { v =>
+                v.on_change { move t => .BeastSort(t) }
+                v.option("", "Anything", s.hunt.sort.is_empty())
+                if mine { v.option("mine", "My own monsters", s.hunt.sort == "mine") }
+                for k in SORTS { v.option(k, k, k == s.hunt.sort) }
+            }
+        }
+        v.label { v =>
+            v.text("Name ")
+            v.field("beast-search", "", s.hunt.text, kind: .Search, autocomplete: "off", placeholder: "Ghoul") { move t => .BeastSearch(t) }
+        }
+    }
+}
+
+priv fn draw_ratings(at: tabletop.Cr, mut v: web.View<Msg>) {
+    for n in [0u64, 1, 2, 4] { draw_rating(tabletop.Cr { eighths: n }, at, mut v) }
+    for n in 1..31u64 { draw_rating(.of(n), at, mut v) }
+}
+
+priv fn draw_rating(c: tabletop.Cr, at: tabletop.Cr, mut v: web.View<Msg>) { v.option(c.text(), c.text(), c == at) }
+
+/// The creatures that fit. Each can be looked at, and `verb` says what choosing one does.
+priv fn draw_beasts(s: State, rules: book.Rules, mine: Vec<book.Foe>, verb: str, choose: str -> Msg, mut v: web.View<Msg>) {
+    let all = s.hunt.find(rules, mine)
+    v.p(key: "how-many", class: "note", role: "status") { v => v.text(if all.is_empty() { "No creature fits that." } else { counted(all.len(), "creature", "creatures") }) }
+    v.ul(key: "beasts", class: "beasts") { v =>
+        for i in 0..std.num.min(all.len(), s.beasts_shown) {
+            let f = all[i]
+            let open = s.beast_open == f.name
+            v.li(key: f.name) { v =>
+                v.button_with("look", .ShowBeast(if open { "" } else { f.name.clone() }), class: "ref") { v =>
+                    v.aria(.Expanded(open))
+                    v.text(f.name)
+                    v.small { v => v.text("CR ${f.cr.text()}, ${f.cr.xp()} XP${if f.id.is_empty() { "" } else { ", yours" }}") }
+                }
+                let which = "$verb ${f.name}"
+                v.button("choose", verb, choose(f.name), class: "btn", label: which)
+                if open { if s.creature_of(f) is .Some(x) { draw_creature(x, mut v) } }
+            }
+        }
+    }
+    if all.len() > s.beasts_shown { v.button("more-beasts", "Show more", .MoreBeasts, class: "btn quiet") }
+    draw_credit(mut v)
+}
+
+/// The stat block of a creature from the list: the campaign's own, or the rules'.
+priv fn State.creature_of(s: State, f: book.Foe) -> Option<tabletop.Creature> {
+    if s.campaign.index_of(f.id) is .Some(i) { return s.campaign.entries[i].creature() }
+    let .Some(r) = s.rules else { return .None }
+    for b in r.beasts { if b.name == f.name { return beast_of(b) } }
+    .None
+}
+
+priv fn beast_of(b: book.Beast) -> Option<tabletop.Creature> {
+    try { Option.Some(tabletop.read_creature(b.text)?) } catch { tabletop.NotACreature { .. } => .None }
+}
+
+// ── On a monster's page ──────────────────────────────────────────────────────
+
+pub fn draw_stats(s: State, e: book.Entry, mut v: web.View<Msg>) {
+    let text = e.detail("stats")
+    v.section(key: "stats", label: "Stat block", class: "sheet") { v =>
+        v.div(class: "home-head") { v => v.h3 { v => v.text("Stat block") } }
+        let known = e.creature()
+        if known is .Some(x) { draw_creature(x, mut v) }
+        if known is .None && !text.trim().is_empty() { v.p(class: "note") { v => v.text("This can't be read as a stat block. It needs a name on the first line, and lines that start with AC and HP.") } }
+        v.details(key: "stats-text") { v =>
+            v.summary { v => v.text(if text.trim().is_empty() { "Paste one" } else { "Change it" }) }
+            v.field("f-stats", "Stat block", text, kind: .Area, attrs: [("rows", "10")], placeholder: "Salt Ghast\nMedium Undead, Chaotic Evil\nAC 13\nHP 36 (8d8)\nSpeed 30 ft.\n\nActions\nClaw. Melee Attack Roll: +5…") { move t => .Detail("stats", t) }
+        }
+        v.details(key: "stats-find") { v =>
+            v.summary { v => v.text("Start from a creature in the free rules") }
+            match s.rules {
+                .Some(r) => { draw_hunt(s, false, mut v); draw_beasts(s, r, [], "Use", { name => .UseBeast(name.clone()) }, mut v) },
+                .None => draw_wait(s, "Open the list of creatures", mut v),
+            }
+        }
+    }
+}
+
+// ── On an encounter's page ────────────────────────────────────────────────────
+
+/// The stat blocks of the monsters a kept encounter names, to run it from.
+pub fn draw_cast(s: State, e: book.Entry, mut v: web.View<Msg>) {
+    let names = book.foes_named(e.body)
+    if names.is_empty() { return }
+    v.section(key: "cast", label: "Monsters", class: "sheet") { v =>
+        v.h3 { v => v.text("Monsters") }
+        let missing = false
+        for name in names {
+            let own = s.campaign.beasts().find({ f => f.name == name })
+            let foe = own ?? book.Foe { name: name.clone(), cr: tabletop.Cr {} }
+            let .Some(x) = s.creature_of(foe) else { missing = true; continue }
+            v.details(key: name) { v =>
+                v.summary { v => v.text("$name, AC ${x.ac}, ${x.hp} HP") }
+                draw_creature(x, mut v)
+            }
+        }
+        if missing {
+            if s.rules is .None { draw_wait(s, "Show their stat blocks", mut v) } else { v.p(class: "note") { v => v.text("Some of them have no stat block. Give them one on a monster's page of the same name.") } }
+        }
+        if s.rules is .Some(_) { draw_credit(mut v) }
+    }
+}
+
+// ── A fight ──────────────────────────────────────────────────────────────────
+
+/// The party's levels: what somebody typed, or else what their sheets say.
+pub fn State.party_levels(s: State) -> Vec<u64> {
+    if s.levels is .Some(t) { book.levels_in(t) } else { s.campaign.levels() }
+}
+
+priv const HARD: Vec<(tabletop.Difficulty, str, str)> = [(.Low, "low", "Low"), (.Moderate, "moderate", "Moderate"), (.High, "high", "High")]
+
+pub fn hard_of(key: str) -> tabletop.Difficulty {
+    match key { "low" => .Low, "high" => .High, _ => .Moderate }
+}
+
+/// An encounter built from monsters: who is in it, and how hard that is for the party.
+pub fn draw_fight(s: State, mut v: web.View<Msg>) {
+    v.div(key: "fight", class: "by-rules first") { v =>
+        v.p(class: "note") { v => v.text("Pick monsters by challenge rating and see how hard the fight is for your party, or have Lorebook choose.") }
+        let .Some(r) = s.rules else { draw_wait(s, "Open the monsters", mut v); return }
+        let levels = s.party_levels()
+        v.div(class: "fields") { v =>
+            v.label { v =>
+                v.text("Levels of the party ")
+                let shown = if s.levels is .Some(t) { t.clone() } else { book.levels_text(levels) }
+                v.field("levels", "", shown, autocomplete: "off", inputmode: "numeric", placeholder: "4, 4, 5") { move t => .Levels(t) }
+            }
+        }
+        if levels.is_empty() { v.p(class: "note") { v => v.text("Type a level for each character. Lorebook fills them in by itself once the characters have sheets.") } }
+        draw_foes(s, levels, mut v)
+        v.h3 { v => v.text("Add monsters") }
+        draw_hunt(s, true, mut v)
+        v.div(class: "suggest") { v =>
+            v.label { v =>
+                v.text("How hard ")
+                v.select(key: "hard") { v =>
+                    v.on_change { move t => .Hard(t) }
+                    for h in HARD { v.option(h.1, h.2, h.0 == s.hard) }
+                }
+            }
+            v.button("suggest", if s.foes.is_empty() { "Choose for me" } else { "Choose others for me" }, .Suggest, class: "btn", disabled: levels.is_empty())
+        }
+        draw_beasts(s, r, s.campaign.beasts(), "Add", { name => .AddFoe(name.clone()) }, mut v)
+    }
+}
+
+priv const SORTS: Vec<str> = ["Aberration", "Beast", "Celestial", "Construct", "Dragon", "Elemental", "Fey", "Fiend", "Giant", "Humanoid", "Monstrosity", "Ooze", "Plant", "Undead"]
+
+priv fn draw_foes(s: State, levels: Vec<u64>, mut v: web.View<Msg>) {
+    if s.foes.is_empty() { v.p(key: "nobody", class: "note") { v => v.text("No monsters yet.") }; return }
+    let m = book.measure_foes(levels, s.foes)
+    v.div(key: "foes", class: "foes") { v =>
+        v.ul { v =>
+            for i in 0..s.foes.len() {
+                let f = s.foes[i]
+                let key = "foe-${f.name}"
+                let more = "One more ${f.name}"
+                let less = "One fewer ${f.name}"
+                v.li(key: key) { v =>
+                    v.span { v => v.text(f.line()) }
+                    v.button("less", "−", .Foes(i, false), class: "btn", label: less)
+                    v.button("more", "+", .Foes(i, true), class: "btn", label: more)
+                }
+            }
+        }
+        v.p(role: "status") { v =>
+            v.el("b") { v => v.text(if levels.is_empty() { "${m.xp} XP" } else { "${book.difficulty_word(m)} difficulty" }) }
+            if !levels.is_empty() { v.text(", ${m.xp} XP. A moderate fight for them is up to ${tabletop.budget(levels, .Moderate)}, and a high one up to ${tabletop.budget(levels, .High)}.") }
+        }
+        for w in m.warnings { v.p(key: w, class: "note") { v => v.text(w) } }
+        v.button("keep-fight", "Keep this encounter in the notebook", .KeepFight, class: "btn gold wide")
+        if s.encounter is .Some(enc) { v.button("to-encounter", "Put it in “${enc.title}” instead", .Make(.Encounter), class: "btn quiet wide") }
+    }
+}
+
+// ── Loot ─────────────────────────────────────────────────────────────────────
+
+pub fn draw_loot(s: State, mut v: web.View<Msg>) {
+    v.section(key: "loot", label: "Coins and magic items", class: "by-rules") { v =>
+        v.h3 { v => v.text("Coins and magic items") }
+        if s.rules is .None {
+            v.p(class: "note") { v => v.text("What a creature carries, or what fills its lair, by how dangerous it is.") }
+            draw_wait(s, "Roll for loot", mut v)
+            return
+        }
+        v.div(class: "fields") { v =>
+            v.label { v =>
+                v.text("What was found ")
+                v.select(key: "hoard") { v =>
+                    v.on_change { move t => .Hoard(t == "hoard") }
+                    v.option("hoard", "A whole hoard", s.hoard)
+                    v.option("pocket", "What one creature carries", !s.hoard)
+                }
+            }
+            v.label { v =>
+                v.text("Its owner's challenge rating ")
+                v.select(key: "owner") { v =>
+                    v.on_change { move t => .Owner(std.num.parse_u64(t) ?? 1) }
+                    for n in 0..31u64 { v.option("$n", "$n", n == s.owner) }
+                }
+            }
+        }
+        v.button("roll-loot", if s.loot is .Some(_) { "Roll again" } else { "Roll for loot" }, .RollLoot, class: "btn wide")
+        if s.loot is .Some(t) {
+            v.ul(key: "loot-list", class: "things") { v => for x in book.loot_lines(t) { v.li(key: x) { v => v.text(x) } } }
+            v.p(class: "note") { v => v.text("Worth ${t.gold()} gp, without the magic items.") }
+            v.button("keep-loot", "Keep it in the notebook", .KeepLoot, class: "btn gold wide")
+            draw_credit(mut v)
+        }
+    }
+}

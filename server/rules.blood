@@ -1,0 +1,8 @@
+/// The free rules as the page wants them.
+namespace lorebook
+
+pub fn rules() -> book.Rules {
+    let out = book.Rules { prizes: srd.items() }
+    for x in srd.creatures() { out.beasts.push(book.Beast { name: x.name.clone(), kind: x.kind.clone(), cr: x.cr, text: x.to_text() }) }
+    out
+}

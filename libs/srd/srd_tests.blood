@@ -1,0 +1,57 @@
+namespace srd
+
+test "every stat block is read whole, and written back word for word" {
+    let all = names()
+    assert all.len() == 330
+    let n: u64 = 0
+    each() { c =>
+        let x = read(c)
+        assert x is .Some(_)
+        if x is .Some(k) {
+            if k.to_text() != "$c\n" { dbg(k.to_text()) }
+            assert k.to_text() == "$c\n"
+            assert !k.parts.is_empty() && !k.size.is_empty() && !k.kind.is_empty()
+            for p in k.parts { assert !p.deeds.is_empty() }
+            // The experience is the one its rating gives, except that a harmless creature gives none.
+            assert k.xp == k.cr.xp() || (k.xp == 0 && k.cr.eighths == 0)
+            n += 1
+        }
+    }
+    assert n == 330
+}
+
+test "a creature is found by name" {
+    let .Some(g) = creature(" goblin warrior") else { assert false; return }
+    assert g.size == "Small" && g.kind == "Fey" && g.tags == "Goblinoid" && g.alignment == "Chaotic Neutral"
+    assert g.ac == 15 && g.hp == 10 && g.hp_dice == "3d6" && g.initiative == 2 && g.cr.text() == "1/4" && g.xp == 50
+    assert g.scores.dex == 15 && g.save(.Dex) == 2 && g.skills == "Stealth +6"
+    let .Some(acts) = g.part("Actions") else { assert false; return }
+    assert acts.deeds.len() == 2 && acts.deeds[0].name == "Scimitar"
+    assert creature("Beholder") is .None
+    let .Some(l) = creature("Lich") else { assert false; return }
+    assert l.xp == 33_000 && l.xp_lair == 41_000 && l.save(.Wis) == 9 && l.save(.Str) == 0
+}
+
+test "the magic items" {
+    let all = items()
+    assert all.len() == 308
+    let seen: Set<str> = Set.new<str>()
+    for i in all { assert seen.insert(i.name.clone()) }
+    let rare = all.filter { i => i.name == "Bag of Holding" && i.rarity == .Uncommon && i.worth() == 400 }
+    assert rare.len() == 1
+    let potion = all.filter { i => i.name == "Potion of Healing" && i.worth() == 50 }
+    assert potion.len() == 1
+}
+
+test "a fight and a hoard from the real lists" {
+    let from = listings()
+    let ratings: Vec<tabletop.Cr> = []
+    for l in from { ratings.push(l.cr) }
+    let rng = std.rand.seeded(5)
+    let packs = tabletop.suggest(mut rng, [3, 3, 3, 4], .Moderate, ratings)
+    assert !packs.is_empty()
+    let prizes = items()
+    let found: u64 = 0
+    for _i in 0..50 { found += tabletop.hoard(mut rng, tabletop.Cr.of(12), prizes).items.len() }
+    assert found > 30
+}

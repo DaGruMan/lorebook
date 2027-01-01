@@ -11,6 +11,10 @@ by reading the text, and rolls encounters, items and plots out of them. Initiati
 - **Character sheets** for fifth edition: import the PDF that D&D Beyond exports, or fill one in by hand. Your browser reads
   the PDF, and shows what it found before anything is saved. Every part can be edited, and hit points, spell slots and rests
   have buttons. A newer PDF lists what changes, and leaves the character's notes alone.
+- **Encounters** are built from monsters: choose them by challenge rating, kind or name from the 330 free ones of the SRD 5.2.1
+  and your own, or let Lorebook choose. It says how hard the fight is for your party, whose levels come from their sheets.
+  A kept encounter has the stat blocks on its page. A monster of yours can have a stat block too: paste one, or start from
+  a free one.
 - **Items** know who has them and who had them before. **Secrets** keep what is true, what the party knows and where they
   could find out. **Quests** have a giver, a reward and an end. There are pages for gods, monsters and house rules too.
 - **Relationships** say who loves, hates or owes whom, and how each faction feels about the party, in words and as a web.
@@ -22,7 +26,7 @@ by reading the text, and rolls encounters, items and plots out of them. Initiati
   play, one line there adds to the latest session.
 - **Handouts** are letters and pictures for the players. Show one on the screen with nothing else around it, or save it as a
   file to send. Players have no login of their own.
-- **Generate** rolls encounters, people, maps, items, treasure, taverns, rumors and villain plots. People come with a look, a wish, a secret and a tie to something already in
+- **Generate** rolls scenes, people, maps, items, treasure, loot by the rules, taverns, rumors and villain plots. People come with a look, a wish, a secret and a tie to something already in
   your notes. Maps are of a dungeon, a town or a region, and come with what is in each room or town. Keep what you like.
 - **Random tables** of your own roll from the same page. Number the lines to make some likelier, and put the name of
   another table in {braces} to roll on that one too.
@@ -81,6 +85,7 @@ Everything is Blood, including the page, which runs in the browser as WebAssembl
 | `libs/pdfform` | Library: the filled-in boxes of a PDF form, with where each one is on the page |
 | `libs/beyond` | Library: a D&D Beyond character PDF as a `tabletop` sheet |
 | `libs/tabletop` | Library: fifth edition rules for sheets, stat blocks and encounters. A copy from [blood-libraries](https://github.com/DaGruMan/blood-libraries) |
+| `libs/srd` | Library: the SRD's creatures and magic items, under CC BY 4.0. A copy from blood-libraries too |
 | `libs/drafts` | Library: saves while someone types, one save at a time, and tries again after a failure |
 | `deploy/` | Running it on a server: the locked-down service, the web server in front, and removing it again |
 | `web/` | Styles, fonts and the sample campaign |
@@ -122,4 +127,4 @@ System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, avail
 SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at
 https://creativecommons.org/licenses/by/4.0/legalcode.
 
-The code is MIT, see `LICENSE`. The fonts, Spectral and Cormorant Garamond, have their own license in `web/fonts/LICENSE.txt`.
+The code is MIT, see `LICENSE`. The creatures and item names in `libs/srd` are not: they stay under CC BY 4.0. The fonts, Spectral and Cormorant Garamond, have their own license in `web/fonts/LICENSE.txt`.

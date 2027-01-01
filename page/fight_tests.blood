@@ -1,0 +1,87 @@
+namespace page
+
+priv const GHAST: str = "Salt Ghast\nMedium Undead, Chaotic Evil\nAC 13\nHP 36 (8d8)\nSpeed 30 ft.\nCR 2 (XP 450; PB +2)\n\nActions\nClaw. It claws."
+
+priv fn hunters() -> book.Shelf {
+    let all = sample()
+    all.entries.push(book.Entry { id: "e7", kind: "character", name: "Wren", status: "active", plays: ["c1"], sheet: .Some(tabletop.Sheet { classes: [tabletop.Class { name: "Cleric", level: 4 }] }), rev: 1 })
+    all.entries.push(book.Entry { id: "e8", kind: "monster", name: "The Tall One", campaign: "c1", rev: 1 })
+    all.next_id = 9
+    all
+}
+
+priv fn bring_rules(mut t: web.TestApp<State, Msg>) {
+    t.send(.NeedRules)
+    let sent = only(t)
+    assert sent.1.url == "/rules.json"
+    t.reply_json(sent.0, 200, book.Rules { beasts: [book.Beast { name: "Salt Ghast", kind: "Undead", cr: .of(2), text: GHAST.clone() }] })
+}
+
+test "the rules are asked for once, and can be asked for again after a failure" {
+    let t = opened(hunters())?
+    t.send(.Go(.Tools(.Forge)))
+    assert t.pending_fetches().is_empty()
+    t.send(.BuildFight)
+    assert t.state().making == Making.Fight
+    t.send(.NeedRules)
+    t.reply_error(only(t).0, web.NetError.Offline)
+    assert !t.state().rules_note.is_empty() && !t.state().rules_asked
+    bring_rules(mut t)
+    t.send(.NeedRules)
+    assert t.pending_fetches().is_empty()
+}
+
+test "a fight is put together by hand and kept" {
+    let t = opened(hunters())?
+    t.send(.Go(.Tools(.Forge)))
+    bring_rules(mut t)
+    t.send(.Make(.Fight))
+    t.send(.CrHigh("1"))
+    assert t.render_html().contains("No creature fits that.")
+    t.send(.CrHigh("2"))
+    assert t.render_html().contains("1 creature")
+    assert t.state().party_levels() == [4]
+    t.send(.AddFoe("Salt Ghast"))
+    t.send(.AddFoe("Salt Ghast"))
+    t.send(.Foes(0, false))
+    assert t.state().foes[0].count == 1
+    // 450 is over the 375 of a moderate fight for one character of level 4, and under 500.
+    assert t.render_html().contains("High difficulty")
+    t.send(.Levels("4, 4"))
+    assert t.render_html().contains("Low difficulty")
+    t.send(.KeepFight)
+    let sent = only(t)
+    let e = std.json.decode<book.Entry>(body_of(sent.1))?
+    assert e.kind == "encounter" && e.campaign == "c1" && e.body.contains("1 × Salt Ghast (CR 2)")
+    t.reply_json(sent.0, 200, book.Entry { id: "e9", rev: 1, ..e.clone() })
+    assert t.state().foes.is_empty() && t.state().current == "e9"
+    assert t.render_html().contains("It claws.")
+}
+
+test "a monster takes a stat block, and then it can be fought" {
+    let t = opened(hunters())?
+    bring_rules(mut t)
+    t.send(.Open("e8"))
+    t.send(.BeastSearch("undead"))
+    assert t.render_html().contains("Salt Ghast")
+    t.send(.UseBeast("Salt Ghast"))
+    assert t.render_html().contains("It claws.")
+    assert t.state().campaign.beasts().len() == 1
+    t.send(.BeastSort("mine"))
+    t.send(.Levels("4, 4, 4"))
+    t.send(.Suggest)
+    assert t.state().foes[0].name == "The Tall One" && t.state().foes[0].id == "e8"
+}
+
+test "loot is rolled and kept" {
+    let t = opened(hunters())?
+    bring_rules(mut t)
+    t.send(.Go(.Tools(.Forge)))
+    t.send(.Make(.Treasure))
+    t.send(.Owner(5))
+    t.send(.RollLoot)
+    assert t.render_html().contains("Worth ")
+    t.send(.KeepLoot)
+    let e = std.json.decode<book.Entry>(body_of(only(t).1))?
+    assert e.kind == "item" && e.name == "A hoard" && !e.body.is_empty()
+}
