@@ -1,0 +1,168 @@
+/// The right-hand column: links, the encounter forge, and questions for Claude.
+namespace page
+
+priv fn find(s: State, id: str) -> Option<view book.Entry> from { s } {
+    let .Some(i) = s.campaign.index_of(id) else { return .None }
+    .Some(s.campaign.entries[i])
+}
+
+priv fn draw_ref(e: book.Entry, detail: str, mut v: web.View<Msg>) {
+    v.button_with(e.id, .Open(e.id.clone()), class: "ref") { v =>
+        v.text(e.name)
+        v.small { v => v.text(if detail.is_empty() { book.kind_name(e.kind) } else { "${book.kind_name(e.kind)}. $detail" }) }
+    }
+}
+
+priv fn times(n: u64) -> str {
+    if n > 1 { "named $n times" } else { "" }
+}
+
+pub fn draw_links(s: State, mut v: web.View<Msg>) {
+    v.div(key: "links", id: "pane-links", class: "pane scroll") { v =>
+        let .Some(at) = s.open_at() else {
+            v.p(class: "note") { v => v.text("Open an entry to see what it's tied to.") }
+            return
+        }
+        let e = s.campaign.entries[at]
+        v.h3 { v => v.text("Mentioned in") }
+        v.div(key: "back") { v =>
+            let any = false
+            for l in s.links {
+                if l.to != e.id { continue }
+                let .Some(from) = find(s, l.source) else { continue }
+                any = true
+                let when = from.session > 0 && from.kind != "session"
+                draw_ref(from, if when { "Session ${from.session}" } else { times(l.count) }, mut v)
+            }
+            if !any { v.p(class: "note") { v => v.text("Nothing else names ${e.name} yet.") } }
+        }
+        v.h3 { v => v.text("Mentions") }
+        v.div(key: "out") { v =>
+            let any = false
+            for l in s.links {
+                if l.source != e.id { continue }
+                let .Some(to) = find(s, l.to) else { continue }
+                any = true
+                draw_ref(to, times(l.count), mut v)
+            }
+            if !any { v.p(class: "note") { v => v.text("These notes don't name anything else in the notebook yet.") } }
+        }
+        if !s.strangers.is_empty() {
+            v.h3 { v => v.text("Not in the notebook yet") }
+            v.div(key: "strangers") { v =>
+                for name in s.strangers {
+                    v.button_with(name, .AskNew("npc", name.clone()), class: "ref") { v =>
+                        v.text(name)
+                        v.small { v => v.text("Add an entry") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── The forge ────────────────────────────────────────────────────────────────
+
+pub fn draw_forge(s: State, mut v: web.View<Msg>) {
+    v.div(key: "forge", id: "pane-forge", class: "pane scroll") { v =>
+        v.div(class: "fields") { v =>
+            v.label { v =>
+                v.text("Where ")
+                v.select(key: "forge-place") { v =>
+                    v.on_change { move t => .Place(t) }
+                    v.option("", "Anywhere", s.place.is_empty())
+                    for e in s.campaign.entries {
+                        if !e.trashed && e.kind == "place" { v.option(e.id, e.name, e.id == s.place) }
+                    }
+                }
+            }
+            v.label { v =>
+                v.text("What kind ")
+                v.select(key: "forge-mood") { v =>
+                    v.on_change { move t => .Mood(t) }
+                    for m in [("any", "Surprise me"), ("fight", "A fight"), ("talk", "A conversation"), ("explore", "Exploring"), ("mystery", "A mystery")] {
+                        v.option(m.0, m.1, m.0 == s.mood)
+                    }
+                }
+            }
+        }
+        v.button("roll", if s.encounter is .Some(_) { "Roll again" } else { "Roll an encounter" }, .Roll, class: "btn gold wide")
+        if s.encounter is .Some(enc) {
+            v.ol(class: "parts") { v =>
+                for p in enc.parts { draw_part(s, p, mut v) }
+            }
+            v.label { v =>
+                v.text("Anything to add? ")
+                v.field("forge-extra", "", s.extra, autocomplete: "off", placeholder: "Make it short, they only have an hour") { move t => .Extra(t) }
+            }
+            v.div(class: "row") { v =>
+                draw_claude(s, "forge-claude", "Write it up with Claude", .WriteStory, "btn", mut v)
+                v.button("forge-copy", "Copy prompt", .CopyStory, class: "btn quiet")
+            }
+            if s.story is .Some(text) {
+                v.label(key: "story-box") { v =>
+                    v.text("The write-up ")
+                    v.field("story", "", text, kind: .Area, class: "story") { move t => .Story(t) }
+                }
+            }
+            v.button("forge-keep", "Keep it in the notebook", .KeepStory, class: "btn gold wide")
+        }
+        draw_note("forge-note", s.forge_note, mut v)
+    }
+}
+
+priv fn draw_part(s: State, p: book.Part, mut v: web.View<Msg>) {
+    let held = s.held.contains(p.slot)
+    let title = book.slot_title(p.slot)
+    v.li(key: p.slot, class: if held { "held" } else { "" }) { v =>
+        v.div(class: "part-top") { v =>
+            v.el("b") { v => v.text(title) }
+            v.button_with("hold", .Hold(p.slot.clone()), class: "hold") { v =>
+                v.aria(.Label("Hold $title"))
+                v.aria(.Pressed(held))
+                v.text(if held { "Held" } else { "Hold" })
+            }
+        }
+        v.p { v => v.text(p.text) }
+        if !p.why.is_empty() { v.small { v => v.text("${p.why} ") } }
+        for id in p.refs {
+            if find(s, id) is .Some(e) { v.button(e.id, "Open ${e.name}", .Open(e.id.clone()), class: "link") }
+        }
+    }
+}
+
+// ── Claude ───────────────────────────────────────────────────────────────────
+
+/// A button that needs Claude Code, and says so when it isn't there.
+priv fn draw_claude(s: State, key: str, label: str, move msg: Msg, class: str, mut v: web.View<Msg>) {
+    v.button(key, label, move msg,
+        class: class,
+        title: if s.claude { "" } else { "Claude Code isn't installed on this computer. Copy prompt works without it." },
+        disabled: !s.claude || s.asking is .Some(_),
+    )
+}
+
+pub fn draw_ask(s: State, mut v: web.View<Msg>) {
+    v.div(key: "ask", id: "pane-ask", class: "pane scroll") { v =>
+        v.label { v =>
+            v.text("Ask about your campaign ")
+            v.field("question", "", s.question, kind: .Area, attrs: [("rows", "3")], placeholder: "Who has a reason to lie about the fire?") { move t => .Question(t) }
+        }
+        v.div(class: "row") { v =>
+            draw_claude(s, "ask-claude", "Ask Claude", .AskQuestion, "btn gold", mut v)
+            v.button("ask-copy", "Copy prompt", .CopyQuestion, class: "btn quiet")
+        }
+        if s.open_at() is .Some(i) {
+            draw_claude(s, "ask-check", "Check “${s.campaign.entries[i].name}” for contradictions", .Check, "btn wide", mut v)
+        }
+        draw_note("ask-note", s.ask_note, mut v)
+        for a in s.answers {
+            let key = "answer-${a.id}"
+            v.el("article", key: key, class: "answer") { v =>
+                v.h3 { v => v.text(a.title) }
+                v.p { v => v.text(a.text) }
+                v.button("keep", if a.kept { "Saved as lore" } else { "Save as lore" }, .KeepAnswer(a.id), class: "link", disabled: a.kept)
+            }
+        }
+    }
+}

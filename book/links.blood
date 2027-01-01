@@ -1,0 +1,39 @@
+/// Which entries mention which, worked out from the text. Nobody has to add a link by hand.
+namespace book
+
+/// Entry `source` mentions entry `to`, `count` times.
+@derive(std.Json, Eq, Show)
+pub struct Link {
+    pub source: str,
+    pub to: str,
+    pub count: u64,
+}
+
+/// Every mention in the notebook. Entries in the bin take no part.
+pub fn Campaign.links(c: Campaign) -> Vec<Link> {
+    let names = mentions.Index.new()
+    for i in 0..c.entries.len() {
+        if c.entries[i].trashed { continue }
+        names.add(c.entries[i].name, i)
+        for other in c.entries[i].aka.split(",") { names.add(other, i) }
+    }
+    let out: Vec<Link> = []
+    for i in 0..c.entries.len() {
+        if c.entries[i].trashed { continue }
+        for hit in names.scan("${c.entries[i].summary}\n${c.entries[i].body}") {
+            if hit.owner == i { continue }
+            out.push(Link { source: c.entries[i].id.clone(), to: c.entries[hit.owner].id.clone(), count: hit.count })
+        }
+    }
+    out
+}
+
+/// Names in entry `i` that look like somebody or somewhere the notebook doesn't know yet.
+pub fn Campaign.strangers(c: Campaign, i: u64) -> Vec<str> {
+    let known: Vec<str> = []
+    for e in c.entries {
+        known.push(e.name.clone())
+        for other in e.aka.split(",") { known.push(other.clone()) }
+    }
+    mentions.unknown("${c.entries[i].summary}\n${c.entries[i].body}", known, 8)
+}

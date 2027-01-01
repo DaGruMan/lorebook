@@ -1,0 +1,7 @@
+/// What a campaign is and what can be worked out from one. The server and the page both use it.
+Package {
+    name: "book"
+    src: "."
+    caps: []
+    deps: [Dep { name: "mentions" }]
+}

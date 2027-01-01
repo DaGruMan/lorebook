@@ -1,0 +1,207 @@
+/// Who and what does a text talk about? Give an [[Index]] the names you know, then [[Index.scan]]
+/// any text for them. Matching works on whole words and ignores case. [[unknown]] goes the other
+/// way: it finds what looks like a name and isn't one you know.
+namespace mentions
+
+priv struct Name {
+    words: Vec<str>,
+    owner: u64,
+}
+
+/// Known names, filed by their first word. One owner can have several names.
+pub struct Index {
+    priv by_first: Map<str, Vec<Name>>,
+}
+
+/// `owner` was named `count` times.
+@derive(Copy, Eq, Show)
+pub struct Hit {
+    pub owner: u64,
+    pub count: u64,
+}
+
+/// The words of `s`, lowercased. An apostrophe ends a word, so "Mara's" still finds Mara.
+pub fn words_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..=s.len() {
+        let inside = i < s.len() && is_word_byte(s, i)
+        if inside { continue }
+        if i > start { out.push(std.text.lower(s[start..i])) }
+        start = i + 1
+    }
+    out
+}
+
+/// Letters, digits and every non-ASCII letter. Curly quotes, dashes and ellipses (bytes E2 80 xx)
+/// separate words, as their plain versions do.
+priv fn is_word_byte(s: str, i: u64) -> bool {
+    let b = s.byte(i)
+    if b < 128 { return std.text.is_ascii_alpha(b) || (b >= '0' && b <= '9') }
+    let lead = i
+    while lead > 0 && s.byte(lead) >= 128 && s.byte(lead) < 192 { lead -= 1 }
+    !(s.byte(lead) == 0xE2 && lead + 1 < s.len() && s.byte(lead + 1) == 0x80)
+}
+
+pub fn matches_at(text: Vec<str>, at: u64, words: Vec<str>) -> bool {
+    if at + words.len() > text.len() { return false }
+    for k in 0..words.len() {
+        if text[at + k] != words[k] { return false }
+    }
+    true
+}
+
+pub fn Index.new() -> Index { Index { by_first: Map.new<str, Vec<Name>>() } }
+
+/// Files `name` for `owner`. "The Salt Crown" is also found without its "the". A single word of
+/// one or two bytes is left out, because it would match by accident.
+pub fn Index.add(mut ix: Index, name: str, owner: u64) {
+    let words = words_of(name)
+    if words.len() > 1 && words[0] == "the" { words = words.slice(1, words.len()) }
+    if words.is_empty() || (words.len() == 1 && words[0].len() < 3) { return }
+    let first = words[0].clone()
+    let row = ix.by_first.remove(first) ?? []
+    row.push(Name { words: move words, owner })
+    ix.by_first.insert(move first, move row)
+}
+
+/// Every owner `text` names, in the order they first appear. Where names overlap the longest
+/// wins, so "Mara Vell" is not also counted as "Mara".
+pub fn Index.scan(ix: Index, text: str) -> Vec<Hit> {
+    let words = words_of(text)
+    let out: Vec<Hit> = []
+    let at: u64 = 0
+    while at < words.len() {
+        let longest: u64 = 0
+        let owners: Vec<u64> = []
+        if ix.by_first.get_view(words[at]) is .Some(names) {
+            for n in names {
+                let size = n.words.len()
+                if size < longest || !matches_at(words, at, n.words) { continue }
+                if size > longest { owners.clear() }
+                longest = size
+                if !owners.contains(n.owner) { owners.push(n.owner) }
+            }
+        }
+        for o in owners {
+            let known = false
+            for h in mut out {
+                if h.owner == o {
+                    h.count += 1
+                    known = true
+                }
+            }
+            if !known { out.push(Hit { owner: o, count: 1 }) }
+        }
+        at += std.num.max(longest, 1)
+    }
+    out
+}
+
+priv const JOINERS: Vec<str> = ["of", "the", "de", "von"]
+priv const OPENERS: Vec<str> = ["The", "A", "An", "And", "But", "When", "After", "Before", "In", "At", "If", "Then", "Who", "What"]
+
+/// The next run of letters and apostrophes at or after `from`, as a byte range.
+priv fn next_word(s: str, from: u64) -> Option<(u64, u64)> {
+    let start = from
+    while start < s.len() && !is_name_byte(s, start) { start += 1 }
+    if start == s.len() { return .None }
+    let end = start
+    while end < s.len() && is_name_byte(s, end) { end += 1 }
+    .Some((start, end))
+}
+
+priv fn is_name_byte(s: str, i: u64) -> bool {
+    let b = s.byte(i)
+    if b == '\'' { return true }
+    if b < 128 { return std.text.is_ascii_alpha(b) }
+    if is_word_byte(s, i) { return true }
+    // A curly apostrophe, E2 80 99, belongs to the word.
+    let lead = i
+    while lead > 0 && s.byte(lead) >= 128 && s.byte(lead) < 192 { lead -= 1 }
+    lead + 2 < s.len() && s.byte(lead + 1) == 0x80 && s.byte(lead + 2) == 0x99
+}
+
+priv fn starts_big(w: str) -> bool {
+    let end: u64 = 1
+    while end < w.len() && !w.is_char_boundary(end) { end += 1 }
+    let first = w[0..end].clone()
+    w.len() > end && std.text.lower(first) != first
+}
+
+priv fn only_spaces(s: str, from: u64, to: u64) -> bool {
+    for i in from..to {
+        if s.byte(i) != ' ' { return false }
+    }
+    to > from
+}
+
+priv fn bare(w: str) -> str {
+    for tail in ["'s", "’s"] {
+        if w.ends_with(tail) { return w[0..w.len() - tail.len()].clone() }
+    }
+    w.clone()
+}
+
+priv fn key_of(name: str) -> str {
+    let words = words_of(name)
+    if words.len() > 1 && words[0] == "the" { words = words.slice(1, words.len()) }
+    std.text.join(words, " ")
+}
+
+/// Names of two or more capitalised words, such as "Lady Corwen Ash" or "Order of the Lamp", that
+/// neither are nor contain one of `known`. At most `max`, each once.
+pub fn unknown(text: str, known: Vec<str>, max: u64) -> Vec<str> {
+    let keys: Vec<str> = []
+    for k in known {
+        let key = key_of(k)
+        if !key.is_empty() { keys.push(" $key ") }
+    }
+    let out: Vec<str> = []
+    let seen: Vec<str> = []
+    let at: u64 = 0
+    while out.len() < max {
+        let .Some(word) = next_word(text, at) else { break }
+        at = word.1
+        if !starts_big(text[word.0..word.1]) { continue }
+        // Words to keep, and joiners that only count if another capitalised word follows them.
+        let name: Vec<str> = [text[word.0..word.1].clone()]
+        let pending: Vec<str> = []
+        let big: u64 = 1
+        let from = word.1
+        while true {
+            let .Some(next) = next_word(text, from) else { break }
+            if !only_spaces(text, from, next.0) { break }
+            let w = text[next.0..next.1].clone()
+            from = next.1
+            if starts_big(w) {
+                for p in pending { name.push(p.clone()) }
+                pending.clear()
+                name.push(move w)
+                big += 1
+                at = from
+            } else if JOINERS.contains(w) && pending.len() < 2 {
+                pending.push(move w)
+            } else {
+                break
+            }
+        }
+        if OPENERS.contains(name[0]) {
+            name = name.slice(1, name.len())
+            big -= 1
+        }
+        if big < 2 { continue }
+        let last = name.len() - 1
+        name[last] = bare(name[last])
+        let whole = std.text.join(name, " ")
+        let key = " ${key_of(whole)} "
+        let old = seen.contains(key)
+        for k in keys {
+            if key == k || (k.len() > 5 && key.contains(k)) { old = true }
+        }
+        if old { continue }
+        seen.push(move key)
+        out.push(move whole)
+    }
+    out
+}

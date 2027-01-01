@@ -1,0 +1,34 @@
+/// What the page and the server say to each other. Both are compiled against these types, so a
+/// change to one that the other doesn't know about doesn't build.
+namespace book
+
+@derive(std.Json)
+pub struct Notebook {
+    pub campaign: Campaign,
+    /// Claude Code is installed on this computer.
+    pub claude: bool,
+}
+
+@derive(std.Json, Eq)
+pub struct About {
+    pub name: str = "",
+    pub party: str = "",
+    pub tone: str = "",
+}
+
+@derive(std.Json)
+pub struct Prompt { pub prompt: str }
+
+@derive(std.Json)
+pub struct Job { pub job: str }
+
+@derive(std.Json, Eq)
+pub struct Answer {
+    /// "running", "done" or "failed".
+    pub state: str,
+    pub text: str = "",
+}
+
+/// Why a request was refused, in words for the person.
+@derive(std.Json)
+pub struct Problem { pub message: str = "" }

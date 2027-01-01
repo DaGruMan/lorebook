@@ -1,0 +1,14 @@
+/// Lorebook's server: it keeps the campaign on disk, serves the page and runs Claude.
+Package {
+    name: "lorebook"
+    src: "."
+    entry: "lorebook.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "8c85c3e72a82c64792a0ede1a312526b9948f596", path: "pkg/web" } }
+        Dep { name: "web.runtime", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "8c85c3e72a82c64792a0ede1a312526b9948f596", path: "pkg/web/runtime" } }
+        Dep { name: "book" }
+        Dep { name: "page" }
+    ]
+}

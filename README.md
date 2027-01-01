@@ -6,11 +6,11 @@ by reading the text, and rolls encounters out of them. Initiative stays in D&D B
 
 ## Run it
 
-You need Blood 0.0.30 and Clang 16 or newer. On Windows you also need the Visual Studio C++ build tools; Blood calls
-its Windows support experimental, and Lorebook has not been run there yet.
+You need Blood 0.0.30, and Clang 16 or newer with its `wasm-ld`. On Windows you also need the Visual Studio C++ build
+tools; Blood calls its Windows support experimental, and Lorebook has not been run there yet.
 
 - **Windows:** double-click `Start Lorebook.cmd`. The first start builds the program.
-- **Mac or Linux:** `blood build lorebook.main --release -o lorebook && ./lorebook`
+- **Mac or Linux:** `./build.sh && ./lorebook`
 
 Then open <http://127.0.0.1:3400>. It listens on your own computer only, and has no login.
 
@@ -27,15 +27,37 @@ it, and Copy prompt gives you the same text to paste into a chat. Set `LOREBOOK_
 
 ## The code
 
-| File | What it does |
-|---|---|
-| `src/model.blood` | What a campaign is, and the rules for changing one |
-| `src/links.blood` | Finds who and what each entry mentions |
-| `src/forge.blood`, `src/tables.blood` | Rolls encounters; the stock phrases are in `tables` |
-| `src/ask.blood` | Builds prompts and runs Claude |
-| `src/store.blood`, `src/server.blood` | The file on disk, and the web server |
-| `web/` | The page: plain HTML, CSS and JavaScript |
+Everything is Blood, including the page, which runs in the browser as WebAssembly through
+[blood-web](https://github.com/anomalyco/blood-web). The only JavaScript is the framework's own.
 
-`blood test` runs the tests. Blood has no backward compatibility before 1.0, so the version is pinned in `package.blood`.
+| Folder | What it is |
+|---|---|
+| `book/` | What a campaign is: its rules, links, encounter forge and prompts. The server and the page share it |
+| `page/` | The page: state, what each action does, and what is drawn. `page/wasm` is its way into the browser |
+| `server/` | The file on disk, the web server, and running Claude |
+| `libs/mentions` | Library: finds known names in a text, and names nobody has recorded yet |
+| `libs/drafts` | Library: saves while someone types, one save at a time, and tries again after a failure |
+| `web/` | Styles, fonts and the sample campaign |
+
+`blood test` runs all the tests, the page's included, without a browser. Blood and blood-web both break things between
+versions, so both are pinned.
+
+### Using the libraries elsewhere
+
+Each is a package of its own. Add one to a `package.blood` with the commit you want:
+
+```blood
+Dep { name: "mentions", source: .Git { url: "https://github.com/edgrussing/lorebook.git", rev: "<commit>", path: "libs/mentions" } }
+```
+
+```blood
+let names = mentions.Index.new()
+names.add("Mara Vell", 1)
+names.add("The Salt Crown", 2)
+let hits = names.scan("Mara Vell slept at the salt crown.")         // owners 1 and 2, once each
+let new = mentions.unknown("Lady Corwen Ash arrived.", ["Mara"], 8) // ["Lady Corwen Ash"]
+```
+
+`drafts` works with any blood-web page. `libs/drafts/drafts_tests.blood` holds a complete small page that uses it.
 
 Fonts: Spectral and Cormorant Garamond, under the licence in `web/fonts/LICENSE.txt`.

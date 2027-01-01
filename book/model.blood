@@ -1,5 +1,5 @@
 /// What a campaign is made of, and the rules for changing one.
-namespace lorebook
+namespace book
 
 pub const KINDS: Vec<str> = ["session", "npc", "place", "faction", "event", "lore", "thread", "encounter"]
 
@@ -128,4 +128,28 @@ pub fn Campaign.to_markdown(c: Campaign) -> str {
         }
     }
     out
+}
+
+/// One of a kind, as opposed to [[kind_title]]'s many.
+pub fn kind_name(kind: str) -> str {
+    match kind {
+        "session" => "Session",
+        "npc" => "Person",
+        "place" => "Place",
+        "faction" => "Faction",
+        "event" => "Event",
+        "lore" => "Lore",
+        "thread" => "Loose thread",
+        _ => "Encounter",
+    }
+}
+
+/// What the status of such an entry can be. The first is what a new one gets.
+pub fn statuses(kind: str) -> Vec<str> {
+    match kind {
+        "npc" => ["alive", "missing", "dead"],
+        "thread" => ["open", "resolved"],
+        "encounter" => ["planned", "played"],
+        _ => [],
+    }
 }

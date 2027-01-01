@@ -1,0 +1,5 @@
+namespace page
+
+pub fn app() -> web.App<State, Msg, ()> {
+    web.App.from("lorebook", blank, draw, on).on_mount(on_mount).listen(listen)
+}

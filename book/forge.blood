@@ -1,6 +1,6 @@
 /// The encounter forge: rolls an encounter out of what the campaign already holds. It favours
 /// what is linked to the place, what came up lately, and what hasn't just been used.
-namespace lorebook
+namespace book
 
 pub const SLOTS: Vec<str> = ["where", "who", "echo", "trouble", "twist", "leads"]
 
@@ -233,12 +233,12 @@ pub fn excerpt(e: Entry, names: Vec<str>) -> str {
     let lines = sentences(e.body)
     let best = e.summary.trim()
     for s in lines {
-        let words = words_of(s)
+        let words = mentions.words_of(s)
         for name in names {
-            let wanted = words_of(name)
+            let wanted = mentions.words_of(name)
             if wanted.is_empty() { continue }
             for at in 0..words.len() {
-                if matches_at(words, at, wanted) { return clip(s, 260) }
+                if mentions.matches_at(words, at, wanted) { return clip(s, 260) }
             }
         }
     }

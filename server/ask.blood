@@ -1,0 +1,108 @@
+/// Puts a prompt to Claude through the Claude Code program, if this computer has it. Anyone
+/// without it can copy the same prompt into a chat.
+namespace lorebook
+
+pub const ASKS: str = "data/asks"
+/// How long Claude gets before the question is given up on.
+pub const ASK_SECONDS: u64 = 300
+
+/// The Claude Code program, from `LOREBOOK_CLAUDE` or the usual places.
+pub fn claude_path() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("LOREBOOK_CLAUDE") is .Some(path) {
+        if !path.is_empty() { return .Some(path.clone()) }
+    }
+    std.sys.which("claude", .AllowScripts)
+}
+
+priv fn claude_command(path: str) -> std.sys.Command needs { std.sys.Env } {
+    let lower = std.text.lower(path)
+    if lower.ends_with(".cmd") || lower.ends_with(".bat") {
+        return std.sys.shell_command("\"$path\" -p --tools \"\" --strict-mcp-config --no-session-persistence")
+    }
+    let cmd = std.sys.command(path)
+    for a in ["-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence"] { std.sys.arg(mut cmd, a) }
+    cmd
+}
+
+/// Starts a question in a second copy of this program, so that the notebook stays usable while
+/// Claude thinks. Returns the number to ask about later.
+pub fn start_ask(prompt: str) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
+{
+    std.sys.Fs.make_dir_all(ASKS)?
+    let job = "${std.time.wall_ns() / 1_000_000}"
+    std.sys.write_text("$ASKS/$job.prompt", prompt)?
+    let cmd = std.sys.command(std.sys.Process.self_path()?)
+    std.sys.arg(mut cmd, "ask")
+    std.sys.arg(mut cmd, job)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null,
+        stdout: .Null,
+        stderr: .Null,
+        detached: true,
+        ..std.sys.SpawnOptions.piped()
+    })?
+    match move child.detach() {
+        .Ok(_) => (),
+        .Err(e) => {
+            let std.sys.IoDetachError { child: still, error } = move e
+            still.abort()
+            fail error
+        },
+    }
+    job
+}
+
+pub fn is_job(job: str) -> bool {
+    if job.is_empty() || job.len() > 20 { return false }
+    for i in 0..job.len() {
+        if job.byte(i) < '0' || job.byte(i) > '9' { return false }
+    }
+    true
+}
+
+pub fn read_answer(job: str) -> book.Answer needs { std.sys.Fs, std.sys.Clock } {
+    if !is_job(job) { return book.Answer { state: "failed", text: "No such question." } }
+    let text: Option<str> = try std.sys.Fs.read_text("$ASKS/$job.json")
+    if text is .Some(t) {
+        return std.json.decode<book.Answer>(t) ?? book.Answer { state: "failed", text: "The answer could not be read." }
+    }
+    let began = std.num.parse_u64(job) ?? 0
+    let now = (std.time.wall_ns() / 1_000_000).to_u64()
+    if now > began + (ASK_SECONDS + 15) * 1000 {
+        return book.Answer { state: "failed", text: "Claude took too long, or was stopped. Try again." }
+    }
+    book.Answer { state: "running" }
+}
+
+/// The second copy's whole job: put the prompt to Claude and leave the answer in a file.
+pub fn run_ask(job: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    if !is_job(job) { return }
+    let prompt = std.sys.Fs.read_text("$ASKS/$job.prompt")?
+    let answer = match claude_path() {
+        .None => book.Answer { state: "failed", text: "Claude Code isn't installed on this computer. Use Copy prompt instead." },
+        .Some(path) => match (try put_to_claude(path, prompt)) {
+            .Ok(out) => {
+                if out.status == (std.sys.Exit.Code { code: 0 }) && !out.stdout.trim().is_empty() {
+                    book.Answer { state: "done", text: out.stdout.trim() }
+                } else {
+                    let said = if out.stderr.trim().is_empty() { out.stdout.trim() } else { out.stderr.trim() }
+                    book.Answer { state: "failed", text: if said.is_empty() { "Claude stopped without answering." } else { "Claude said: ${book.clip(said, 600)}" } }
+                }
+            },
+            .Err(e) => book.Answer { state: "failed", text: if e.kind is std.sys.IoKind.TimedOut { "Claude took too long. Try again." } else { "Claude could not be started ($e)." } },
+        },
+    }
+    std.sys.write_text("$ASKS/$job.json", std.json.encode(answer))?
+    std.sys.Fs.remove("$ASKS/$job.prompt")?
+}
+
+priv fn put_to_claude(path: str, prompt: str) -> std.sys.Output needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let cmd = claude_command(path)
+    std.sys.in_dir(mut cmd, ASKS)
+    std.sys.timeout(mut cmd, ASK_SECONDS * 1_000_000_000)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    // Claude may refuse at once and stop reading. What it said then matters more than the failed write.
+    let _ = try child.write_all(prompt)
+    child.close()?
+}

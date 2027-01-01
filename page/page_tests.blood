@@ -1,0 +1,175 @@
+namespace page
+
+fn sample() -> book.Campaign {
+    book.Campaign {
+        name: "Test",
+        next_id: 5,
+        entries: [
+            book.Entry { id: "e1", kind: "place", name: "The Salt Crown", body: "Mara keeps it. Lady Corwen Ash sleeps here.", rev: 1 },
+            book.Entry { id: "e2", kind: "npc", name: "Mara", status: "alive", rev: 1 },
+            book.Entry { id: "e3", kind: "session", name: "Session 1", session: 1, rev: 1 },
+            book.Entry { id: "e4", kind: "npc", name: "Old Tam", trashed: true, rev: 1 },
+        ],
+    }
+}
+
+/// A page whose campaign has just arrived.
+fn opened(c: book.Campaign) -> web.TestApp<State, Msg> fails { std.NotFound } {
+    let t = web.TestApp.new(app(), ())?
+    let id = t.pending_fetches()[0].0
+    t.reply_json(id, 200, book.Notebook { campaign: c.clone(), claude: true })
+    t
+}
+
+fn body_of(r: web.Request) -> str {
+    match r.body { .Json(t) => t.clone(), _ => "" }
+}
+
+/// The only request waiting for an answer.
+fn only(t: web.TestApp<State, Msg>) -> (web.RequestId, web.Request) {
+    let waiting = t.pending_fetches()
+    assert waiting.len() == 1
+    (waiting[0].0, waiting[0].1.clone())
+}
+
+test "it opens at the latest session and leaves the bin out of the lists" {
+    let t = opened(sample())?
+    assert t.state().current == "e3"
+    let html = t.render_html()
+    assert html.contains("The Salt Crown")
+    assert html.contains("Bin")
+    assert t.state().links.len() == 1
+}
+
+test "a notebook that won't open says why" {
+    let t = web.TestApp.new(app(), ())?
+    t.reply_json(only(t).0, 500, book.Problem { message: "The file is damaged." })
+    assert t.render_html().contains("The file is damaged.")
+}
+
+test "typing is saved with the number the last save came back with" {
+    let t = opened(sample())?
+    t.send(.Open("e2"))
+    t.send(.Edit(.Body, "One"))
+    t.send(.Visible(false))
+    let first = only(t)
+    assert first.1.url == "/api/entries/e2"
+    assert (first.1.headers[0].0) == "X-Lorebook"
+    assert body_of(first.1).contains("\"rev\":1")
+    t.send(.Edit(.Body, "One two"))
+    t.reply_json(first.0, 200, book.Entry { id: "e2", kind: "npc", name: "Mara", body: "One", rev: 2 })
+    // The reply brings the number, not the older text.
+    assert t.state().campaign.entries[1].body == "One two"
+    t.send(.Visible(false))
+    let second = only(t)
+    assert body_of(second.1).contains("\"rev\":2")
+    assert body_of(second.1).contains("One two")
+}
+
+test "links and unknown names follow the text" {
+    let t = opened(sample())?
+    t.send(.Open("e1"))
+    assert t.state().strangers == ["Lady Corwen Ash"]
+    t.send(.Edit(.Body, "Nobody is here."))
+    t.send(.Visible(false))
+    t.reply_json(only(t).0, 200, book.Entry { id: "e1", kind: "place", name: "The Salt Crown", rev: 2 })
+    assert t.state().strangers.is_empty()
+    assert t.state().links.is_empty()
+}
+
+test "text the browser kept is put back and saved" {
+    let t = web.TestApp.new(app(), ())?
+    let kept: Vec<book.Entry> = [book.Entry { body: "typed and gone", ..sample().entries[1].clone() }]
+    t.send(.Rescued(.Some(std.json.encode(kept))))
+    t.reply_json(only(t).0, 200, book.Notebook { campaign: sample(), claude: false })
+    assert t.state().current == "e2"
+    assert t.state().campaign.entries[1].body == "typed and gone"
+    assert t.state().saves.unsaved()
+}
+
+test "kept text that is out of date is set aside, never saved over newer text" {
+    let t = web.TestApp.new(app(), ())?
+    let kept: Vec<book.Entry> = [book.Entry { body: "old text", rev: 0, ..sample().entries[1].clone() }]
+    t.send(.Rescued(.Some(std.json.encode(kept))))
+    t.reply_json(only(t).0, 200, book.Notebook { campaign: sample(), claude: false })
+    assert t.state().campaign.entries[1].body.is_empty()
+    assert !t.state().saves.unsaved()
+    assert t.state().answers[0].text == "old text"
+}
+
+test "held lines survive a roll, and choosing a place lets go of the old one" {
+    let t = opened(sample())?
+    t.send(.Roll)
+    t.send(.Hold("trouble"))
+    t.send(.Hold("where"))
+    let .Some(before) = t.state().encounter.clone() else { assert false; return }
+    for _i in 0..20 {
+        t.send(.Roll)
+        let .Some(now) = t.state().encounter.clone() else { assert false; return }
+        assert now.parts[3].template == before.parts[3].template
+    }
+    t.send(.Place("e1"))
+    assert t.state().held == ["trouble"]
+}
+
+test "Claude's write-up goes to the encounter it was asked for" {
+    let t = opened(sample())?
+    t.send(.Roll)
+    t.send(.WriteStory)
+    let asked = only(t)
+    assert body_of(asked.1).contains("rolled outline")
+    t.reply_json(asked.0, 202, book.Job { job: "7" })
+    t.send(.Roll)
+    t.tick("poll")
+    let poll = only(t)
+    assert poll.1.url == "/api/ask/7"
+    t.reply_json(poll.0, 200, book.Answer { state: "done", text: "A fight." })
+    assert t.state().story is .None
+    assert t.state().answers[0].text == "A fight."
+    assert t.state().asking is .None
+}
+
+test "a failed question says so and can be asked again" {
+    let t = opened(sample())?
+    t.send(.Question("Who?"))
+    t.send(.AskQuestion)
+    t.reply_json(only(t).0, 202, book.Job { job: "7" })
+    t.tick("poll")
+    t.reply_json(only(t).0, 200, book.Answer { state: "failed", text: "Not signed in." })
+    assert t.state().ask_note == Note { text: "Not signed in.", bad: true }
+    assert t.state().question == "Who?"
+    t.send(.AskQuestion)
+    assert t.pending_fetches().len() == 1
+}
+
+test "the next session is suggested, and a refused name keeps the box open" {
+    let t = opened(sample())?
+    t.send(.AskNew("npc", ""))
+    t.send(.NewKind("session"))
+    assert t.state().new_name == "Session 2"
+    t.send(.NewKind("npc"))
+    assert t.state().new_name == ""
+    t.send(.Create)
+    t.reply_json(only(t).0, 400, book.Problem { message: "Give it a name first." })
+    assert t.state().new_note == "Give it a name first."
+    assert t.state().campaign.entries.len() == 4
+}
+
+test "an answer is marked as kept even when another has arrived since" {
+    let t = opened(sample())?
+    t.send(.Question("First?"))
+    t.send(.AskQuestion)
+    t.reply_json(only(t).0, 202, book.Job { job: "1" })
+    t.tick("poll")
+    t.reply_json(only(t).0, 200, book.Answer { state: "done", text: "One" })
+    t.send(.KeepAnswer(0))
+    let keep = only(t)
+    t.send(.Question("Second?"))
+    t.send(.AskQuestion)
+    t.reply_json(t.pending_fetches()[1].0, 202, book.Job { job: "2" })
+    t.tick("poll")
+    t.reply_json(t.pending_fetches()[1].0, 200, book.Answer { state: "done", text: "Two" })
+    t.reply_json(keep.0, 200, book.Entry { id: "e5", kind: "lore", name: "First?", rev: 1 })
+    assert t.state().answers[0].title == "Second?" && !t.state().answers[0].kept
+    assert t.state().answers[1].kept
+}

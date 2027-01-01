@@ -5,9 +5,9 @@
   --serif:'Spectral',Georgia,serif; --display:'Cormorant Garamond',Georgia,serif;
 }
 *{box-sizing:border-box}
-[hidden]{display:none!important}
-html,body{height:100%;margin:0}
-body{display:flex;flex-direction:column;background:var(--ink);color:var(--parch);font:16px/1.55 var(--serif)}
+html,body,.mount{height:100%;margin:0}
+.app{height:100%;display:flex;flex-direction:column}
+body{background:var(--ink);color:var(--parch);font:16px/1.55 var(--serif)}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:2px solid var(--gilt);outline-offset:2px}
@@ -18,7 +18,7 @@ code{font-size:.9em;color:var(--vellum)}
 
 .mast{display:flex;align-items:center;gap:14px;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--ink2)}
 .title{background:none;border:0;padding:4px 0;min-width:0;display:flex;gap:10px;align-items:baseline;font:600 26px/1.2 var(--display);color:var(--vellum);text-align:left}
-#campaign-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.campaign{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pencil{font-size:15px;color:var(--dim)}
 .saved{margin:0 0 0 auto;font-size:14px;color:var(--dim);text-align:right}
 .saved.bad,.note.bad{color:var(--rust)}
@@ -75,9 +75,8 @@ textarea{resize:vertical;line-height:1.6}
 .tabs{display:flex;border-bottom:1px solid var(--line)}
 .tabs button,.views button{flex:1;background:none;border:0;border-bottom:2px solid transparent;padding:11px 4px;min-height:44px;color:var(--dim)}
 .tabs button.on,.views button.on{color:var(--vellum);border-bottom-color:var(--gilt)}
-.pane{display:none;padding:16px}
-body[data-side=links] #pane-links,body[data-side=forge] #pane-forge,body[data-side=ask] #pane-ask{display:block}
-#pane-links h3:first-child{margin-top:0}
+.pane{padding:16px}
+.pane h3:first-child{margin-top:0}
 .ref{display:block;width:100%;background:none;border:0;border-bottom:1px solid var(--line);padding:8px 2px;text-align:left;color:var(--vellum)}
 .ref:hover{background:var(--ink3)}
 .ref small{display:block;color:var(--dim);font-size:14px}
@@ -91,7 +90,7 @@ body[data-side=links] #pane-links,body[data-side=forge] #pane-forge,body[data-si
 .hold[aria-pressed=true]{background:var(--gilt);border-color:var(--gilt);color:#1a140a}
 .parts p{margin:4px 0 2px;color:var(--vellum);overflow-wrap:anywhere}
 .parts small{color:var(--dim);font-size:14px}
-#story{min-height:280px}
+.story{min-height:280px}
 .answer{border-top:1px solid var(--line);padding:12px 0}
 .answer h3{margin:0 0 6px}
 .answer p{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--vellum)}
@@ -99,20 +98,23 @@ body[data-side=links] #pane-links,body[data-side=forge] #pane-forge,body[data-si
 dialog{background:var(--ink2);color:var(--parch);border:1px solid var(--line2);border-radius:6px;padding:22px;width:min(440px,calc(100vw - 32px))}
 dialog::backdrop{background:rgba(8,6,3,.7)}
 .note:empty{display:none}
+.file{position:relative;margin:0;font-size:16px;cursor:pointer}
+.file input{position:absolute;inset:0;opacity:0;cursor:pointer;margin:0}
+.file:focus-within{outline:2px solid var(--gilt);outline-offset:2px}
 
 @media (max-width:1099px){
   .views{display:flex;background:var(--ink2);border-bottom:1px solid var(--line)}
-  .views [data-go=list],.tabs{display:none}
+  .views button:first-child,.tabs{display:none}
   .grid{grid-template-columns:250px minmax(0,1fr)}
   .side{border:0;background:none}
-  body[data-view=write] .side,body[data-view=list] .side,body[data-view=side] .write{display:none}
+  .app[data-view=write] .side,.app[data-view=list] .side,.app[data-view=side] .write{display:none}
   .pane{max-width:640px;width:100%;margin:0 auto}
 }
 @media (max-width:699px){
-  .views [data-go=list]{display:block}
+  .views button:first-child{display:block}
   .grid{grid-template-columns:minmax(0,1fr)}
   .list{border:0}
-  body:not([data-view=list]) .list,body[data-view=list] .write{display:none}
+  .app:not([data-view=list]) .list,.app[data-view=list] .write{display:none}
   .mast{padding:6px 12px;gap:10px}
   .title{font-size:22px}
   #editor{padding:12px 14px 20px}

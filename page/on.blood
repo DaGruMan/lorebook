@@ -1,0 +1,556 @@
+/// What happens when something happens. Nothing here touches the browser: it changes the state
+/// and asks for the rest through `c`.
+namespace page
+
+/// Where the browser keeps text that hasn't reached the server yet.
+priv const UNSAVED: str = "lorebook-unsaved"
+pub const PICKER: str = "restore-file"
+priv const NO_CLAUDE: str = "Claude Code isn't installed on this computer, so use Copy prompt and paste it into any Claude chat."
+
+priv fn said(text: str) -> Note { Note { text: text.clone(), bad: false } }
+priv fn wrong(text: str) -> Note { Note { text: text.clone(), bad: true } }
+
+pub fn on_mount(mut s: State, env: web.Env, mut c: web.Cmds<Msg>) {
+    s.seed = env.seed.0 | 1
+    c.storage_get(UNSAVED)
+    s.send(.Load, web.Request.get("/api/campaign"), mut c)
+}
+
+pub fn listen(s: State, mut sub: web.Subs<Msg>) {
+    s.saves.listen(mut sub) { move ev => .Saving(move ev) }
+    sub.responses { id, move r => .Replied(id, move r) }
+    sub.storage(UNSAVED) { move text => .Rescued(move text) }
+    sub.clipboard("prompt") { ok => .Copied(ok) }
+    sub.visible { on => .Visible(on) }
+    sub.files("restore") { move r => .FileRead(move r) }
+    if s.asking is .Some(a) {
+        sub.every("second", std.time.seconds(1), .Second)
+        if !a.job.is_empty() { sub.every("poll", std.time.millis(1200), .Poll) }
+    }
+}
+
+// ── Talking to the server ────────────────────────────────────────────────────
+
+/// Every change carries a header that no other site's page is allowed to send.
+priv fn State.send(mut s: State, move why: Why, move req: web.Request, mut c: web.Cmds<Msg>) {
+    let id = c.fetch(req.with_header("X-Lorebook", "1"))
+    s.waiting.push((id, move why))
+}
+
+priv fn State.claim(mut s: State, id: web.RequestId) -> Option<Why> {
+    for i in 0..s.waiting.len() {
+        if s.waiting[i].0 == id {
+            let pair = s.waiting.swap_remove(i) catch { _ => return .None }
+            return .Some(pair.1)
+        }
+    }
+    .None
+}
+
+pub fn explain(why: web.NetError) -> str {
+    match why {
+        .Status(code, body) => explain_status(code, body),
+        .Decode(_) => "Lorebook's answer couldn't be read.",
+        _ => "Lorebook isn't answering. Is its window still open?",
+    }
+}
+
+priv fn explain_status(code: u16, body: str) -> str {
+    let p = std.json.decode<book.Problem>(body) ?? book.Problem {}
+    if p.message.is_empty() { "Something went wrong ($code)." } else { p.message }
+}
+
+/// Sends the saves that are due, one after the other.
+priv fn State.push_saves(mut s: State, mut c: web.Cmds<Msg>) {
+    let .Some(key) = s.saves.next() else { return }
+    let .Some(i) = s.campaign.index_of(key) else { return }
+    let req = web.Request.put_json("/api/entries/$key", s.campaign.entries[i])
+    let id = c.fetch(req.with_header("X-Lorebook", "1"))
+    s.saves.sent(key, id)
+}
+
+/// Works out again what depends on the text: who mentions whom, and who is missing.
+priv fn State.reread(mut s: State) {
+    s.links = s.campaign.links()
+    s.meet()
+}
+
+priv fn State.meet(mut s: State) {
+    s.strangers = match s.open_at() {
+        .Some(i) => s.campaign.strangers(i),
+        .None => [],
+    }
+}
+
+// ── Steps several messages share ─────────────────────────────────────────────
+
+priv fn State.show(mut s: State, panel: Panel) {
+    s.panel = panel
+    if panel is .Tools(side) { s.side = side }
+}
+
+priv fn State.open(mut s: State, id: str) {
+    if id != s.current { s.saves.hurry() }
+    s.current = id.clone()
+    s.meet()
+    s.show(.Write)
+}
+
+priv fn State.touch(mut s: State, mut c: web.Cmds<Msg>) {
+    s.saves.touch(s.current)
+    s.saved = said("Saving…")
+    s.keep_copy(mut c)
+}
+
+/// Leaves whatever isn't saved yet with the browser, in case the page goes away first.
+priv fn State.keep_copy(s: State, mut c: web.Cmds<Msg>) {
+    let loose: Vec<book.Entry> = []
+    for e in s.campaign.entries {
+        if s.saves.holds(e.id) { loose.push(e.clone()) }
+    }
+    if loose.is_empty() { c.storage_remove(UNSAVED) } else { c.storage_set(UNSAVED, std.json.encode(loose)) }
+}
+
+priv fn State.edit(mut s: State, field: Field, move text: str) {
+    let .Some(i) = s.open_at() else { return }
+    match field {
+        .Name => s.campaign.entries[i].name = move text,
+        .Aka => s.campaign.entries[i].aka = move text,
+        .Summary => s.campaign.entries[i].summary = move text,
+        .Body => s.campaign.entries[i].body = move text,
+        .Status => s.campaign.entries[i].status = move text,
+        .Session => s.campaign.entries[i].session = std.num.min(std.num.parse_u64(text.trim()) ?? 0, 9999),
+    }
+}
+
+/// Adds an entry the server has just accepted, and opens it.
+priv fn State.welcome(mut s: State, move e: book.Entry) {
+    let id = e.id.clone()
+    s.folded.retain({ k => k != e.kind })
+    s.search = ""
+    s.campaign.entries.push(move e)
+    s.links = s.campaign.links()
+    s.open(id)
+}
+
+priv fn title_of(c: book.Campaign) -> str {
+    if c.name.is_empty() { "Lorebook" } else { "${c.name} · Lorebook" }
+}
+
+/// Starts over from what the server has.
+priv fn State.receive(mut s: State, move n: book.Notebook, mut c: web.Cmds<Msg>) {
+    s.campaign = move n.campaign
+    s.claude = n.claude
+    s.phase = .Open
+    s.saves = drafts.Queue.new()
+    s.saved = Note {}
+    s.encounter = .None
+    s.held = []
+    s.story = .None
+    s.ask_note = if s.claude { Note {} } else { said(NO_CLAUDE) }
+    s.current = ""
+    let latest: u64 = 0
+    for e in s.campaign.entries {
+        if !e.trashed && e.kind == "session" && e.session >= latest {
+            latest = e.session
+            s.current = e.id.clone()
+        }
+    }
+    s.recover(mut c)
+    s.reread()
+    c.set_title(title_of(s.campaign))
+}
+
+/// Puts back text that was typed just before the page went away. If the entry has moved on since,
+/// the newer one stays and the old text is set aside under Ask rather than lost.
+priv fn State.recover(mut s: State, mut c: web.Cmds<Msg>) {
+    let found = std.mem.take(mut s.rescued)
+    if found.is_empty() { return }
+    for e in found { s.put_back(e) }
+    s.keep_copy(mut c)
+}
+
+priv fn State.put_back(mut s: State, e: book.Entry) {
+    if s.campaign.index_of(e.id) is .Some(i) {
+        // What it would be if that text had been saved.
+        let now = s.campaign.entries[i].clone()
+        let same = book.Entry { rev: e.rev, ..now.clone() }
+        if same == e { return }
+        if now.rev == e.rev {
+            s.current = e.id.clone()
+            s.campaign.entries[i] = e.clone()
+            s.saves.touch(e.id)
+            s.saved = said("Saving…")
+            return
+        }
+    }
+    s.add_answer("Unsaved text from ${e.name}", "${e.summary}\n\n${e.body}".trim())
+    s.saved = wrong("Some unsaved text didn't match the newer notes. It's under Ask.")
+}
+
+priv fn State.start_new(mut s: State, kind: str, name: str) {
+    s.new_kind = kind.clone()
+    s.new_name = name.clone()
+    s.new_note = ""
+    s.suggest_name()
+}
+
+priv fn State.suggest_name(mut s: State) {
+    let guess = "Session ${s.campaign.latest_session() + 1}"
+    if s.new_kind == "session" {
+        if s.new_name.is_empty() { s.new_name = guess }
+    } else if s.new_name == guess {
+        s.new_name = ""
+    }
+}
+
+/// The first number in `s`, for "Session 12".
+priv fn number_in(s: str) -> u64 {
+    let from = s.skip_bytes(0, |b: u8| -> bool { b < '0' || b > '9' })
+    let to = s.skip_bytes(from, |b: u8| -> bool { b >= '0' && b <= '9' })
+    std.num.min(std.num.parse_u64(s[from..to]) ?? 0, 9999)
+}
+
+pub fn box_id(b: Box) -> web.Id {
+    web.Id.root().child(box_key(b))
+}
+
+pub fn box_key(b: Box) -> str {
+    match b { .New => "new-box", .About => "about-box", .Files => "files-box" }
+}
+
+priv fn State.story_ask(s: State) -> book.Ask {
+    book.Ask { kind: "story", question: s.extra.clone(), encounter: s.encounter.clone() }
+}
+
+priv fn State.question_ask(s: State) -> book.Ask {
+    book.Ask { kind: "question", entry: s.current.clone(), question: s.question.clone() }
+}
+
+/// The prompt for `ask`, or why there can't be one.
+priv fn State.prompt(s: State, ask: book.Ask) -> Result<str, str> {
+    let text = s.campaign.prompt(ask) catch {
+        book.Refusal.Invalid(why) => return .Err(why),
+        _ => return .Err("That entry isn't in the notebook any more."),
+    }
+    .Ok(move text)
+}
+
+priv fn State.note_for(mut s: State, errand: Errand, move n: Note) {
+    if errand is .Story(_) { s.forge_note = move n } else { s.ask_note = move n }
+}
+
+priv fn State.ask_claude(mut s: State, move errand: Errand, ask: book.Ask, mut c: web.Cmds<Msg>) {
+    if s.asking is .Some(_) { return }
+    match s.prompt(ask) {
+        .Err(why) => s.note_for(errand, wrong(why)),
+        .Ok(prompt) => {
+            s.note_for(errand, said("Claude is thinking…"))
+            s.asking = .Some(Asking { errand: move errand, job: "", seconds: 0 })
+            s.send(.Ask, web.Request.post_json("/api/ask", book.Prompt { prompt }), mut c)
+        },
+    }
+}
+
+priv fn State.stop_asking(mut s: State, why: str) {
+    let .Some(a) = s.asking.take() else { return }
+    s.note_for(a.errand, if why.is_empty() { Note {} } else { wrong(why) })
+}
+
+priv fn State.add_answer(mut s: State, title: str, text: str) {
+    let all: Vec<Answered> = [Answered { id: s.answers.len(), title: title.clone(), text: text.clone(), kept: false }]
+    for a in s.answers { all.push(a.clone()) }
+    s.answers = move all
+}
+
+priv fn State.take_answer(mut s: State, move text: str) {
+    let .Some(a) = s.asking.take() else { return }
+    s.note_for(a.errand, Note {})
+    match move a.errand {
+        .Story(enc) => {
+            if s.encounter == .Some(enc.clone()) {
+                s.story = .Some(move text)
+            } else {
+                s.forge_note = said("You rolled again, so that write-up was set aside. It's under Ask.")
+                s.add_answer(enc.title, text)
+            }
+        },
+        .Question(q) => {
+            if s.question.trim() == q { s.question = "" }
+            s.add_answer(q, text)
+        },
+        .Check(name) => s.add_answer("Checking $name", text),
+    }
+}
+
+// ── Replies ──────────────────────────────────────────────────────────────────
+
+priv fn State.failed(mut s: State, why: Why, text: str) {
+    match why {
+        .Load => {
+            s.phase = .Broken
+            s.trouble = text.clone()
+        },
+        .Create => s.new_note = text.clone(),
+        .KeepStory => s.forge_note = wrong(text),
+        .KeepAnswer(_) => s.ask_note = wrong(text),
+        .SaveAbout(_) => s.about_note = text.clone(),
+        .Sample => s.saved = wrong(text),
+        .Restore => s.files_note = text.clone(),
+        .Ask | .Poll => s.stop_asking(text),
+    }
+}
+
+priv fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web.Cmds<Msg>) -> Result<(), web.NetError> {
+    match move why {
+        .Load => s.receive(res.json<book.Notebook>()?, mut c),
+        .Create => {
+            s.welcome(res.json<book.Entry>()?)
+            c.close_dialog(box_id(.New))
+            c.focus_target(.Select("#f-summary"))
+        },
+        .KeepStory => {
+            s.welcome(res.json<book.Entry>()?)
+            s.encounter = .None
+            s.held = []
+            s.story = .None
+            s.extra = ""
+            s.forge_note = said("Kept as a planned encounter. Mark it played afterwards and later rolls will call back to it.")
+        },
+        .KeepAnswer(i) => {
+            s.campaign.entries.push(res.json<book.Entry>()?)
+            s.reread()
+            for a in mut s.answers {
+                if a.id == i { a.kept = true }
+            }
+        },
+        .SaveAbout(a) => {
+            s.campaign.name = a.name.trim()
+            s.campaign.party = a.party.trim()
+            s.campaign.tone = a.tone.trim()
+            c.set_title(title_of(s.campaign))
+            c.close_dialog(box_id(.About))
+        },
+        .Sample => s.send(.Restore, web.Request.post("/api/restore", .Json(res.text())), mut c),
+        .Restore => {
+            c.close_dialog(box_id(.Files))
+            s.send(.Load, web.Request.get("/api/campaign"), mut c)
+        },
+        .Ask => {
+            let job = res.json<book.Job>()?
+            if s.asking.take() is .Some(a) {
+                s.asking = .Some(Asking { job: job.job, ..a })
+            }
+        },
+        .Poll => {
+            let answer = res.json<book.Answer>()?
+            match answer.state {
+                "running" => (),
+                "done" => s.take_answer(answer.text),
+                _ => s.stop_asking(answer.text),
+            }
+        },
+    }
+    .Ok(())
+}
+
+priv fn State.save_step(mut s: State, move ev: drafts.Event, mut c: web.Cmds<Msg>) {
+    match s.saves.step(move ev) {
+        .Waiting => (),
+        .Saved { key, reply } => {
+            if s.campaign.index_of(key) is .Some(i) {
+                if reply.json<book.Entry>() is .Ok(e) { s.campaign.entries[i].rev = e.rev }
+            }
+            if !s.saves.unsaved() { s.saved = said("Saved") }
+            s.keep_copy(mut c)
+            s.reread()
+        },
+        .Refused { status, body, .. } => s.saved = wrong(explain_status(status, body)),
+        .Failed { why, .. } => s.saved = wrong(explain(why)),
+    }
+}
+
+priv fn State.roll(mut s: State) {
+    let keep: Vec<book.Part> = []
+    if s.encounter is .Some(enc) {
+        for p in enc.parts {
+            if s.held.contains(p.slot) { keep.push(p.clone()) }
+        }
+    }
+    // A plain step through the seeds is enough, because each one is shuffled again when used.
+    s.seed = s.seed.wrapping_add(0x9e37_79b9_7f4a_7c15)
+    let ask = book.ForgeAsk { place: s.place.clone(), mood: s.mood.clone(), keep, seed: s.seed }
+    s.encounter = .Some(s.campaign.forge(ask))
+    s.story = .None
+    s.forge_note = Note {}
+}
+
+// ── The one place the state changes ──────────────────────────────────────────
+
+pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
+    match move msg {
+        .Replied(id, result) => {
+            let .Some(why) = s.claim(id) else { c.skip_draw(); return }
+            match result {
+                .Ok(res) => {
+                    let whole = why.clone()
+                    if s.replied(move why, res, mut c) is .Err(e) { s.failed(whole, explain(e)) }
+                },
+                .Err(e) => s.failed(why, explain(e)),
+            }
+        },
+        .Saving(ev) => s.save_step(move ev, mut c),
+        .Rescued(text) => {
+            let .Some(t) = text else { c.skip_draw(); return }
+            s.rescued = std.json.decode<Vec<book.Entry>>(t) ?? []
+            if s.phase == Phase.Open {
+                s.recover(mut c)
+                s.reread()
+            }
+        },
+        .Copied(ok) => {
+            let note = if ok {
+                said("Copied. Paste it into any Claude chat. It includes your notes.")
+            } else {
+                wrong("The browser didn't allow copying.")
+            }
+            if s.side == Side.Forge { s.forge_note = note } else { s.ask_note = note }
+        },
+        .Visible(on) => if !on { s.saves.hurry() },
+        .Second => {
+            let .Some(a) = s.asking.take() else { return }
+            let seconds = a.seconds + 1
+            s.note_for(a.errand, said("Claude is thinking… ${seconds}s"))
+            s.asking = .Some(Asking { seconds, ..a })
+        },
+        .Poll => {
+            let job = if s.asking is .Some(a) { a.job.clone() } else { "" }
+            if !job.is_empty() { s.send(.Poll, web.Request.get("/api/ask/$job"), mut c) }
+        },
+
+        .Go(panel) => s.show(panel),
+        .Search(text) => s.search = move text,
+        .Fold(kind) => {
+            if s.folded.contains(kind) { s.folded.retain({ k => k != kind }) } else { s.folded.push(kind) }
+        },
+        .Open(id) => s.open(id),
+        .Close(b) => c.close_dialog(box_id(b)),
+
+        .Edit(field, text) => {
+            s.edit(field, move text)
+            s.touch(mut c)
+        },
+        .Bin => {
+            let .Some(i) = s.open_at() else { return }
+            s.campaign.entries[i].trashed = !s.campaign.entries[i].trashed
+            s.touch(mut c)
+            s.saves.hurry()
+        },
+        .AskNew(kind, name) => {
+            let here = if s.open_at() is .Some(i) { s.campaign.entries[i].kind.clone() } else { "npc" }
+            s.start_new(if kind.is_empty() { here } else { kind }, name)
+            c.show_modal(box_id(.New))
+            c.focus_target(.Select("#new-name"))
+        },
+        .NewKind(kind) => {
+            s.new_kind = move kind
+            s.suggest_name()
+        },
+        .NewName(name) => s.new_name = move name,
+        .Create => {
+            let kind = s.new_kind.clone()
+            let session = if kind == "session" { number_in(s.new_name) } else { 0 }
+            let choices = book.statuses(kind)
+            let e = book.Entry {
+                name: s.new_name.trim(),
+                status: if choices.is_empty() { "" } else { choices[0].clone() },
+                session,
+                kind,
+            }
+            s.send(.Create, web.Request.post_json("/api/entries", e), mut c)
+        },
+        .AskAbout => {
+            s.about = book.About { name: s.campaign.name.clone(), party: s.campaign.party.clone(), tone: s.campaign.tone.clone() }
+            s.about_note = ""
+            c.show_modal(box_id(.About))
+        },
+        .About(field, text) => match field {
+            .Name => s.about.name = move text,
+            .Party => s.about.party = move text,
+            .Tone => s.about.tone = move text,
+        },
+        .SaveAbout => s.send(.SaveAbout(s.about.clone()), web.Request.put_json("/api/about", s.about), mut c),
+        .AskFiles => {
+            s.saves.hurry()
+            s.files_note = ""
+            c.show_modal(box_id(.Files))
+        },
+        .PickFile => c.read_files("restore", .Select("#$PICKER"), max_bytes: 33_000_000, max_files: 1),
+        .FileRead(r) => {
+            let text: Option<str> = match r {
+                .Ok(files) => if files.is_empty() { .None } else { files[0].text() },
+                .Err(_) => .None,
+            }
+            match text {
+                .Some(t) => {
+                    if (try { std.json.decode<book.Campaign>(t)? }) is .Ok(_) {
+                        s.send(.Restore, web.Request.post("/api/restore", .Json(t)), mut c)
+                    } else {
+                        s.files_note = "That file isn't a Lorebook copy."
+                    }
+                },
+                .None => s.files_note = "That file couldn't be read.",
+            }
+        },
+        .LookAround => s.send(.Sample, web.Request.get("/sample.json"), mut c),
+
+        .Place(id) => {
+            s.place = move id
+            s.held.retain({ k => k != "where" })
+        },
+        .Mood(mood) => s.mood = move mood,
+        .Roll => s.roll(),
+        .Hold(slot) => {
+            if s.held.contains(slot) { s.held.retain({ k => k != slot }) } else { s.held.push(slot) }
+        },
+        .Extra(text) => s.extra = move text,
+        .Story(text) => s.story = .Some(move text),
+        .CopyStory => match s.prompt(s.story_ask()) {
+            .Ok(text) => c.clipboard_write(text, reply_key: "prompt"),
+            .Err(why) => s.forge_note = wrong(why),
+        },
+        .WriteStory => {
+            let .Some(enc) = s.encounter.clone() else { return }
+            let ask = s.story_ask()
+            s.ask_claude(.Story(move enc), ask, mut c)
+        },
+        .KeepStory => {
+            let .Some(enc) = s.encounter.clone() else { return }
+            let e = enc.to_entry(s.story.clone() ?? "")
+            s.send(.KeepStory, web.Request.post_json("/api/entries", e), mut c)
+        },
+
+        .Question(text) => s.question = move text,
+        .CopyQuestion => match s.prompt(s.question_ask()) {
+            .Ok(text) => c.clipboard_write(text, reply_key: "prompt"),
+            .Err(why) => s.ask_note = wrong(why),
+        },
+        .AskQuestion => {
+            let ask = s.question_ask()
+            s.ask_claude(.Question(s.question.trim()), ask, mut c)
+        },
+        .Check => {
+            let .Some(i) = s.open_at() else { return }
+            let name = s.campaign.entries[i].name.clone()
+            s.ask_claude(.Check(name), book.Ask { kind: "check", entry: s.current.clone() }, mut c)
+        },
+        .KeepAnswer(i) => {
+            let entry: Option<book.Entry> = .None
+            for a in s.answers {
+                if a.id == i { entry = .Some(book.Entry { kind: "lore", name: book.clip(a.title, 120), body: a.text.clone() }) }
+            }
+            if entry is .Some(e) { s.send(.KeepAnswer(i), web.Request.post_json("/api/entries", e), mut c) }
+        },
+    }
+    s.push_saves(mut c)
+}

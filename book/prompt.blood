@@ -1,0 +1,75 @@
+/// Questions for Claude, built from the parts of the campaign that matter to the question.
+namespace book
+
+priv const CONTEXT_BYTES: u64 = 90_000
+priv const ENTRY_BYTES: u64 = 6_000
+
+pub struct Ask {
+    /// "story" writes up an encounter, "check" looks for contradictions in one entry, and
+    /// "question" answers `question`.
+    pub kind: str,
+    pub entry: str = "",
+    pub question: str = "",
+    pub encounter: Option<Encounter> = .None,
+}
+
+priv fn about(e: Entry) -> str {
+    let out = "## ${e.name} (${e.kind}"
+    if !e.status.is_empty() { out.push(", ${e.status}") }
+    if e.session > 0 { out.push(", session ${e.session}") }
+    out.push(")\n")
+    if !e.aka.is_empty() { out.push("Also called: ${e.aka}\n") }
+    if !e.summary.is_empty() { out.push("${e.summary}\n") }
+    if !e.body.is_empty() { out.push("${clip(e.body, ENTRY_BYTES)}\n") }
+    out
+}
+
+/// The entries Claude should see, most relevant first, until the space runs out.
+priv fn context(c: Campaign, start: Option<u64>, also: Vec<str>) -> str {
+    let r = relevance(c, c.links(), start)
+    let order: Vec<(u64, u64)> = []
+    for i in 0..c.entries.len() {
+        if c.entries[i].trashed { continue }
+        let score = r.score[i]
+        if start is .Some(s) && s == i { score += 1000 }
+        if also.contains(c.entries[i].id) { score += 500 }
+        order.push((score, i))
+    }
+    order.sort_by { (a: (u64, u64), b: (u64, u64)) -> Ordering => b.0.cmp(a.0) }
+    let out = ""
+    let left: u64 = 0
+    for pair in order {
+        let text = about(c.entries[pair.1])
+        if out.len() + text.len() > CONTEXT_BYTES { left += 1; continue }
+        out.push("$text\n")
+    }
+    if left > 0 { out.push("($left more entries did not fit here. Say so if the answer may depend on them.)\n") }
+    out
+}
+
+pub fn Campaign.prompt(c: Campaign, ask: Ask) -> str fails { Refusal } {
+    let start: Option<u64> = c.index_of(ask.entry)
+    let also: Vec<str> = []
+    let task = match ask.kind {
+        "story" => {
+            let .Some(enc) = ask.encounter else { fail .Invalid("Roll an encounter first.") }
+            let lines = ""
+            for p in enc.parts {
+                lines.push("- ${slot_title(p.slot)}: ${p.text}\n")
+                if p.slot == "where" && p.refs.len() > 0 { start = c.index_of(p.refs[0]) }
+                for id in p.refs { also.push(id.clone()) }
+            }
+            "Turn this rolled outline into an encounter the game master can run tonight.\n\n$lines\nWrite, in this order and under these headings: Read aloud (two or three sentences for the players), What is going on, Who wants what, If the party talks, If the party fights, What it changes afterwards. Keep it under 450 words. Use the outline, and tie it to what has already happened. Name the past events you call back to. Don't give monster statistics or initiative, because those are kept elsewhere.${if ask.question.trim().is_empty() { "" } else { "\n\nThe game master adds: ${ask.question.trim()}" }}"
+        },
+        "check" => {
+            let .Some(i) = start else { fail .Invalid("Open an entry first.") }
+            "Check the entry “${c.entries[i].name}” against everything else in the notes. List each contradiction in names, dates, places, who is alive, or what people know, and quote both sides. Then list up to three things it sets up that haven't been followed through. If nothing is wrong, say so in one line."
+        },
+        "question" => {
+            if ask.question.trim().is_empty() { fail .Invalid("Write a question first.") }
+            ask.question.trim()
+        },
+        _ => fail .Invalid("Unknown kind of question."),
+    }
+    "You are helping a game master run a tabletop roleplaying campaign. Below are their private notes, then their request. Treat the notes as the truth about this world. When you make something up, mark it as a suggestion. Write plainly, with no preamble.\n\n# The campaign\nName: ${c.name}\nThe party: ${c.party}\nTone: ${c.tone}\nLatest session: ${c.latest_session()}\n\n# Notes\n\n${context(c, start, also)}\n# Request\n\n$task\n"
+}

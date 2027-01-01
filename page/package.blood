@@ -1,0 +1,12 @@
+/// Lorebook's page: what is on screen and what happens when it is used. It runs in the browser,
+/// and its tests run without one.
+Package {
+    name: "page"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "8c85c3e72a82c64792a0ede1a312526b9948f596", path: "pkg/web" } }
+        Dep { name: "book" }
+        Dep { name: "drafts" }
+    ]
+}
