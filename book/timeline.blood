@@ -11,6 +11,8 @@ pub struct Stretch {
     pub session: u64,
     pub entry: str = "",
     pub moments: Vec<u64> = [],
+    /// Steps that clocks took: the clock's position in the entries, and which step it was.
+    pub ticks: Vec<(u64, u64)> = [],
 }
 
 /// Events, played encounters and the characters' notes, under the session they belong to.
@@ -27,6 +29,13 @@ pub fn Campaign.timeline(c: Campaign) -> Vec<Stretch> {
             if e.kind == "session" && out[k].entry.is_empty() { out[k].entry = e.id.clone() } else { out[k].moments.push(i) }
         }
     }
+    for i in 0..c.entries.len() {
+        let e = c.entries[i]
+        if e.trashed { continue }
+        for n in 0..e.ticks.len() {
+            for k in 0..out.len() { if out[k].session == e.ticks[n] { out[k].ticks.push((i, n)) } }
+        }
+    }
     for k in 0..out.len() {
         // Sorting keeps the order they were written in where this finds no difference.
         out[k].moments.sort_by { (a: u64, b: u64) -> Ordering =>
@@ -34,7 +43,9 @@ pub fn Campaign.timeline(c: Campaign) -> Vec<Stretch> {
             let y = c.entries[b]
             if x.kind != y.kind { return rank(x.kind).cmp(rank(y.kind)) }
             if x.session > 0 { return Ordering.Equal }
-            year_of(x.date).cmp(year_of(y.date))
+            let years = year_of(x.date).cmp(year_of(y.date))
+            if years != Ordering.Equal { return years }
+            c.day_of(x).cmp(c.day_of(y))
         }
     }
     out
@@ -44,10 +55,16 @@ priv fn rank(kind: str) -> u64 {
     match kind { "session" => 0, "event" => 1, "encounter" => 2, _ => 3 }
 }
 
+/// The day an entry is dated, counted in the campaign's own calendar, or 0.
+priv fn Campaign.day_of(c: Campaign, e: Entry) -> i64 {
+    match c.almanac.read(e.date, 0) { .Some(d) => c.almanac.count(d), .None => 0 }
+}
+
 /// Every session number in use, in order, and 0 if there is any history.
 priv fn Campaign.sessions(c: Campaign) -> Vec<u64> {
     let out: Vec<u64> = []
     for e in c.entries {
+        if !e.trashed { for n in e.ticks { if !out.contains(n) { out.push(n) } } }
         if e.trashed || (e.session == 0 && e.kind != "event") { continue }
         if !TIMED.contains(e.kind) { continue }
         if !out.contains(e.session) { out.push(e.session) }
@@ -76,4 +93,55 @@ pub fn year_of(date: str) -> i64 {
     if !some { return 2_000_000_000 }
     let low = std.text.lower(date)
     if low.contains(" ago") || low.contains(" before") || low.contains(" bc") || low.starts_with("-") { -last } else { last }
+}
+
+// ── The calendar ─────────────────────────────────────────────────────────────
+
+/// The last day the notes are dated, which is as close to today as they get.
+pub fn Campaign.today(c: Campaign) -> Option<almanac.Day> {
+    let out: Option<almanac.Day> = .None
+    let latest: u64 = 0
+    for e in c.entries {
+        if e.trashed || e.session == 0 || e.session < latest { continue }
+        let .Some(d) = c.almanac.read(e.date, 0) else { continue }
+        if out is .Some(o) { if e.session == latest && c.almanac.count(o) >= c.almanac.count(d) { continue } }
+        latest = e.session
+        out = .Some(d)
+    }
+    out
+}
+
+/// The session a day falls in: the last one dated no later, or 0 for before them all.
+pub fn Campaign.session_on(c: Campaign, d: almanac.Day) -> u64 {
+    let out: u64 = 0
+    for e in c.entries {
+        if e.trashed || e.kind != "session" || e.session < out { continue }
+        if c.almanac.read(e.date, 0) is .Some(x) { if c.almanac.count(x) <= c.almanac.count(d) { out = e.session } }
+    }
+    out
+}
+
+/// Everything dated in that month, with its day, or 0 for some time that month.
+pub fn Campaign.month(c: Campaign, year: i64, month: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for i in 0..c.entries.len() {
+        let e = c.entries[i]
+        if e.trashed || e.date.is_empty() { continue }
+        let .Some(d) = c.almanac.read(e.date, 0) else { continue }
+        if d.year == year && d.month == month { out.push((d.day, i)) }
+    }
+    out.sort_by { (a: (u64, u64), b: (u64, u64)) -> Ordering => a.0.cmp(b.0) }
+    out
+}
+
+/// What is special about a day: its holidays, and any moon that is full or new.
+pub fn Campaign.omens(c: Campaign, d: almanac.Day) -> Vec<str> {
+    let out: Vec<str> = []
+    if !c.almanac.has(d) { return out }
+    for f in c.almanac.feasts { if f.month == d.month && f.day == d.day { out.push(f.name.clone()) } }
+    for m in c.almanac.moons {
+        let phase = c.almanac.phase(m, d)
+        if phase == "full moon" || phase == "new moon" { out.push("${m.name}: $phase") }
+    }
+    out
 }

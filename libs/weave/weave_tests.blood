@@ -1,0 +1,35 @@
+namespace weave
+
+fn far(all: Vec<Spot>, a: u64, b: u64) -> i64 {
+    let x = all[a].x - all[b].x
+    let y = all[a].y - all[b].y
+    x * x + y * y
+}
+
+test "everybody is inside the box, and nobody sits on anybody else" {
+    for n in [2u64, 3, 7, 20, 45] {
+        let ties: Vec<(u64, u64)> = []
+        for i in 1..n { ties.push((i, i / 2)) }
+        let all = layout(n, ties, 1000, 800, 60)
+        assert all.len() == n && all == layout(n, ties, 1000, 800, 60)
+        for a in 0..n {
+            assert all[a].x >= 60 && all[a].x <= 940 && all[a].y >= 60 && all[a].y <= 740
+            for b in a + 1..n {
+                let dx = all[a].x - all[b].x
+                let dy = all[a].y - all[b].y
+                assert dx * dx + dy * dy > 1200
+            }
+        }
+    }
+}
+
+test "what is tied sits closer than what isn't" {
+    let all = layout(6, [(0, 1), (1, 2), (0, 2), (3, 4), (4, 5), (3, 5)], 1000, 1000, 50)
+    assert far(all, 0, 1) < far(all, 0, 3) && far(all, 3, 4) < far(all, 1, 4)
+}
+
+test "odd graphs don't break it" {
+    assert layout(0, [], 100, 100, 10).is_empty()
+    assert layout(1, [(0, 0)], 100, 100, 10) == [Spot { x: 50, y: 50 }]
+    assert layout(2, [(0, 9)], 100, 100, 80).len() == 2
+}

@@ -1,0 +1,196 @@
+/// Getting ready for the next session, and who stands where with whom.
+namespace page
+
+pub fn draw_prep(s: State, mut v: web.View<Msg>) {
+    let c = s.campaign
+    let p = c.prepare()
+    v.div(key: "prep", id: "prep", class: "page scroll") { v =>
+        v.button("to-overview", "‹ Overview", .Go(.Overview), class: "link")
+        v.div(class: "home-head") { v =>
+            v.h2 { v => v.text("Prepare session ${p.session}") }
+            v.button("copy-prep", "Copy as text", .CopyPrep, class: "btn")
+        }
+        draw_note("prep-note", s.prep_note, mut v)
+        v.section(key: "last", label: "Last time") { v =>
+            v.h3 { v => v.text("Last time") }
+            if p.last is .Some(i) {
+                let e = c.entries[i]
+                v.button_with(e.id, .Open(e.id.clone()), class: "card recap") { v =>
+                    v.el("b") { v => v.text(e.name) }
+                    if !e.summary.is_empty() { v.span { v => v.text(e.summary) } }
+                    if !e.body.is_empty() { v.span(class: "whole") { v => v.text(e.body) } }
+                    if !e.date.is_empty() { v.small { v => v.text(e.date) } }
+                }
+            } else {
+                v.p(class: "note") { v => v.text(if c.latest_session() == 0 { "No session written up yet. This page gets better with each one." } else { "Session ${c.latest_session()} isn't written up yet." }) }
+            }
+            for i in p.since { draw_line(c.entries[i], "", mut v) }
+        }
+        draw_lines(c, "Open quests", p.quests, mut v)
+        draw_lines(c, "Ticking clocks", p.clocks, mut v)
+        draw_lines(c, "Loose threads", p.threads, mut v)
+        draw_lines(c, "Planned encounters", p.planned, mut v)
+        draw_lines(c, "Secrets, and where to find them", p.secrets, mut v)
+        draw_likely(c, "People likely to come up", p.people, mut v)
+        draw_likely(c, "Places likely to come up", p.places, mut v)
+        if !p.soon.is_empty() {
+            v.section(key: "soon", label: "Coming up") { v =>
+                v.h3 { v => v.text("In the next two weeks") }
+                v.ul(class: "soon") { v =>
+                    for x in p.soon {
+                        v.li { v =>
+                            v.el("b") { v => v.text("${c.almanac.write(x.0)} ") }
+                            v.text(x.1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_line(e: book.Entry, why: str, mut v: web.View<Msg>) {
+    let gist = e.gist()
+    v.button_with(e.id, .Open(e.id.clone()), class: "ref") { v =>
+        v.text(e.name)
+        if !gist.is_empty() { v.small { v => v.text(gist) } }
+        if !why.is_empty() { v.small(class: "why") { v => v.text(why) } }
+    }
+}
+
+priv fn draw_lines(c: book.Campaign, title: str, rows: Vec<u64>, mut v: web.View<Msg>) {
+    if rows.is_empty() { return }
+    v.section(key: title, label: title) { v =>
+        v.h3 { v => v.text(title) }
+        for i in rows { draw_line(c.entries[i], "", mut v) }
+    }
+}
+
+priv fn draw_likely(c: book.Campaign, title: str, rows: Vec<book.Likely>, mut v: web.View<Msg>) {
+    if rows.is_empty() { return }
+    v.section(key: title, label: title) { v =>
+        v.h3 { v => v.text(title) }
+        for x in rows { draw_line(c.entries[x.at], x.why, mut v) }
+    }
+}
+
+// ── The web of relationships ─────────────────────────────────────────────────
+
+/// From one point to another. `from` and `to` are positions in the points.
+priv struct Strand { from: u64, to: u64, how: str, note: str }
+
+/// A point's name and entry. The party has no entry.
+priv struct Knot { name: str, id: str }
+
+priv fn knot_at(mut all: Vec<Knot>, name: str, id: str) -> u64 {
+    for i in 0..all.len() { if all[i].id == id { return i } }
+    all.push(Knot { name: name.clone(), id: id.clone() })
+    all.len() - 1
+}
+
+priv fn strands(c: book.Campaign) -> (Vec<Knot>, Vec<Strand>) {
+    let knots: Vec<Knot> = []
+    let out: Vec<Strand> = []
+    for e in c.entries {
+        if e.trashed { continue }
+        for t in e.ties {
+            let .Some(i) = c.index_of(t.to) else { continue }
+            if c.entries[i].trashed { continue }
+            let from = knot_at(mut knots, e.name, e.id)
+            let to = knot_at(mut knots, c.entries[i].name, t.to)
+            out.push(Strand { from, to, how: t.how.clone(), note: t.note.clone() })
+        }
+        if e.kind == "faction" && !e.status.is_empty() && e.status != "neutral" {
+            let from = knot_at(mut knots, e.name, e.id)
+            let to = knot_at(mut knots, "The party", "")
+            out.push(Strand { from, to, how: e.status.clone(), note: "" })
+        }
+    }
+    (move knots, move out)
+}
+
+priv const WEB_WIDTH: u64 = 760
+priv const WEB_HEIGHT: u64 = 700
+
+priv fn tone(how: str) -> str {
+    let w = book.warmth(how)
+    if w > 0 { "warm" } else if w < 0 { "cold" } else { "even" }
+}
+
+/// An arrowhead just short of `b`, coming from `a`.
+priv fn arrow(a: weave.Spot, b: weave.Spot) -> str {
+    let dx = (b.x - a.x).to_f64()
+    let dy = (b.y - a.y).to_f64()
+    let long = std.num.max(std.f64.sqrt(dx * dx + dy * dy), 1.0)
+    let ux = dx / long
+    let uy = dy / long
+    let tip_x = b.x.to_f64() - ux * 15.0
+    let tip_y = b.y.to_f64() - uy * 15.0
+    let back_x = tip_x - ux * 17.0
+    let back_y = tip_y - uy * 17.0
+    "M${tip_x.to_i64()} ${tip_y.to_i64()}L${(back_x - uy * 8.0).to_i64()} ${(back_y + ux * 8.0).to_i64()}L${(back_x + uy * 8.0).to_i64()} ${(back_y - ux * 8.0).to_i64()}Z"
+}
+
+pub fn draw_web(s: State, mut v: web.View<Msg>) {
+    let found = strands(s.campaign)
+    let knots = found.0
+    let all = found.1
+    v.div(key: "web", id: "web", class: "page scroll") { v =>
+        v.button("to-overview", "‹ Overview", .Go(.Overview), class: "link")
+        v.h2 { v => v.text("Relationships") }
+        if all.is_empty() {
+            v.p { v => v.text("Nobody feels anything about anybody yet. Open a person, a character or a faction, and choose Add a relationship under Connections. Or set how a faction feels about the party.") }
+            return
+        }
+        let pairs: Vec<(u64, u64)> = []
+        for x in all { pairs.push((x.from, x.to)) }
+        let at = weave.layout(knots.len(), pairs, WEB_WIDTH, WEB_HEIGHT, 70)
+        v.el("svg", class: "web") { v =>
+            v.attr("viewBox", "0 0 $WEB_WIDTH $WEB_HEIGHT")
+            v.attr("role", "img")
+            v.attr("aria-label", "A web of ${knots.len()} names. The list below says the same in words.")
+            for x in all {
+                let a = at[x.from]
+                let b = at[x.to]
+                let class = tone(x.how)
+                v.el("g", class: class) { v =>
+                    v.el("path") { v => v.attr("d", "M${a.x} ${a.y}L${b.x} ${b.y}") }
+                    v.el("path", class: "tip") { v => v.attr("d", arrow(a, b)) }
+                }
+            }
+            for i in 0..knots.len() {
+                v.el("g", class: if knots[i].id.is_empty() { "knot party" } else { "knot" }) { v =>
+                    if !knots[i].id.is_empty() { v.on_click(.Open(knots[i].id.clone())) }
+                    v.el("circle") { v =>
+                        v.attr("cx", "${at[i].x}")
+                        v.attr("cy", "${at[i].y}")
+                        v.attr("r", "11")
+                    }
+                    v.el("text") { v =>
+                        // Names near an edge lean inward, so that they stay in the picture.
+                        let left = at[i].x < 170
+                        let right = at[i].x > WEB_WIDTH.to_i64() - 170
+                        v.attr("x", "${if left { at[i].x - 50 } else if right { at[i].x + 50 } else { at[i].x }}")
+                        v.attr("y", "${at[i].y - 22}")
+                        v.attr("text-anchor", if left { "start" } else if right { "end" } else { "middle" })
+                        v.text(book.clip(knots[i].name, 24))
+                    }
+                }
+            }
+        }
+        v.p(class: "note key") { v =>
+            v.span(class: "warm") { v => v.text("Warm") }
+            v.span(class: "cold") { v => v.text("Cold") }
+            v.span(class: "even") { v => v.text("Neither") }
+        }
+        for i in 0..all.len() {
+            let x = all[i]
+            let key = "strand-$i"
+            let line = if knots[x.to].id.is_empty() { "${knots[x.from].name}: ${x.how} to the party" } else { "${knots[x.from].name} ${x.how} ${knots[x.to].name}" }
+            v.button_with(key, .Open(knots[x.from].id.clone()), class: "ref") { v =>
+                v.text(line)
+                if !x.note.is_empty() { v.small { v => v.text(x.note) } }
+            }
+        }
+    }
+}

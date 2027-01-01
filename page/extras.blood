@@ -1,0 +1,187 @@
+/// The parts of an entry's page that only some kinds have.
+namespace page
+
+/// Everybody in the open campaign who can be chosen, `at` included even if they're in the bin.
+priv fn draw_people(s: State, none: str, at: str, places: bool, not: str, mut v: web.View<Msg>) {
+    v.option("", none, at.is_empty())
+    for kind in ["character", "npc", "faction", "monster", "god", "place"] {
+        if kind == "place" && !places { continue }
+        let any = false
+        for e in s.campaign.entries { if e.kind == kind && e.id != not && (!e.trashed || e.id == at) { any = true } }
+        if !any { continue }
+        v.el("optgroup", key: kind) { v =>
+            v.attr("label", book.kind_title(kind))
+            for e in s.campaign.entries {
+                if e.kind == kind && e.id != not && (!e.trashed || e.id == at) { v.option(e.id, e.name, e.id == at) }
+            }
+        }
+    }
+}
+
+pub fn draw_who(s: State, e: book.Entry, mut v: web.View<Msg>) {
+    v.div(key: "who") { v =>
+        v.label { v =>
+            v.text("${book.who_title(e.kind)} ")
+            v.select(key: "f-who") { v =>
+                v.on_change { move t => .Who(t) }
+                draw_people(s, if e.kind == "item" { "Nobody, or nobody knows" } else { "Not set" }, e.who, e.kind == "item", "", mut v)
+            }
+        }
+        if e.past.is_empty() { return }
+        v.p(class: "note past") { v =>
+            v.text("Before that: ")
+            for i in 0..e.past.len() {
+                // The last one to have it comes first.
+                let id = e.past[e.past.len() - 1 - i]
+                let .Some(at) = s.campaign.index_of(id) else { continue }
+                let name = s.campaign.entries[at].name
+                v.span(key: id, class: "chip") { v =>
+                    v.button("open", name, .Open(id.clone()), class: "link")
+                    v.button_with("forget", .Forget(id.clone()), class: "drop") { v =>
+                        v.aria(.Label("Forget that $name had it"))
+                        v.text("×")
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_clock(e: book.Entry, mut v: web.View<Msg>) {
+    let steps = e.steps()
+    v.div(key: "clock", class: "ticker") { v =>
+        if steps.is_empty() {
+            v.p(class: "note") { v => v.text("Write the steps below, and then move it on whenever the party lets one happen.") }
+            return
+        }
+        v.ol { v =>
+            for i in 0..steps.len() {
+                let key = "$i"
+                let class = if i < e.ticks.len() { "past" } else if i == e.ticks.len() { "next" } else { "" }
+                v.li(key: key, class: class) { v =>
+                    v.text(steps[i])
+                    if i < e.ticks.len() && e.ticks[i] > 0 { v.small { v => v.text(" Session ${e.ticks[i]}") } }
+                }
+            }
+        }
+        v.div(class: "row") { v =>
+            v.button("tick", "The next step happens", .Tick, class: "btn", disabled: e.ticks.len() >= steps.len())
+            v.button("untick", "Take one back", .Untick, class: "btn quiet", disabled: e.ticks.is_empty())
+        }
+    }
+}
+
+pub fn draw_details(e: book.Entry, mut v: web.View<Msg>) {
+    for d in book.details_of(e.kind) {
+        let box = "detail-${d.key}"
+        let key = "f-${d.key}"
+        v.label(key: box) { v =>
+            v.text("${d.title} ")
+            v.field(key, "", e.detail(d.key), kind: .Area, class: "detail", placeholder: d.hint, attrs: [("rows", if d.key == "steps" { "5" } else { "2" })]) { move t => .Detail(d.key.clone(), t) }
+        }
+    }
+}
+
+// ── Relationships ────────────────────────────────────────────────────────────
+
+pub fn draw_bonds(s: State, e: book.Entry, mut v: web.View<Msg>) {
+    let c = s.campaign
+    v.div(key: "bonds") { v =>
+        v.h3 { v => v.text("Relationships") }
+        for t in e.ties {
+            let .Some(i) = c.index_of(t.to) else { continue }
+            let to = c.entries[i]
+            v.div(key: t.to, class: "bond") { v =>
+                v.button_with("open", .Open(t.to.clone()), class: "ref") { v =>
+                    v.text("${t.how} ${to.name}")
+                    if !t.note.is_empty() { v.small { v => v.text(t.note) } }
+                }
+                v.button_with("drop", .DropTie(t.to.clone()), class: "drop") { v =>
+                    v.aria(.Label("Remove what ties them to ${to.name}"))
+                    v.text("×")
+                }
+            }
+        }
+        for o in c.entries {
+            if o.trashed { continue }
+            for t in o.ties {
+                if t.to != e.id { continue }
+                let key = "from-${o.id}"
+                v.button_with(key, .Open(o.id.clone()), class: "ref") { v =>
+                    v.text("${o.name} ${t.how} them")
+                    if !t.note.is_empty() { v.small { v => v.text(t.note) } }
+                }
+            }
+        }
+        v.details { v =>
+            v.el("summary") { v => v.text("Add a relationship") }
+            v.form("add-tie", "", { move _f => .AddTie }) { v =>
+                v.label { v =>
+                    v.text("${e.name} ")
+                    v.select(key: "tie-how") { v =>
+                        v.on_change { move t => .TieHow(t) }
+                        for h in book.BONDS { v.option(h, h, h == s.tie.how) }
+                    }
+                }
+                v.label { v =>
+                    v.text("Whom ")
+                    v.select(key: "tie-to") { v =>
+                        v.on_change { move t => .TieTo(t) }
+                        draw_people(s, "Choose", s.tie.to, false, e.id, mut v)
+                    }
+                }
+                v.label { v =>
+                    v.text("Why ")
+                    v.field("tie-note", "", s.tie.note, autocomplete: "off", placeholder: "Optional") { move t => .TieNote(t) }
+                }
+                v.submit("Add", class: "btn", disabled: s.tie.to.is_empty())
+            }
+        }
+    }
+}
+
+// ── Handouts ─────────────────────────────────────────────────────────────────
+
+pub fn draw_picture(e: book.Entry, mut v: web.View<Msg>) {
+    v.div(key: "picture", class: "picture") { v =>
+        if !e.picture.is_empty() {
+            v.el("img") { v =>
+                v.attr("src", "/api/picture/${e.picture}")
+                v.attr("alt", "The picture on this handout")
+            }
+        }
+        v.div(class: "row") { v =>
+            v.button("show", "Show it to the players", .Go(.Show), class: "btn gold")
+            v.link("/api/handout/${e.id}", class: "btn", key: "send", title: "A file with only what the players may see") { v =>
+                v.attr("download", "")
+                v.text("Save it to send")
+            }
+            v.label(class: "btn quiet file") { v =>
+                v.text(if e.picture.is_empty() { "Add a picture" } else { "Change the picture" })
+                v.el("input", id: PICTURE) { v =>
+                    v.attr("type", "file")
+                    v.attr("accept", "image/png,image/jpeg,image/gif,image/webp")
+                    v.on(web.CHANGE) { _ => .Some(.PickPicture) }
+                }
+            }
+            if !e.picture.is_empty() { v.button("drop-picture", "Take the picture off", .DropPicture, class: "link") }
+        }
+    }
+}
+
+/// A handout by itself, with nothing else of the notebook on the screen.
+pub fn draw_handout(e: book.Entry, mut v: web.View<Msg>) {
+    v.main(class: "handout", key: "handout") { v =>
+        v.el("article") { v =>
+            v.h1 { v => v.text(e.name) }
+            if !e.picture.is_empty() {
+                v.el("img") { v =>
+                    v.attr("src", "/api/picture/${e.picture}")
+                    v.attr("alt", "")
+                }
+            }
+            if !e.body.is_empty() { v.p { v => v.text(e.body) } }
+        }
+        v.button("done", "Done", .Open(e.id.clone()), class: "btn quiet")
+    }
+}

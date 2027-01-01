@@ -1,0 +1,6 @@
+/// Calendars for worlds that aren't this one: months, weeks, moons and holidays.
+Package {
+    name: "almanac"
+    src: "."
+    caps: []
+}

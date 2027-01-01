@@ -11,6 +11,8 @@ pub struct Title {
     pub tone: str = "",
     /// Put away: kept, but out of sight.
     pub away: bool = false,
+    /// The world's own calendar, if it has one.
+    pub almanac: almanac.Almanac = almanac.Almanac {},
 }
 
 @derive(std.Json, Eq)
@@ -61,13 +63,15 @@ pub fn Shelf.binned(s: Shelf, e: Entry) -> bool {
 }
 
 /// A copy of one campaign. A note that goes everywhere has no session, because each campaign
-/// counts its own. A note whose writer has left says who that was.
+/// counts its own. A note whose writer has left says who that was. What points at an entry of
+/// another campaign is left out.
 pub fn Shelf.campaign(s: Shelf, here: str) -> Campaign {
     let out = Campaign { next_id: s.next_id }
     if s.title_at(here) is .Some(i) {
         out.name = s.campaigns[i].name.clone()
         out.party = s.campaigns[i].party.clone()
         out.tone = s.campaigns[i].tone.clone()
+        out.almanac = s.campaigns[i].almanac.clone()
     }
     for e in s.entries {
         if !s.holds(here, e) { continue }
@@ -77,9 +81,17 @@ pub fn Shelf.campaign(s: Shelf, here: str) -> Campaign {
         if s.index_of(e.owner) is .Some(w) {
             if !s.holds(here, s.entries[w]) { copy.status = "by ${s.entries[w].name}" }
         }
+        if !s.reaches(here, copy.who) { copy.who = "" }
+        copy.past.retain({ id => s.reaches(here, id) })
+        copy.ties.retain({ t => s.reaches(here, t.to) })
         out.entries.push(move copy)
     }
     out
+}
+
+/// Whether `id` is an entry of campaign `here`.
+priv fn Shelf.reaches(s: Shelf, here: str, id: str) -> bool {
+    match s.index_of(id) { .Some(i) => s.holds(here, s.entries[i]), .None => false }
 }
 
 /// Settles where an entry belongs, and refuses one that belongs nowhere.
@@ -100,6 +112,12 @@ priv fn Shelf.place(s: Shelf, mut e: Entry) fails { Refusal } {
     if !e.owner.is_empty() {
         let .Some(w) = s.index_of(e.owner) else { fail .Invalid("That character isn't here any more.") }
         if e.kind != "note" || s.entries[w].kind != "character" { fail .Invalid("Only a character can keep notes of their own.") }
+    }
+    for id in e.points_at() {
+        let .Some(w) = s.index_of(id) else { fail .Invalid("Somebody this points at isn't here any more.") }
+        let kind = s.entries[w].kind
+        if !is_somebody(kind) && !(e.kind == "item" && kind == "place") { fail .Invalid("“${s.entries[w].name}” can't have that.") }
+        if id == e.id { fail .Invalid("“${e.name}” can't point at itself.") }
     }
     if e.campaign.is_empty() {
         if e.kind != "character" && e.owner.is_empty() { fail .Invalid("Open a campaign first.") }
@@ -139,6 +157,7 @@ pub fn Shelf.entitle(mut s: Shelf, move t: Title) -> u64 fails { Refusal } {
     t.tone = t.tone.trim()
     if t.name.is_empty() { fail .Invalid("Give it a name first.") }
     if t.name.len() > 200 { fail .Invalid("That name is too long.") }
+    t.almanac.check() catch { almanac.Unclear { why } => fail .Invalid(why) }
     if t.id.is_empty() {
         t.id = "c${s.next_id}"
         s.next_id += 1
@@ -154,7 +173,7 @@ pub fn Shelf.entitle(mut s: Shelf, move t: Title) -> u64 fails { Refusal } {
 pub fn Shelf.take_in(mut s: Shelf, c: Campaign) -> u64 fails { Refusal } {
     c.check()?
     let name = if c.name.trim().is_empty() { "My campaign" } else { c.name.clone() }
-    let at = s.entitle(Title { name, party: c.party.clone(), tone: c.tone.clone() })?
+    let at = s.entitle(Title { name, party: c.party.clone(), tone: c.tone.clone(), almanac: c.almanac.clone() })?
     let home = s.campaigns[at].id.clone()
     let first = s.next_id
     for i in 0..c.entries.len() {
@@ -162,6 +181,13 @@ pub fn Shelf.take_in(mut s: Shelf, c: Campaign) -> u64 fails { Refusal } {
         e.id = "e${first + i}"
         if e.kind == "character" { e.plays = [home.clone()] } else { e.campaign = home.clone() }
         if c.index_of(e.owner) is .Some(w) { e.owner = "e${first + w}" }
+        e.who = match c.index_of(e.who) { .Some(w) => "e${first + w}", .None => "" }
+        let past: Vec<str> = []
+        for id in e.past { if c.index_of(id) is .Some(w) { past.push("e${first + w}") } }
+        e.past = move past
+        let ties: Vec<Tie> = []
+        for t in e.ties { if c.index_of(t.to) is .Some(w) { ties.push(Tie { to: "e${first + w}", ..t.clone() }) } }
+        e.ties = move ties
         s.entries.push(move e)
     }
     s.next_id = first + c.entries.len()
@@ -175,6 +201,7 @@ pub fn Shelf.check(s: Shelf) fails { Refusal } {
     for t in s.campaigns {
         if t.id.is_empty() || !seen.insert(t.id.clone()) { fail .Invalid("Two campaigns share an id, or one has none.") }
         check_id(t.id, "c", s.next_id)?
+        t.almanac.check() catch { almanac.Unclear { why } => fail .Invalid(why) }
     }
     for e in s.entries {
         let copy = e.clone()

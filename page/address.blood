@@ -25,11 +25,11 @@ pub fn Address.get(a: Address, name: str) -> str {
 pub fn State.whereabouts(s: State) -> Address {
     if s.home { return Address { text: "/" } }
     let at = match s.section() {
-        .Overview => "overview",
-        .Timeline => "timeline",
+        .Overview => if s.panel == Panel.Prep { "prep" } else if s.panel == Panel.Web { "web" } else { "overview" },
+        .Timeline => if s.calendar { "calendar" } else { "timeline" },
         .Ask => "ask",
         .Generate => "generate",
-        .Notes => if s.panel == Panel.Write && !s.current.is_empty() { s.current.clone() } else { "notes" },
+        .Notes => if s.panel == Panel.Show { "show-${s.current}" } else if s.panel == Panel.Write && !s.current.is_empty() { s.current.clone() } else { "notes" },
     }
     Address { text: "/?c=${s.here}&at=$at" }
 }

@@ -9,6 +9,10 @@ pub struct Notebook {
     pub claude: bool,
 }
 
+/// The name a picture was saved under.
+@derive(std.Json)
+pub struct Saved { pub name: str }
+
 @derive(std.Json)
 pub struct Prompt { pub prompt: str }
 

@@ -6,6 +6,11 @@ pub fn draw_timeline(s: State, mut v: web.View<Msg>) {
     let line = c.timeline()
     v.div(key: "timeline", id: "timeline", class: "scroll") { v =>
         v.h2 { v => v.text("Timeline") }
+        draw_timeline_ways(s, mut v)
+        if s.calendar {
+            draw_calendar(s, mut v)
+            return
+        }
         if line.is_empty() {
             v.p(class: "note") { v => v.text("Nothing has happened yet. Sessions and events show up here in order. An event without a session number counts as history.") }
         }
@@ -32,7 +37,7 @@ priv fn draw_stretch(s: State, st: book.Stretch, mut v: web.View<Msg>) {
                     v.button_with("session", .Open(e.id.clone()), class: "moment session") { v =>
                         v.attr("id", "at-${e.id}")
                         v.el("b") { v => v.text(called(c, e)) }
-                        if !e.date.is_empty() { v.span(class: "when") { v => v.text(e.date) } }
+                        draw_when(c, e, mut v)
                         if !e.summary.is_empty() { v.small { v => v.text(e.summary) } }
                     }
                 },
@@ -47,14 +52,33 @@ priv fn draw_stretch(s: State, st: book.Stretch, mut v: web.View<Msg>) {
                 v.li(key: e.id) { v =>
                     v.button_with("open", .Open(e.id.clone()), class: class) { v =>
                         v.attr("id", "at-${e.id}")
-                        v.el("b") { v => v.text(e.name) }
-                        if !e.date.is_empty() { v.span(class: "when") { v => v.text(e.date) } }
+                        v.el("b") { v => v.text(called(c, e)) }
+                        draw_when(c, e, mut v)
                         v.small { v => v.text(told(e)) }
+                    }
+                }
+            }
+            for t in st.ticks {
+                let e = c.entries[t.0]
+                let steps = e.steps()
+                let key = "${e.id}-${t.1}"
+                v.li(key: key) { v =>
+                    v.button_with("open", .Open(e.id.clone()), class: "moment clock") { v =>
+                        v.el("b") { v => v.text(if t.1 < steps.len() { steps[t.1].clone() } else { e.name.clone() }) }
+                        v.small { v => v.text("${e.name}, step ${t.1 + 1} of ${steps.len()}") }
                     }
                 }
             }
         }
     }
+}
+
+/// The date, and what else is special about that day.
+priv fn draw_when(c: book.Campaign, e: book.Entry, mut v: web.View<Msg>) {
+    if e.date.is_empty() { return }
+    let parts: Vec<str> = [e.date.clone()]
+    if c.almanac.read(e.date, 0) is .Some(d) { for o in c.omens(d) { parts.push(o.clone()) } }
+    v.span(class: "when") { v => v.text(std.text.join(parts, " · ")) }
 }
 
 /// A character's note is mostly called "Session 3", which says little under session 3.

@@ -62,7 +62,8 @@ pub fn Campaign.recall(c: Campaign, question: str) -> Reply {
         if e.trashed { continue }
         let about = "${e.name} ${e.aka} ${if e.kind == "npc" || e.kind == "character" || e.kind == "session" { "" } else { kind_name(e.kind) }} ${e.status}"
         if c.index_of(e.owner) is .Some(w) { about.push(" ${c.entries[w].name}") }
-        let text = "${e.summary}\n${e.body}"
+        // What is set down comes before what is told, so that "who has it" quotes the plain answer.
+        let text = "${std.text.join(c.facts(e), "\n")}\n${e.words()}"
         if !e.player.is_empty() { text.push("\nPlayed by ${e.player}.") }
         if !e.date.is_empty() { text.push("\n${e.name}: ${e.date}.") }
         docs.push(recall.Doc { about: move about, text: move text, from: spans[i].0, to: spans[i].1, dated: e.session > 0 })
@@ -90,6 +91,20 @@ pub fn Campaign.recall(c: Campaign, question: str) -> Reply {
 /// question already uses, and "" rather than a wild guess.
 priv fn Campaign.name_from(c: Campaign, question: str, i: u64, f: recall.Found) -> str {
     let asked = mentions.words_of(question)
+    // Who has it, and who had it, is written down as such.
+    let e = c.entries[i]
+    if asked.contains("who") && !who_title(e.kind).is_empty() {
+        let before = asked.contains("had") || asked.contains("before") || asked.contains("first") || asked.contains("used")
+        let has = asked.contains("has") || asked.contains("have") || asked.contains("holds") || asked.contains("carries") || asked.contains("owns") || asked.contains("got")
+        if e.kind == "item" && before { return if e.past.is_empty() { "" } else { c.called(e.past[e.past.len() - 1]) } }
+        let right = match e.kind {
+            "item" => has,
+            "quest" => asked.contains("gave") || asked.contains("wants") || asked.contains("asked") || asked.contains("hired"),
+            "clock" => asked.contains("behind"),
+            _ => asked.contains("knows"),
+        }
+        if right { return c.called(e.who) }
+    }
     if recall.given_name(f.core) is .Some(name) { if is_new(name, asked) { return name } }
     let kind = c.entries[i].kind
     let person = kind == "npc" || kind == "character"

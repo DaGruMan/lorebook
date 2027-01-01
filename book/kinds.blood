@@ -1,0 +1,183 @@
+/// What the kinds of entry have beyond a name and notes.
+namespace book
+
+/// A text that only some kinds have. `key` is one of its kind's [[details_of]].
+@derive(std.Json, Eq)
+pub struct Detail { pub key: str, pub text: str }
+
+pub struct DetailKind {
+    pub key: str,
+    pub title: str,
+    pub hint: str,
+}
+
+priv fn asked(key: str, title: str, hint: str) -> DetailKind {
+    DetailKind { key: key.clone(), title: title.clone(), hint: hint.clone() }
+}
+
+pub fn details_of(kind: str) -> Vec<DetailKind> {
+    match kind {
+        "item" => [asked("powers", "What it can do", "Opens any door that was locked in anger"), asked("cost", "Its curse, or its price", "Whoever carries it dreams its last bearer's dreams")],
+        "secret" => [asked("known", "What the party knows", "Nothing yet"), asked("clues", "Where they could find out", "The ferryman saw it. It's in the last line of the letter.")],
+        "quest" => [asked("reward", "What was promised", "200 gold, and a boat")],
+        "clock" => [asked("steps", "What happens if nobody stops it, a step on each line", "They buy up every boat\nThe lighthouse goes dark\nThe harbor is theirs")],
+        "god" => [asked("domain", "What they watch over", "Tides, debts and the newly drowned"), asked("signs", "Their signs and their faithful", "Salt on a doorstep")],
+        "monster" => [asked("habits", "How it behaves", "Hunts by sound, and never the same street twice"), asked("weakness", "What it can't stand", "Bells")],
+        "handout" => [asked("private", "Only for you", "What it really means, or who wrote it")],
+        _ => [],
+    }
+}
+
+pub fn Entry.detail(e: Entry, key: str) -> str {
+    for d in e.details { if d.key == key { return d.text.clone() } }
+    ""
+}
+
+pub fn Entry.set_detail(mut e: Entry, key: str, move text: str) {
+    for d in mut e.details {
+        if d.key == key { d.text = move text; return }
+    }
+    e.details.push(Detail { key: key.clone(), text })
+}
+
+/// What [[Entry.who]] stands for, or "" for a kind that has nobody.
+pub fn who_title(kind: str) -> str {
+    match kind {
+        "item" => "Who has it",
+        "quest" => "Who gave it",
+        "clock" => "Who is behind it",
+        "secret" => "Who knows",
+        _ => "",
+    }
+}
+
+/// Kinds that can have something, know something, or feel something.
+pub const SOMEBODY: Vec<str> = ["character", "npc", "faction", "god", "monster"]
+
+pub fn is_somebody(kind: str) -> bool { SOMEBODY.contains(kind) }
+
+/// How one feels about another, or what is between them. `how` is one of [[BONDS]].
+@derive(std.Json, Eq)
+pub struct Tie { pub to: str, pub how: str, pub note: str = "" }
+
+pub const BONDS: Vec<str> = ["loves", "trusts", "is family of", "serves", "owes", "wants something from", "distrusts", "fears", "hates"]
+
+/// 1 for warm, -1 for cold, and 0 for neither.
+pub fn warmth(how: str) -> i64 {
+    match how {
+        "loves" | "trusts" | "is family of" | "friendly" | "allied" => 1,
+        "distrusts" | "fears" | "hates" | "wary" | "hostile" => -1,
+        _ => 0,
+    }
+}
+
+/// The name of a picture as the server saves it: 32 hex digits and what kind it is.
+pub fn is_picture(name: str) -> bool {
+    let halves = std.text.split(name, ".")
+    if halves.len() != 2 || halves[0].len() != 32 { return false }
+    for i in 0..32 {
+        let b = halves[0].byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false }
+    }
+    ["png", "jpg", "gif", "webp"].to_vec().contains(halves[1])
+}
+
+/// Everything written in an entry, for searching and for finding names.
+pub fn Entry.words(e: Entry) -> str {
+    let out = "${e.summary}\n${e.body}"
+    for d in e.details { out.push("\n${d.text}") }
+    for t in e.ties { if !t.note.is_empty() { out.push("\n${t.note}") } }
+    out
+}
+
+/// The entries this one points at without naming them in its text.
+pub fn Entry.points_at(e: Entry) -> Vec<str> {
+    let out: Vec<str> = []
+    if !e.who.is_empty() { out.push(e.who.clone()) }
+    for id in e.past { if !out.contains(id) { out.push(id.clone()) } }
+    for t in e.ties { if !out.contains(t.to) { out.push(t.to.clone()) } }
+    out
+}
+
+/// Hands an item to somebody else, or to nobody, and remembers who had it.
+pub fn Entry.hand_to(mut e: Entry, move who: str) {
+    if who == e.who { return }
+    if e.kind == "item" && !e.who.is_empty() {
+        let old = e.who.clone()
+        e.past.retain({ id => id != old })
+        e.past.push(old)
+    }
+    e.who = move who
+}
+
+// ── Clocks ───────────────────────────────────────────────────────────────────
+
+pub fn Entry.steps(e: Entry) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in e.detail("steps").lines() { if !line.trim().is_empty() { out.push(line.trim()) } }
+    out
+}
+
+/// What happens next if nobody does anything, or "".
+pub fn Entry.next_step(e: Entry) -> str {
+    let steps = e.steps()
+    if e.ticks.len() < steps.len() { steps[e.ticks.len()].clone() } else { "" }
+}
+
+/// Moves a clock on by one step, in `session`. The last step ends it.
+pub fn Entry.tick(mut e: Entry, session: u64) {
+    let all = e.steps().len()
+    if e.ticks.len() >= all { return }
+    e.ticks.push(session)
+    if e.ticks.len() == all { e.status = "done" }
+}
+
+pub fn Entry.untick(mut e: Entry) {
+    if e.ticks.is_empty() { return }
+    let last = e.ticks.len() - 1
+    e.ticks.truncate(last)
+    if e.status == "done" { e.status = "running" }
+}
+
+// ── In words ─────────────────────────────────────────────────────────────────
+
+pub fn Campaign.called(c: Campaign, id: str) -> str {
+    match c.index_of(id) { .Some(i) => c.entries[i].name.clone(), .None => "" }
+}
+
+/// What an entry's settings say, as sentences.
+pub fn Campaign.facts(c: Campaign, e: Entry) -> Vec<str> {
+    let out: Vec<str> = []
+    let who = c.called(e.who)
+    if !who.is_empty() {
+        out.push(match e.kind {
+            "item" => "$who has ${e.name} now.",
+            "quest" => "$who gave the quest ${e.name}.",
+            "clock" => "$who is behind ${e.name}.",
+            _ => "$who knows the secret ${e.name}.",
+        })
+    }
+    for id in e.past {
+        let had = c.called(id)
+        if !had.is_empty() { out.push("$had had ${e.name} before.") }
+    }
+    for t in e.ties {
+        let to = c.called(t.to)
+        if to.is_empty() { continue }
+        let note = t.note.trim()
+        out.push("${e.name} ${t.how} $to${if note.is_empty() { "." } else { ": $note${if note.ends_with(".") { "" } else { "." }}" }}")
+    }
+    if e.kind == "faction" && !e.status.is_empty() { out.push("How ${e.name} feel about the party: ${e.status}.") }
+    if e.kind == "clock" {
+        let steps = e.steps()
+        for i in 0..std.num.min(e.ticks.len(), steps.len()) { if e.ticks[i] > 0 { out.push("In session ${e.ticks[i]}: ${steps[i]}.") } }
+        if e.status == "running" && !e.next_step().is_empty() { out.push("Next, unless somebody stops it: ${e.next_step()}.") }
+    }
+    out
+}
+
+priv fn upper_first(t: str) -> str {
+    if t.is_empty() { return "" }
+    let end = t.floor_char_boundary(1)
+    if end == 0 { t.clone() } else { "${std.text.upper(t[0..1])}${t[1..t.len()]}" }
+}

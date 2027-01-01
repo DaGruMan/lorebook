@@ -1,0 +1,185 @@
+namespace book
+
+fn table() -> Shelf fails { Refusal } {
+    let s = Shelf { campaigns: [Title { id: "c1", name: "One" }, Title { id: "c2", name: "Two" }], next_id: 1 }
+    s.add(Entry { kind: "npc", name: "Mara Vell", status: "alive", campaign: "c1" })?
+    s.add(Entry { kind: "npc", name: "Old Tam", status: "dead", campaign: "c1" })?
+    s.add(Entry { kind: "faction", name: "The Lamplighters", status: "hostile", campaign: "c1" })?
+    s.add(Entry { kind: "item", name: "The Silver Dagger", campaign: "c1", who: "e1", past: ["e2"], body: "It hums near water." })?
+    s.add(Entry { kind: "character", name: "Adda", plays: ["c1", "c2"], ties: [Tie { to: "e1", how: "trusts", note: "for now" }] })?
+    s.add(Entry { kind: "session", name: "Session 1", session: 1, date: "28 Ebb 611", campaign: "c1", body: "They met Mara Vell." })?
+    s.add(Entry { kind: "clock", name: "The harbor falls", who: "e3", status: "running", campaign: "c1", details: [Detail { key: "steps", text: "They buy the boats\n\nThe light goes out" }] })?
+    s.add(Entry { kind: "secret", name: "The bell is a lid", status: "hidden", campaign: "c1", details: [Detail { key: "clues", text: "Scratched inside the rim by Joss Vell" }] })?
+    s.add(Entry { kind: "quest", name: "Find the twelfth boat", who: "e1", status: "open", campaign: "c1" })?
+    s.add(Entry { kind: "place", name: "The Salt Crown", campaign: "c1" })?
+    s
+}
+
+fn refused(s: Shelf, e: Entry) -> bool {
+    let copy = s.clone()
+    try { copy.add(e.clone())?; false } catch { Refusal.Invalid(_) => true, _ => false }
+}
+
+test "who has it, and who had it" {
+    let c = table()?.campaign("c1")
+    assert c.recall("who has the silver dagger?").name == "Mara Vell"
+    assert c.recall("who had the silver dagger before?").name == "Old Tam"
+    assert c.recall("who gave them the quest about the twelfth boat?").name == "Mara Vell"
+    assert c.recall("who has the silver dagger?").finds[0].quote.contains("Mara Vell has The Silver Dagger")
+    c.entries[3].who = ""
+    assert c.recall("who has the silver dagger?").name == ""
+}
+
+test "what the new kinds hold is found by asking" {
+    let c = table()?.campaign("c1")
+    assert c.recall("what is scratched inside the rim?").finds[0].entry == "e8"
+    assert c.recall("how do the lamplighters feel about the party?").finds[0].entry == "e3"
+    assert c.recall("does Adda trust Mara?").finds[0].entry == "e5"
+    assert c.recall("what happens next with the harbor?").finds[0].quote.contains("They buy the boats")
+}
+
+test "an item remembers each owner once" {
+    let e = Entry { kind: "item", name: "Ring" }
+    for id in ["e1", "e2", "e1", "", "e3"] { e.hand_to(id.clone()) }
+    assert e.who == "e3" && e.past == ["e2", "e1"]
+    e.hand_to("e3")
+    assert e.past.len() == 2
+}
+
+test "what points at somebody counts as a mention, once" {
+    let c = table()?.campaign("c1")
+    c.entries[3].body = "Mara Vell sharpened it."
+    let found: u64 = 0
+    for l in c.links() { if l.source == "e4" && l.to == "e1" { found += 1 } }
+    assert found == 1
+    assert c.strangers(7) == ["Joss Vell"]
+}
+
+test "a relationship stays in the campaign it is part of" {
+    let s = table()?
+    assert s.campaign("c1").entries[4].ties.len() == 1
+    assert s.campaign("c2").entries[0].ties.is_empty()
+    assert !s.campaign("c2").to_markdown().contains("Mara")
+}
+
+test "settings that make no sense are refused" {
+    let s = table()?
+    assert refused(s, Entry { kind: "npc", name: "X", campaign: "c1", who: "e1" })
+    assert refused(s, Entry { kind: "item", name: "X", campaign: "c1", who: "e99" })
+    assert refused(s, Entry { kind: "item", name: "X", campaign: "c1", who: "e6" })
+    assert !refused(s, Entry { kind: "item", name: "X", campaign: "c1", who: "e10" })
+    assert refused(s, Entry { kind: "quest", name: "X", campaign: "c1", who: "e10" })
+    assert refused(s, Entry { kind: "place", name: "X", campaign: "c1", ties: [Tie { to: "e1", how: "hates" }] })
+    assert refused(s, Entry { kind: "npc", name: "X", campaign: "c1", ties: [Tie { to: "e1", how: "<b>" }] })
+    assert refused(s, Entry { kind: "event", name: "X", campaign: "c1", ticks: [1] })
+    assert refused(s, Entry { kind: "handout", name: "X", campaign: "c1", picture: "../../etc/passwd" })
+    assert !refused(s, Entry { kind: "handout", name: "X", campaign: "c1", picture: "0123456789abcdef0123456789abcdef.png" })
+    assert refused(s, Entry { kind: "lore", name: "X", campaign: "c1", picture: "0123456789abcdef0123456789abcdef.png" })
+}
+
+test "a campaign that is taken in keeps its relationships" {
+    let s = table()?
+    let c = s.campaign("c1")
+    let at = s.take_in(c)?
+    s.check()?
+    let d = s.campaign(s.campaigns[at].id)
+    let dagger = d.entries[3].clone()
+    assert d.called(dagger.who) == "Mara Vell" && dagger.who != "e1"
+    assert d.called(dagger.past[0]) == "Old Tam"
+    assert d.called(d.entries[4].ties[0].to) == "Mara Vell"
+}
+
+test "a notebook from before all this still opens" {
+    let old = "{\"version\":2,\"next_id\":3,\"campaigns\":[{\"id\":\"c1\",\"name\":\"Old\"}],\"entries\":[{\"id\":\"e2\",\"kind\":\"npc\",\"name\":\"Mara\",\"campaign\":\"c1\",\"rev\":4}]}"
+    let s = std.json.decode<Shelf>(old)?
+    s.check()?
+    assert s.entries[0].ties.is_empty() && s.campaigns[0].almanac.is_empty()
+}
+
+test "a clock moves on, ends, and can be turned back" {
+    let c = table()?.campaign("c1")
+    let e = c.entries[6].clone()
+    assert e.steps().len() == 2 && e.next_step() == "They buy the boats"
+    e.tick(1)
+    assert e.next_step() == "The light goes out" && e.status == "running"
+    c.entries[6] = e.clone()
+    let t = c.timeline()
+    assert t[0].session == 1 && t[0].ticks == [(6, 0)]
+    e.tick(2)
+    e.tick(2)
+    assert e.ticks == [1, 2] && e.status == "done"
+    e.untick()
+    assert e.ticks == [1] && e.status == "running"
+}
+
+test "getting ready lists what is still moving" {
+    let s = table()?
+    s.campaigns[0].almanac = almanac.from_text("Ebb 30\nSalt 30", "", "Pale 20", "2 Salt: Lamp Night")?
+    s.add(Entry { kind: "quest", name: "Done with", status: "done", campaign: "c1" })?
+    s.add(Entry { kind: "secret", name: "Everybody knows", status: "revealed", campaign: "c1" })?
+    let c = s.campaign("c1")
+    let p = c.prepare()
+    assert p.session == 2 && p.last == .Some(5)
+    assert p.quests == [8] && p.clocks == [6] && p.secrets == [7]
+    assert p.people[0].at == 0
+    for x in p.people { assert x.at != 1 }
+    let feast = false
+    for x in p.soon { if x.1 == "Lamp Night" { feast = x.0 == almanac.Day { year: 611, month: 1, day: 2 } } }
+    assert feast
+    let text = c.prep_text()
+    assert text.contains("session 2") && text.contains("Next: They buy the boats") && !text.contains("Everybody knows")
+}
+
+test "the calendar knows what happened when" {
+    let s = table()?
+    s.campaigns[0].almanac = almanac.from_text("Ebb 30\nSalt 30", "", "", "")?
+    s.add(Entry { kind: "event", name: "Late", date: "20 Salt 600", campaign: "c1" })?
+    s.add(Entry { kind: "event", name: "Early", date: "3 Salt 600", campaign: "c1" })?
+    let c = s.campaign("c1")
+    assert c.today() == .Some(almanac.Day { year: 611, month: 0, day: 28 })
+    assert c.session_on(almanac.Day { year: 612, month: 0, day: 1 }) == 1
+    assert c.session_on(almanac.Day { year: 611, month: 0, day: 27 }) == 0
+    assert c.month(600, 1) == [(3, 11), (20, 10)]
+    assert c.timeline()[0].moments == [11, 10]
+}
+
+test "everything that is generated fits the campaign and can be kept" {
+    let s = table()?
+    let c = s.campaign("c1")
+    c.add(Entry { kind: "event", name: "The fire", session: 1 })?
+    c.add(Entry { kind: "thread", name: "Who lit it?", status: "open" })?
+    for what in MAKES {
+        let tied: u64 = 0
+        for seed in 0..60 {
+            let m = c.make(MakeAsk { what: what.clone(), seed })
+            assert m == c.make(MakeAsk { what: what.clone(), seed })
+            for p in m.parts {
+                assert !p.text.contains("{") && !p.text.is_empty() && slot_title(p.slot) != "Where it leads"
+                if !p.refs.is_empty() { tied += 1 }
+                for id in p.refs { assert id != "e2" }
+            }
+            let e = m.to_entry()
+            check_entry(e)?
+            e.campaign = "c1"
+            let copy = s.clone()
+            copy.add(e)?
+        }
+        assert tied >= 60
+        assert !Campaign {}.make(MakeAsk { what: what.clone(), seed: 5 }).to_entry().name.is_empty()
+    }
+}
+
+test "what is held stays when the rest is rolled again" {
+    let c = table()?.campaign("c1")
+    for what in MAKES {
+        let first = c.make(MakeAsk { what: what.clone(), seed: 1 })
+        for p in first.parts {
+            for seed in 2..8 {
+                let next = c.make(MakeAsk { what: what.clone(), seed, keep: [p.clone()] })
+                let same = false
+                for q in next.parts { if q.slot == p.slot { same = q.template == p.template && (!p.template.is_empty() || q.text == p.text) } }
+                assert same
+            }
+        }
+    }
+}

@@ -60,12 +60,22 @@ pub fn draw_links(s: State, mut v: web.View<Msg>) {
 
 // ── The forge ────────────────────────────────────────────────────────────────
 
+priv const MAKINGS: Vec<(Making, str)> = [
+    (.Encounter, "Encounter"), (.Person, "Person"), (.Map, "Map"), (.Item, "Item"),
+    (.Treasure, "Treasure"), (.Tavern, "Tavern"), (.Rumor, "Rumor"), (.Plot, "Plot"),
+]
+
+/// The name that [[book.MAKES]] has for it, or "" for what has a generator of its own.
+pub fn make_of(m: Making) -> str {
+    match m { .Item => "item", .Treasure => "treasure", .Tavern => "tavern", .Rumor => "rumor", .Plot => "plot", _ => "" }
+}
+
 pub fn draw_forge(s: State, mut v: web.View<Msg>) {
     v.div(key: "forge", id: "pane-forge", class: "page scroll") { v =>
         v.h2 { v => v.text("Generate") }
         v.div(class: "choose", role: "group") { v =>
             v.aria(.Label("What to generate"))
-            for m in [(Making.Encounter, "Encounter"), (Making.Person, "Person"), (Making.Map, "Map")] {
+            for m in MAKINGS {
                 v.button_with(m.1, .Make(m.0), class: if s.making == m.0 { "on" } else { "" }) { v =>
                     v.aria(.Pressed(s.making == m.0))
                     v.text(m.1)
@@ -76,6 +86,7 @@ pub fn draw_forge(s: State, mut v: web.View<Msg>) {
             .Encounter => draw_encounter(s, mut v),
             .Person => draw_person(s, mut v),
             .Map => draw_map_maker(s, mut v),
+            _ => draw_make(s, make_of(s.making), mut v),
         }
         draw_note("forge-note", s.forge_note, mut v)
     }
@@ -106,6 +117,47 @@ priv fn draw_person(s: State, mut v: web.View<Msg>) {
                 for x in p.parts { draw_part(s, x, mut v) }
             }
             v.button("keep", "Keep ${p.name} in the notebook", .KeepPerson, class: "btn gold wide")
+        }
+    }
+}
+
+priv fn draw_make(s: State, what: str, mut v: web.View<Msg>) {
+    let key = "make-$what"
+    v.div(key: key) { v =>
+        v.p(class: "note") { v => v.text(match what {
+            "item" => "A thing with a name, a power, a price and a past.",
+            "treasure" => "Something to find, and the trouble that comes with it.",
+            "tavern" => "Somewhere to sit down. Kept as a place.",
+            "rumor" => "What people say, and whether it's true. Kept as a secret.",
+            _ => "Somebody who wants something, in five steps. Kept as a ticking clock.",
+        }) }
+        v.div(class: "fields") { v =>
+            v.label { v =>
+                v.text(if what == "plot" { "Around " } else { "Near " })
+                v.select(key: "make-place") { v =>
+                    v.on_change { move t => .Place(t) }
+                    draw_place_options(s, "Anywhere", s.place, mut v)
+                }
+            }
+            if what == "item" {
+                v.label { v =>
+                    v.text("What kind ")
+                    v.select(key: "make-sort") { v =>
+                        v.on_change { move t => .Sort(t) }
+                        v.option("any", "Surprise me", s.sort == "any")
+                        for x in trove.SORTS { v.option(x, trove.sort_title(x), x == s.sort) }
+                    }
+                }
+            }
+        }
+        let made: Option<book.Made> = if s.made is .Some(m) && m.what == what { s.made.clone() } else { .None }
+        let first = match what { "item" => "Roll an item", "treasure" => "Roll a treasure", "tavern" => "Roll a tavern", "rumor" => "Roll a rumor", _ => "Roll a plot" }
+        v.button("roll", if made is .Some(_) { "Roll again" } else { first }, .Roll, class: "btn gold wide")
+        if made is .Some(m) {
+            v.ol(class: "parts") { v =>
+                for x in m.parts { draw_part(s, x, mut v) }
+            }
+            v.button("keep", "Keep it in the notebook", .KeepMade, class: "btn gold wide")
         }
     }
 }

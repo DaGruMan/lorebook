@@ -1,0 +1,81 @@
+/// Lays out a small graph, up to about a hundred points, by letting ties pull and everything else
+/// push. The same graph always comes out the same.
+namespace weave
+
+@derive(Copy, Eq, Show)
+pub struct Spot { pub x: i64, pub y: i64 }
+
+/// Where each of `n` points goes in a box of `width` by `height`, keeping `margin` free around
+/// them. `ties` are pairs of points; one that names a point that isn't there is left out.
+pub fn layout(n: u64, ties: Vec<(u64, u64)>, width: u64, height: u64, margin: u64) -> Vec<Spot> {
+    let middle = Spot { x: (width / 2).to_i64(), y: (height / 2).to_i64() }
+    if n == 0 { return [] }
+    if n == 1 { return [middle] }
+    let count = n.to_f64()
+    let x: Vec<f64> = []
+    let y: Vec<f64> = []
+    // A sunflower spiral starts everybody apart, without any rolling of dice.
+    for i in 0..n {
+        let turn = i.to_f64() * 2.399963
+        let out = std.f64.sqrt((i.to_f64() + 0.5) / count)
+        x.push(out * std.f64.cos(turn))
+        y.push(out * std.f64.sin(turn))
+    }
+    let near = 1.6 / std.f64.sqrt(count)
+    let rounds: u64 = 220
+    for r in 0..rounds {
+        let dx: Vec<f64> = Vec.filled(n, 0.0)
+        let dy: Vec<f64> = Vec.filled(n, 0.0)
+        for a in 0..n {
+            for b in a + 1..n {
+                let ex = x[a] - x[b]
+                let ey = y[a] - y[b]
+                let far = std.num.max(ex * ex + ey * ey, 0.0001)
+                let push = near * near / far
+                dx[a] += ex * push
+                dy[a] += ey * push
+                dx[b] -= ex * push
+                dy[b] -= ey * push
+            }
+        }
+        for t in ties {
+            if t.0 >= n || t.1 >= n || t.0 == t.1 { continue }
+            let ex = x[t.0] - x[t.1]
+            let ey = y[t.0] - y[t.1]
+            let pull = std.f64.sqrt(ex * ex + ey * ey) / near
+            dx[t.0] -= ex * pull
+            dy[t.0] -= ey * pull
+            dx[t.1] += ex * pull
+            dy[t.1] += ey * pull
+        }
+        let step = 0.12 * (1.0 - r.to_f64() / rounds.to_f64()) + 0.002
+        for a in 0..n {
+            // A little gravity, so that what isn't tied to anything doesn't drift off.
+            dx[a] -= x[a] * 0.35
+            dy[a] -= y[a] * 0.35
+            let far = std.num.max(std.f64.sqrt(dx[a] * dx[a] + dy[a] * dy[a]), 0.0001)
+            let move_by = std.num.min(far, step)
+            x[a] += dx[a] / far * move_by
+            y[a] += dy[a] / far * move_by
+        }
+    }
+    let fit_x = fit(x, width, margin)
+    let fit_y = fit(y, height, margin)
+    let out: Vec<Spot> = []
+    for i in 0..n { out.push(Spot { x: fit_x[i], y: fit_y[i] }) }
+    out
+}
+
+/// Stretches one direction over the room there is.
+priv fn fit(at: Vec<f64>, size: u64, margin: u64) -> Vec<i64> {
+    let low = at[0]
+    let high = at[0]
+    for v in at { low = std.num.min(low, v); high = std.num.max(high, v) }
+    let room = if size > 2 * margin { (size - 2 * margin).to_f64() } else { 0.0 }
+    let out: Vec<i64> = []
+    for v in at {
+        let part = if high - low < 0.001 { 0.5 } else { (v - low) / (high - low) }
+        out.push((margin.to_f64() + part * room).to_i64())
+    }
+    out
+}

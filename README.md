@@ -1,16 +1,24 @@
 # Lorebook
 
 A private campaign notebook for a game master, written in [Blood](https://github.com/anomalyco/blood) 0.0.30 as a
-trial of the language. It keeps people, places, factions, events, lore, loose threads and session notes, links them
-by reading the text, and rolls encounters out of them. Initiative stays in D&D Beyond.
+trial of the language. It keeps people, places, items, quests, secrets, factions, events, lore and session notes, links them
+by reading the text, and rolls encounters, items and plots out of them. Initiative stays in D&D Beyond.
 
 - **Campaigns** have their own notes, sessions and everything else, and characters who play in them.
 - **Characters** have notes of their own, and play in any number of campaigns. Each note belongs to one campaign, or
   goes to all of theirs. What happened in one campaign doesn't show up in another, and a campaign keeps what was
   written in it after a character leaves.
-- **The timeline** puts history, sessions, events and the characters' notes in order, and each opens its page.
-- **Overview** is where a campaign opens: the latest session, its characters and what is still open.
-- **Generate** rolls encounters, people and maps. People come with a look, a wish, a secret and a tie to something already in
+- **Items** know who has them and who had them before. **Secrets** keep what is true, what the party knows and where they
+  could find out. **Quests** have a giver, a reward and an end. There are pages for gods, monsters and house rules too.
+- **Relationships** say who loves, hates or owes whom, and how each faction feels about the party, in words and as a web.
+- **Ticking clocks** are what happens if nobody steps in. Each step you let happen goes on the timeline.
+- **The timeline** puts history, sessions, events and the characters' notes in order, and each opens its page. Give the
+  world its own months, weeks, holidays and moons, and it can be read as a calendar too.
+- **Overview** is where a campaign opens: the latest session, its characters and what is still open. From there,
+  **Prepare session** puts on one page what happened last, what is still moving and who is likely to come up.
+- **Handouts** are letters and pictures for the players. Show one on the screen with nothing else around it, or save it as a
+  file to send. Players have no login of their own.
+- **Generate** rolls encounters, people, maps, items, treasure, taverns, rumors and villain plots. People come with a look, a wish, a secret and a tie to something already in
   your notes. Maps are of a dungeon, a town or a region, and come with what is in each room or town. Keep what you like.
 - **Ask** answers questions such as "what was the kid they met at the beginning called?" from all of those notes. It
   quotes the lines it found and says whose notes they're from. This is a search that runs in the browser, not an AI:
@@ -33,7 +41,8 @@ To run it on a Linux server instead, behind a password, see [`deploy/`](deploy/R
 
 Everything is in `data/lorebook.json`, which is plain text. A `data/campaign.json` from before there could be several
 campaigns is read once, and left as it is. Each day's first change copies the old file to
-`data/backups`. A damaged file is never saved over. To move elsewhere, take that file, or use Files in the app for Markdown.
+`data/backups`. Pictures on handouts are files in `data/pictures`. A damaged file is never saved over. To move elsewhere, take the whole `data` folder, or use Files in the app for Markdown. A version
+from before items and quests can't open a file that has them.
 
 ## Claude
 
@@ -55,6 +64,9 @@ Everything is Blood, including the page, which runs in the browser as WebAssembl
 | `libs/recall` | Library: answers a question with the passages that best fit it, allowing for other words, typos and time |
 | `libs/folk` | Library: names for people, towns and inns, and quick characters, from a seed |
 | `libs/atlas` | Library: maps of dungeons, towns and regions as SVG, from a seed |
+| `libs/trove` | Library: items, treasure, tavern and villain details, from a seed |
+| `libs/almanac` | Library: calendars for made-up worlds, with weeks, moons and holidays, and dates as people write them |
+| `libs/weave` | Library: lays out a small web of names so that what is tied sits close together |
 | `libs/drafts` | Library: saves while someone types, one save at a time, and tries again after a failure |
 | `deploy/` | Running it on a server: the locked-down service, the web server in front, and removing it again |
 | `web/` | Styles, fonts and the sample campaign |

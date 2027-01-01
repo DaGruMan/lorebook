@@ -1,0 +1,117 @@
+/// What to read before the next session: what happened, what is still moving, and who is likely to
+/// come up.
+namespace book
+
+/// An entry and why it is here. `at` is its position in the campaign's entries.
+@derive(Eq, Show)
+pub struct Likely { pub at: u64, pub why: str }
+
+@derive(Eq, Show)
+pub struct Prep {
+    /// The session to get ready for.
+    pub session: u64,
+    /// The last session's own entry, and what else happened in it.
+    pub last: Option<u64>,
+    pub since: Vec<u64>,
+    pub quests: Vec<u64>,
+    pub clocks: Vec<u64>,
+    pub threads: Vec<u64>,
+    pub planned: Vec<u64>,
+    /// Secrets the party doesn't have yet, those with a clue first.
+    pub secrets: Vec<u64>,
+    pub people: Vec<Likely>,
+    pub places: Vec<Likely>,
+    /// Holidays and moons in the next days, when there is a calendar and the last session has a date.
+    pub soon: Vec<(almanac.Day, str)>,
+}
+
+priv const DAYS_AHEAD: i64 = 14
+
+priv fn likely(c: Campaign, r: Relevance, kinds: Vec<str>, most: u64) -> Vec<Likely> {
+    let all = pool_of(c, kinds, [])
+    let score = r.score.clone()
+    all.sort_by { (a: u64, b: u64) -> Ordering => score[b].cmp(score[a]) }
+    let out: Vec<Likely> = []
+    for i in all {
+        if out.len() == most { break }
+        out.push(Likely { at: i, why: why_line(c, r, i, .None) })
+    }
+    out
+}
+
+pub fn Campaign.prepare(c: Campaign) -> Prep {
+    let latest = c.latest_session()
+    let out = Prep {
+        session: latest + 1, last: .None, since: [], quests: [], clocks: [], threads: [], planned: [], secrets: [], people: [], places: [], soon: [],
+    }
+    let bare: Vec<u64> = []
+    for i in 0..c.entries.len() {
+        let e = c.entries[i]
+        if e.trashed { continue }
+        match e.kind {
+            "session" => if latest > 0 && e.session == latest && out.last is .None { out.last = .Some(i) },
+            "event" => if latest > 0 && e.session == latest { out.since.push(i) },
+            "quest" => if e.status == "open" || e.status.is_empty() { out.quests.push(i) },
+            "clock" => if e.status == "running" || e.status.is_empty() { out.clocks.push(i) },
+            "thread" => if e.status != "resolved" { out.threads.push(i) },
+            "encounter" => if e.status == "planned" { out.planned.push(i) },
+            "secret" => if e.status != "revealed" { if e.detail("clues").trim().is_empty() { bare.push(i) } else { out.secrets.push(i) } },
+            _ => (),
+        }
+    }
+    for i in bare { out.secrets.push(i) }
+    let r = relevance(c, c.links(), .None)
+    out.people = likely(c, r, ["npc", "faction"], 6)
+    out.places = likely(c, r, ["place"], 4)
+    if c.today() is .Some(d) {
+        for n in 1i64..=DAYS_AHEAD {
+            let day = c.almanac.later(d, n)
+            for o in c.omens(day) { out.soon.push((day, o.clone())) }
+        }
+    }
+    out
+}
+
+priv fn Campaign.lines(c: Campaign, title: str, rows: Vec<u64>) -> str {
+    if rows.is_empty() { return "" }
+    let out = "\n$title\n"
+    for i in rows {
+        let more = c.entries[i].gist()
+        out.push("- ${c.entries[i].name}${if more.is_empty() { "" } else { ": $more" }}\n")
+    }
+    out
+}
+
+/// The line that matters most about an entry when getting ready.
+pub fn Entry.gist(e: Entry) -> str {
+    match e.kind {
+        "clock" => if e.next_step().is_empty() { e.summary.clone() } else { "Next: ${e.next_step()}" },
+        "secret" => if e.detail("clues").trim().is_empty() { e.summary.clone() } else { clip(e.detail("clues").trim(), 200) },
+        _ => if e.summary.is_empty() { clip(e.body, 200) } else { e.summary.clone() },
+    }
+}
+
+/// The whole page as plain text, for a printout or a phone.
+pub fn Campaign.prep_text(c: Campaign) -> str {
+    let p = c.prepare()
+    let out = "${if c.name.is_empty() { "Campaign" } else { c.name }}, session ${p.session}\n"
+    if p.last is .Some(i) {
+        let e = c.entries[i]
+        out.push("\nLast time: ${e.name}\n${e.summary}\n${e.body}\n")
+    }
+    out.push(c.lines("Also last session", p.since))
+    out.push(c.lines("Open quests", p.quests))
+    out.push(c.lines("Ticking clocks", p.clocks))
+    out.push(c.lines("Loose threads", p.threads))
+    out.push(c.lines("Planned encounters", p.planned))
+    out.push(c.lines("Secrets and where to find them", p.secrets))
+    let people: Vec<u64> = []
+    for x in p.people { people.push(x.at) }
+    for x in p.places { people.push(x.at) }
+    out.push(c.lines("Likely to come up", people))
+    if !p.soon.is_empty() {
+        out.push("\nComing up\n")
+        for x in p.soon { out.push("- ${c.almanac.write(x.0)}: ${x.1}\n") }
+    }
+    out
+}

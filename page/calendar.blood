@@ -1,0 +1,137 @@
+/// The world's own calendar, a month at a time, and the box it is typed in.
+namespace page
+
+pub fn draw_timeline_ways(s: State, mut v: web.View<Msg>) {
+    v.div(class: "choose two", role: "group") { v =>
+        v.aria(.Label("How to show it"))
+        v.button_with("in-order", .Timeline, class: if s.calendar { "" } else { "on" }) { v =>
+            v.aria(.Pressed(!s.calendar))
+            v.text("In order")
+        }
+        v.button_with("by-month", .Calendar, class: if s.calendar { "on" } else { "" }) { v =>
+            v.aria(.Pressed(s.calendar))
+            v.text("Calendar")
+        }
+    }
+}
+
+/// The stylesheet has a class for each width of week up to this. A longer one is shown in rows of
+/// seven, without the names of its days.
+priv const WIDEST_WEEK: u64 = 12
+
+pub fn draw_calendar(s: State, mut v: web.View<Msg>) {
+    let c = s.campaign
+    let a = c.almanac
+    if !a.has(s.day) {
+        v.div(key: "no-calendar") { v =>
+            v.p { v => v.text("Give the world its own months, weeks, holidays and moons. Anything you've dated in them then shows up on its day.") }
+            v.button("make-calendar", "Make a calendar", .AskDates, class: "btn gold")
+        }
+        return
+    }
+    let found = c.month(s.day.year, s.day.month)
+    v.div(key: "calendar", id: "calendar") { v =>
+        v.div(class: "month-head") { v =>
+            v.button_with("earlier", .Turn(-1), class: "btn quiet") { v => v.aria(.Label("The month before")); v.text("‹") }
+            v.h3 { v => v.text("${a.months[s.day.month].name} ${s.day.year}") }
+            v.button_with("later", .Turn(1), class: "btn quiet") { v => v.aria(.Label("The month after")); v.text("›") }
+        }
+        let weeks = a.week.len() > 1 && a.week.len() <= WIDEST_WEEK
+        let wide: u64 = if weeks { a.week.len() } else { 7 }
+        let class = "month w$wide"
+        v.div(class: class) { v =>
+            if weeks {
+                for w in a.week {
+                    v.span(class: "weekday", title: w) { v => v.text(w[0..w.floor_char_boundary(std.num.min(3, w.len()))]) }
+                }
+                let first = almanac.Day { day: 1, ..s.day }
+                for _i in 0..a.weekday(first) { v.span { _v => () } }
+            }
+            for n in 1..=a.months[s.day.month].days { draw_day(s, n, found, mut v) }
+        }
+        draw_picked(s, found, mut v)
+        v.div(class: "foot") { v => v.button("change-calendar", "Change the calendar", .AskDates, class: "link") }
+    }
+}
+
+priv fn draw_day(s: State, n: u64, found: Vec<(u64, u64)>, mut v: web.View<Msg>) {
+    let c = s.campaign
+    let day = almanac.Day { day: n, ..s.day }
+    let many: u64 = 0
+    for f in found { if f.0 == n { many += 1 } }
+    let omens = c.omens(day)
+    let feast = false
+    for f in c.almanac.feasts { if f.month == day.month && f.day == n { feast = true } }
+    let moon = ""
+    for m in c.almanac.moons {
+        match c.almanac.phase(m, day) { "full moon" => moon.push("○"), "new moon" => moon.push("●"), _ => () }
+    }
+    let key = "day-$n"
+    let class = "day${if n == s.day.day { " on" } else { "" }}${if many > 0 { " has" } else { "" }}${if feast { " feast" } else { "" }}"
+    v.button_with(key, .PickDay(n), class: class) { v =>
+        v.aria(.Pressed(n == s.day.day))
+        let more = if many == 0 { "" } else if many == 1 { ", 1 entry" } else { ", $many entries" }
+        v.aria(.Label("${c.almanac.write(day)}$more${if omens.is_empty() { "" } else { ", ${std.text.join(omens, ", ")}" }}"))
+        v.text("$n")
+        if !moon.is_empty() { v.small { v => v.text(moon) } }
+    }
+}
+
+priv fn draw_picked(s: State, found: Vec<(u64, u64)>, mut v: web.View<Msg>) {
+    let c = s.campaign
+    let a = c.almanac
+    v.section(key: "picked", label: "The day") { v =>
+        v.div(class: "home-head") { v =>
+            v.h3 { v => v.text("${if a.week.is_empty() { "" } else { "${a.week[a.weekday(s.day)]}, " }}${a.write(s.day)}") }
+            v.button("add-on-day", "Add an event", .AskOnDay, class: "btn")
+        }
+        let omens = c.omens(s.day)
+        if !omens.is_empty() { v.p(class: "when") { v => v.text(std.text.join(omens, " · ")) } }
+        let any = false
+        for f in found {
+            if f.0 != s.day.day { continue }
+            any = true
+            draw_dated(c.entries[f.1], mut v)
+        }
+        if !any { v.p(class: "note") { v => v.text("Nothing is dated to this day.") } }
+        let loose = false
+        for f in found { if f.0 == 0 { loose = true } }
+        if loose {
+            v.h3 { v => v.text("Some time this month") }
+            for f in found { if f.0 == 0 { draw_dated(c.entries[f.1], mut v) } }
+        }
+    }
+}
+
+priv fn draw_dated(e: book.Entry, mut v: web.View<Msg>) {
+    v.button_with(e.id, .Open(e.id.clone()), class: "ref") { v =>
+        v.text(e.name)
+        v.small { v => v.text("${book.kind_name(e.kind)}${if e.summary.is_empty() { "" } else { ". ${e.summary}" }}") }
+    }
+}
+
+pub fn draw_dates(s: State, mut v: web.View<Msg>) {
+    v.el("dialog", key: box_key(.Dates), label: "The calendar") { v =>
+        v.form("dates", "", { move _f => .SaveDates }) { v =>
+            v.h2 { v => v.text("The calendar") }
+            v.label { v =>
+                v.text("Months, and how many days each has ")
+                v.field("d-months", "", s.dates.months, kind: .Area, attrs: [("rows", "6")]) { move t => .Dates(.Months, t) }
+            }
+            v.label { v =>
+                v.text("Days of the week ")
+                v.field("d-week", "", s.dates.week, autocomplete: "off", placeholder: "With commas, or leave it empty") { move t => .Dates(.Week, t) }
+            }
+            v.label { v =>
+                v.text("Moons, and the days from one full moon to the next. A second number moves it on by that many days ")
+                v.field("d-moons", "", s.dates.moons, kind: .Area, attrs: [("rows", "2")]) { move t => .Dates(.Moons, t) }
+            }
+            v.label { v =>
+                v.text("Holidays ")
+                v.field("d-feasts", "", s.dates.feasts, kind: .Area, placeholder: "12 Harvest: Feast of Lamps", attrs: [("rows", "4")]) { move t => .Dates(.Feasts, t) }
+            }
+            draw_problem(s.dates_note, mut v)
+            draw_ends("Save", .Dates, mut v)
+        }
+    }
+}

@@ -340,3 +340,145 @@ test "the overview lists what is still open, and nothing that is done" {
     let part = html[from..html.len()]
     assert part.contains("Who rang the bell?") && part.contains("An ambush") && !part.contains("The missing boat")
 }
+
+fn full() -> book.Shelf fails { book.Refusal } {
+    let s = two_campaigns()?
+    s.add(book.Entry { kind: "item", name: "The dagger", campaign: "c1", who: "e2" })?
+    s.add(book.Entry { kind: "clock", name: "The fall", campaign: "c1", status: "running", details: [book.Detail { key: "steps", text: "One\nTwo" }] })?
+    s.add(book.Entry { kind: "handout", name: "The letter", campaign: "c1", body: "Come alone." })?
+    s
+}
+
+fn sent(t: web.TestApp<State, Msg>) -> book.Entry {
+    std.json.decode<book.Entry>(body_of(only(t).1)) ?? book.Entry { kind: "", name: "" }
+}
+
+test "an item changes hands, and who had it can be forgotten" {
+    let t = opened(full()?)?
+    t.send(.Open("e12"))
+    t.send(.Who("e10"))
+    assert t.render_html().contains("Before that")
+    t.send(.Visible(false))
+    let e = sent(t)
+    assert e.who == "e10" && e.past == ["e2"]
+    t.send(.Forget("e2"))
+    assert !t.render_html().contains("Before that")
+}
+
+test "a clock's step goes on the timeline in the latest session" {
+    let t = opened(full()?)?
+    t.send(.Open("e13"))
+    t.send(.Tick)
+    assert t.state().shelf.entries[7].ticks == [1]
+    t.send(.Timeline)
+    assert t.render_html().contains("The fall, step 1 of 2")
+}
+
+test "a relationship is added once, shows on both pages and in the web" {
+    let t = opened(full()?)?
+    t.send(.Open("e2"))
+    t.send(.AddTie)
+    assert !t.state().saves.unsaved()
+    for how in ["trusts", "hates"] {
+        t.send(.TieTo("e10"))
+        t.send(.TieHow(how.clone()))
+        t.send(.AddTie)
+    }
+    let .Some(i) = t.state().open_at() else { assert false; return }
+    assert t.state().shelf.entries[i].ties == [book.Tie { to: "e10", how: "hates" }]
+    t.send(.Open("e10"))
+    assert t.render_html().contains("Mara hates them")
+    t.send(.Go(.Web))
+    assert t.state().address == "/?c=c1&at=web"
+    assert t.render_html().contains("<svg") && t.render_html().contains("Mara hates Tamsin")
+}
+
+test "a handout is shown with nothing else of the notebook around it" {
+    let t = opened(full()?)?
+    t.send(.Open("e14"))
+    t.send(.Detail("private", "It is a trap"))
+    t.send(.Go(.Show))
+    let html = t.render_html()
+    assert html.contains("Come alone.") && !html.contains("trap") && !html.contains("Mara") && !html.contains("Overview")
+    assert t.state().address == "/?c=c1&at=show-e14"
+    t.emit_route("/?c=c1&at=e14")
+    assert t.state().panel == Panel.Write
+    t.emit_route("/?c=c1&at=show-e14")
+    assert t.state().panel == Panel.Show
+    t.emit_route("/?c=c1&at=show-e2")
+    assert t.state().panel == Panel.Overview
+}
+
+test "a picture goes on the handout it was picked for" {
+    let t = opened(full()?)?
+    t.send(.Open("e14"))
+    t.send(.PictureRead(.Ok([web.FileData { name: "a.png", mime: "image/png", size: 3, last_modified_ms: 0, bytes: [1, 2, 3] }])))
+    let up = only(t)
+    assert up.1.url == "/api/pictures"
+    t.send(.Open("e2"))
+    t.reply_json(up.0, 200, book.Saved { name: "0123456789abcdef0123456789abcdef.png" })
+    let e = sent(t)
+    assert e.id == "e14" && e.picture.ends_with(".png")
+}
+
+test "a calendar is typed, saved and filled from the dates in the notes" {
+    let t = opened(full()?)?
+    t.send(.Enter("c1"))
+    t.send(.Calendar)
+    assert t.render_html().contains("Make a calendar")
+    t.send(.AskDates)
+    t.send(.Dates(.Months, "Ebb"))
+    t.send(.SaveDates)
+    assert t.state().dates_note.contains("Ebb") && t.pending_fetches().is_empty()
+    t.send(.Dates(.Months, "Ebb 30\nSalt 20"))
+    t.send(.Dates(.Feasts, "3 Salt: Lamp Night"))
+    t.send(.SaveDates)
+    let ask = only(t)
+    let title = std.json.decode<book.Title>(body_of(ask.1)) ?? book.Title {}
+    assert title.almanac.months.len() == 2
+    t.reply_json(ask.0, 200, title)
+    t.send(.Turn(1))
+    t.send(.PickDay(3))
+    assert t.render_html().contains("Lamp Night")
+    t.send(.AskOnDay)
+    t.send(.NewName("The feast"))
+    t.send(.Create)
+    assert sent(t).date == "3 Salt 1"
+    t.send(.Turn(-3))
+    assert t.state().day == almanac.Day { year: 0, month: 0, day: 1 }
+}
+
+test "each generator rolls, holds and keeps" {
+    for x in [(Making.Item, "item"), (Making.Treasure, "item"), (Making.Tavern, "place"), (Making.Rumor, "secret"), (Making.Plot, "clock")] {
+        let t = opened(full()?)?
+        t.send(.Enter("c1"))
+        t.send(.Go(.Tools(.Forge)))
+        t.send(.Make(x.0))
+        t.send(.Roll)
+        assert t.render_html().contains("Keep it in the notebook")
+        t.send(.KeepMade)
+        let e = sent(t)
+        assert e.kind == x.1 && e.campaign == "c1" && !e.name.is_empty()
+    }
+}
+
+test "the notes can be narrowed to one part" {
+    let t = opened(full()?)?
+    t.send(.Enter("c1"))
+    t.send(.Go(.List))
+    t.send(.Region("People"))
+    let html = t.render_html()
+    let from = std.text.find(html, "class=\"regions\"")?
+    let to = std.text.find_from(html, "</section>", from)?
+    let list = html[from..to]
+    assert list.contains("Tamsin") && !list.contains("The Salt Crown") && !list.contains("The dagger")
+}
+
+test "getting ready shows the last session and what is still moving" {
+    let t = opened(full()?)?
+    t.send(.Enter("c1"))
+    t.send(.Go(.Prep))
+    let html = t.render_html()
+    assert html.contains("Prepare session 2") && html.contains("Next: One")
+    assert t.state().address == "/?c=c1&at=prep"
+}
