@@ -7,13 +7,13 @@ priv const UNSAVED: str = "lorebook-unsaved-2"
 /// Which campaign to open next time.
 priv const HERE: str = "lorebook-here"
 pub const PICKER: str = "restore-file"
-priv const NO_CLAUDE: str = "Claude Code isn't set up where Lorebook runs, so use Copy prompt and paste it into any Claude chat."
 
 priv fn said(text: str) -> Note { Note { text: text.clone(), bad: false } }
 priv fn wrong(text: str) -> Note { Note { text: text.clone(), bad: true } }
 
 pub fn on_mount(mut s: State, env: web.Env, mut c: web.Cmds<Msg>) {
     s.seed = env.seed.0 | 1
+    s.arrived = env.query.clone()
     c.storage_get(UNSAVED)
     c.storage_get(HERE)
     s.send(.Load, web.Request.get("/api/shelf"), mut c)
@@ -25,6 +25,7 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
     sub.storage(UNSAVED) { move text => .Rescued(move text) }
     sub.storage(HERE) { move id => .Remembered(move id) }
     sub.clipboard("prompt") { ok => .Copied(ok) }
+    sub.route { move a => .Arrive(move a) }
     sub.visible { on => .Visible(on) }
     sub.files("restore") { move r => .FileRead(move r) }
     if s.asking is .Some(a) {
@@ -95,6 +96,7 @@ priv fn State.meet(mut s: State) {
 priv fn State.show(mut s: State, panel: Panel) {
     s.panel = panel
     if panel is .Tools(side) { s.side = side }
+    if panel != Panel.Write { s.timeline = false }
 }
 
 priv fn State.open(mut s: State, id: str) {
@@ -115,7 +117,7 @@ priv fn State.touch(mut s: State, mut c: web.Cmds<Msg>) {
     s.keep_copy(mut c)
 }
 
-/// Opens a campaign at its latest session.
+/// Opens a campaign at its overview, with its latest session ready in the notes.
 priv fn State.enter(mut s: State, id: str, mut c: web.Cmds<Msg>) {
     s.saves.hurry()
     s.home = false
@@ -141,6 +143,7 @@ priv fn State.enter(mut s: State, id: str, mut c: web.Cmds<Msg>) {
         }
     }
     s.meet()
+    s.show(.Overview)
     c.storage_set(HERE, id)
     c.set_title(s.page_title())
 }
@@ -198,7 +201,7 @@ priv fn State.receive(mut s: State, move n: book.Notebook, mut c: web.Cmds<Msg>)
     s.phase = .Open
     s.saves = drafts.Queue.new()
     s.saved = Note {}
-    s.ask_note = if s.claude { Note {} } else { said(NO_CLAUDE) }
+    s.ask_note = Note {}
     s.home = true
     s.here = ""
     s.current = ""
@@ -209,6 +212,8 @@ priv fn State.receive(mut s: State, move n: book.Notebook, mut c: web.Cmds<Msg>)
     } else if open.len() == 1 {
         s.enter(open[0].clone(), mut c)
     }
+    let arrived = std.mem.take(mut s.arrived)
+    if !arrived.is_empty() { s.land(Address { text: if arrived.starts_with("?") { arrived.clone() } else { "?$arrived" } }, mut c) }
     s.recover(mut c)
     s.reread()
     c.set_title(s.page_title())
@@ -235,6 +240,7 @@ priv fn State.put_back(mut s: State, e: book.Entry) {
             s.here = s.room_of(e)
             s.home = false
             s.timeline = false
+            s.show(.Write)
             s.saves.touch(e.id)
             s.saved = said("Saving…")
             return
@@ -398,14 +404,14 @@ priv fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web
             s.held = []
             s.story = .None
             s.extra = ""
-            s.forge_note = said("Kept as a planned encounter. Mark it played afterwards and later rolls will call back to it.")
+            s.saved = said("Kept as a planned encounter")
         },
         .KeepMade => {
             s.welcome(res.json<book.Entry>()?)
             s.person = .None
             s.rolled = .None
             s.held = []
-            s.forge_note = said("It's in the notebook.")
+            s.saved = said("Added to your notes")
         },
         .KeepAnswer(i) => {
             s.shelf.entries.push(res.json<book.Entry>()?)
@@ -484,14 +490,60 @@ priv fn State.go_home(mut s: State, mut c: web.Cmds<Msg>) {
     c.set_title(s.page_title())
 }
 
+priv fn State.show_timeline(mut s: State, mut c: web.Cmds<Msg>) {
+    s.saves.hurry()
+    s.reread()
+    s.timeline = true
+    s.show(.Write)
+    // Back where they were, if they came from something on it.
+    if s.open_at() is .Some(i) {
+        let e = s.shelf.entries[i]
+        if e.kind == "event" || e.session > 0 { c.scroll_into_view(.Select("#at-${e.id}"), web.ScrollIntoViewOptions { block: .Center }) }
+    }
+}
+
+/// Goes to an address. One that leads nowhere any more goes to the list of campaigns.
+priv fn State.land(mut s: State, a: Address, mut c: web.Cmds<Msg>) {
+    let id = a.get("c")
+    let at = a.get("at")
+    let known = s.shelf.title_at(id) is .Some(_)
+    if s.shelf.index_of(at) is .Some(_) {
+        if known { s.here = id }
+        s.open(at)
+        c.storage_set(HERE, s.here)
+        c.set_title(s.page_title())
+        return
+    }
+    if !known { s.go_home(mut c); return }
+    if s.home || s.here != id { s.enter(id, mut c) }
+    match at {
+        "notes" => s.show(.List),
+        "timeline" => s.show_timeline(mut c),
+        "ask" => s.show(.Tools(.Ask)),
+        "generate" => s.show(.Tools(.Forge)),
+        _ => s.show(.Overview),
+    }
+}
+
+/// Tells the browser where the page is, if that has changed.
+priv fn State.note_address(mut s: State, mut c: web.Cmds<Msg>) {
+    if s.phase != Phase.Open { return }
+    let now = s.whereabouts().text
+    if now == s.address { return }
+    c.navigate(now, web.NavigateOptions { replace: s.address.is_empty() })
+    s.address = now
+}
+
 /// Looks the question up in the notes, right here in the browser.
 priv fn State.find(mut s: State) {
     let question = s.question.trim()
     if question.is_empty() {
         s.ask_note = wrong("Write a question first.")
+        s.show(.Tools(.Ask))
         return
     }
     s.ask_note = Note {}
+    s.show(.Tools(.Ask))
     s.found = .Some(Finding { reply: s.shelf.campaign(s.here).recall(question), question })
 }
 
@@ -615,16 +667,11 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             c.show_modal(box_id(.New))
             c.focus_target(.Select("#new-name"))
         },
-        .Timeline => {
-            s.saves.hurry()
-            s.reread()
-            s.timeline = true
-            s.show(.Write)
-            // Back where they were, if they came from something on it.
-            if s.open_at() is .Some(i) {
-                let e = s.shelf.entries[i]
-                if e.kind == "event" || e.session > 0 { c.scroll_into_view(.Select("#at-${e.id}"), web.ScrollIntoViewOptions { block: .Center }) }
-            }
+        .Timeline => s.show_timeline(mut c),
+        .Arrive(a) => {
+            if a.text == s.address || s.phase != Phase.Open { c.skip_draw(); return }
+            s.land(a, mut c)
+            s.address = s.whereabouts().text
         },
         .AskEvent(session) => {
             s.start_new("event", "")
@@ -766,8 +813,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
                 s.map_for = ""
                 s.open(id)
                 s.touch(mut c)
-                s.forge_note = said("The map is on the page, and what it shows is in the notes.")
-            } else {
+                            } else {
                 e.campaign = s.here.clone()
                 s.rolled = .Some(move d)
                 s.send(.KeepMade, web.Request.post_json("/api/entries", e), mut c)
@@ -792,6 +838,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         .Check => {
             let .Some(i) = s.open_at() else { return }
             let name = s.shelf.entries[i].name.clone()
+            s.show(.Tools(.Ask))
             s.ask_claude(.Check(name), book.Ask { kind: "check", entry: s.current.clone() }, mut c)
         },
         .KeepAnswer(i) => {
@@ -802,5 +849,6 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             if entry is .Some(e) { s.send(.KeepAnswer(i), web.Request.post_json("/api/entries", e), mut c) }
         },
     }
+    s.note_address(mut c)
     s.push_saves(mut c)
 }

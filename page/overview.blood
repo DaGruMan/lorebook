@@ -1,0 +1,155 @@
+/// The ways around a campaign, and the page each one opens on.
+namespace page
+
+/// The parts of a campaign. Notes is the list beside everything else, and only a phone needs a
+/// way to it.
+@derive(Copy, Eq, Show)
+pub enum Section { Overview, Notes, Timeline, Ask, Generate }
+
+priv const SECTIONS: Vec<Section> = [.Overview, .Notes, .Timeline, .Ask, .Generate]
+
+/// The order kinds are listed in: what gets opened most comes first.
+pub const ORDER: Vec<str> = ["session", "character", "npc", "place", "faction", "event", "encounter", "thread", "lore", "note"]
+
+pub fn State.section(s: State) -> Section {
+    match s.panel {
+        .Overview => .Overview,
+        .List => .Notes,
+        .Write => if s.timeline { .Timeline } else { .Notes },
+        .Tools(side) => if side == Side.Ask { .Ask } else { .Generate },
+    }
+}
+
+priv fn label_of(x: Section) -> str {
+    match x { .Overview => "Overview", .Notes => "Notes", .Timeline => "Timeline", .Ask => "Ask", .Generate => "Generate" }
+}
+
+priv fn way_to(x: Section) -> Msg {
+    match x {
+        .Overview => .Go(.Overview),
+        .Notes => .Go(.List),
+        .Timeline => .Timeline,
+        .Ask => .Go(.Tools(.Ask)),
+        .Generate => .Go(.Tools(.Forge)),
+    }
+}
+
+/// The menu: down the side on a wide screen, along the bottom on a phone.
+pub fn draw_menu(s: State, phone: bool, mut v: web.View<Msg>) {
+    let at = s.section()
+    let class = if phone { "bar" } else { "menu" }
+    let called = if phone { "Campaign" } else { "Campaign menu" }
+    v.nav(class: class, label: called) { v =>
+        for x in SECTIONS {
+            if x == Section.Notes && !phone { continue }
+            // With room for everything, the notes are always there and the overview is beside them.
+            let on = x == at || (!phone && x == Section.Overview && s.panel == Panel.List)
+            let key = label_of(x)
+            v.button_with(key, way_to(x), class: if on { "on" } else { "" }) { v =>
+                if on { v.attr("aria-current", "page") }
+                v.text(label_of(x))
+            }
+        }
+    }
+}
+
+// ── The overview ─────────────────────────────────────────────────────────────
+
+pub fn draw_overview(s: State, mut v: web.View<Msg>) {
+    let c = s.campaign
+    v.div(key: "overview", id: "overview", class: "page scroll") { v =>
+        v.div(class: "home-head") { v =>
+            v.h2 { v => v.text("Overview") }
+            v.button("about-open", "Campaign details", .AskTitle(s.here.clone()), class: "link")
+        }
+        if s.is_empty() {
+            draw_welcome(mut v)
+        } else {
+            v.div(class: "quick") { v =>
+                v.form("quick-ask", "", { move _f => .Find }) { v =>
+                    v.field("quick-question", "Ask your campaign", s.question, autocomplete: "off", placeholder: "Ask your campaign anything") { move t => .Question(t) }
+                    v.submit("Ask", class: "btn")
+                }
+            }
+            draw_latest(s, mut v)
+            draw_party(s, mut v)
+            draw_open_ends(c, mut v)
+        }
+        v.div(class: "foot") { v => v.button("files-open", "Export and backups", .AskFiles, class: "link") }
+    }
+}
+
+priv fn draw_welcome(mut v: web.View<Msg>) {
+    v.div(key: "welcome") { v =>
+        v.p { v => v.text("Start with what you know: who the characters are, and a few lines about your last session. Names link themselves as you write, and you can ask about anything you've written.") }
+        v.div(class: "row") { v =>
+            v.button("own", "Add a character", .AskNew("character", ""), class: "btn gold")
+            v.button("first", "Write up a session", .AskNew("session", ""), class: "btn quiet")
+        }
+    }
+}
+
+priv fn draw_latest(s: State, mut v: web.View<Msg>) {
+    let c = s.campaign
+    let latest: Option<u64> = .None
+    for i in 0..c.entries.len() {
+        let e = c.entries[i]
+        if e.trashed || e.kind != "session" { continue }
+        if latest is .Some(l) { if c.entries[l].session > e.session { continue } }
+        latest = .Some(i)
+    }
+    v.section(key: "latest", label: "Latest session") { v =>
+        v.div(class: "home-head") { v =>
+            v.h3 { v => v.text("Latest session") }
+            v.button("next-session", "Write up session ${c.latest_session() + 1}", .AskNew("session", ""), class: "btn gold")
+        }
+        if latest is .Some(i) { draw_card(c.entries[i], mut v) } else { v.p(class: "note") { v => v.text("No sessions written up yet.") } }
+    }
+}
+
+priv fn draw_party(s: State, mut v: web.View<Msg>) {
+    v.section(key: "party", label: "Characters") { v =>
+        v.div(class: "home-head") { v =>
+            v.h3 { v => v.text("Characters") }
+            v.button("add-character", "Add a character", .AskNew("character", ""), class: "btn")
+        }
+        let any = false
+        v.div(class: "cards") { v =>
+            for e in s.campaign.entries {
+                if e.trashed || e.kind != "character" { continue }
+                any = true
+                draw_card(e, mut v)
+            }
+        }
+        if !any { v.p(class: "note") { v => v.text("Nobody yet. A character keeps their own notes, and can play in more than one campaign.") } }
+    }
+}
+
+/// Loose threads nobody has tied up, and encounters that are still to be played.
+priv fn draw_open_ends(c: book.Campaign, mut v: web.View<Msg>) {
+    let ends: Vec<u64> = []
+    for i in 0..c.entries.len() {
+        let e = c.entries[i]
+        if !e.trashed && ((e.kind == "thread" && e.status != "resolved") || (e.kind == "encounter" && e.status == "planned")) { ends.push(i) }
+    }
+    if ends.is_empty() { return }
+    v.section(key: "ends", label: "Still open") { v =>
+        v.div(class: "home-head") { v => v.h3 { v => v.text("Still open") } }
+        for i in ends {
+            let e = c.entries[i]
+            v.button_with(e.id, .Open(e.id.clone()), class: "ref") { v =>
+                v.text(e.name)
+                v.small { v => v.text(if e.kind == "encounter" { "Planned encounter" } else { "Loose thread" }) }
+            }
+        }
+    }
+}
+
+priv fn draw_card(e: book.Entry, mut v: web.View<Msg>) {
+    let line = if e.summary.is_empty() { book.clip(e.body, 160) } else { e.summary.clone() }
+    v.button_with(e.id, .Open(e.id.clone()), class: "card") { v =>
+        v.el("b") { v => v.text(e.name) }
+        if !line.is_empty() { v.span { v => v.text(line) } }
+        if !e.date.is_empty() { v.small { v => v.text(e.date) } }
+    }
+}

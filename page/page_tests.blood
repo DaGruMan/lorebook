@@ -297,3 +297,46 @@ test "a map goes on a page that is already there, and comes off again" {
     t.send(.DropMap)
     assert !t.render_html().contains("<svg")
 }
+
+test "a campaign opens on its overview, and asking there shows the answer" {
+    let t = opened(two_campaigns()?)?
+    t.send(.Enter("c1"))
+    let html = t.render_html()
+    assert html.contains("id=\"overview\"") && html.contains("Write up session 2") && html.contains("Tamsin")
+    t.send(.Question("Who is Pip?"))
+    t.send(.Find)
+    assert t.state().panel == Panel.Tools(.Ask)
+    assert !t.render_html().contains("id=\"overview\"")
+}
+
+test "going back returns to the last place, and an address that leads nowhere goes to the campaigns" {
+    let t = opened(two_campaigns()?)?
+    t.send(.Enter("c1"))
+    let overview = t.state().address.clone()
+    assert overview == "/?c=c1&at=overview"
+    t.send(.Open("e1"))
+    assert t.state().address == "/?c=c1&at=e1"
+    t.send(.Timeline)
+    assert t.state().address == "/?c=c1&at=timeline"
+    t.emit_route("/?c=c1&at=e1")
+    assert t.state().current == "e1" && !t.state().timeline && t.state().panel == Panel.Write
+    t.emit_route(overview)
+    assert t.state().panel == Panel.Overview
+    t.emit_route("/?c=c99&at=ask")
+    assert t.state().home && t.state().address == "/"
+    t.emit_route("/?c=c2&at=ask")
+    assert t.state().here == "c2" && t.state().panel == Panel.Tools(.Ask)
+}
+
+test "the overview lists what is still open, and nothing that is done" {
+    let s = two_campaigns()?
+    s.add(book.Entry { kind: "thread", name: "Who rang the bell?", status: "open", campaign: "c1" })?
+    s.add(book.Entry { kind: "thread", name: "The missing boat", status: "resolved", campaign: "c1" })?
+    s.add(book.Entry { kind: "encounter", name: "An ambush", status: "planned", campaign: "c1" })?
+    let t = opened(s)?
+    t.send(.Enter("c1"))
+    let html = t.render_html()
+    let from = std.text.find(html, "Still open")?
+    let part = html[from..html.len()]
+    assert part.contains("Who rang the bell?") && part.contains("An ambush") && !part.contains("The missing boat")
+}

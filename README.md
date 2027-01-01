@@ -9,7 +9,8 @@ by reading the text, and rolls encounters out of them. Initiative stays in D&D B
   goes to all of theirs. What happened in one campaign doesn't show up in another, and a campaign keeps what was
   written in it after a character leaves.
 - **The timeline** puts history, sessions, events and the characters' notes in order, and each opens its page.
-- **The forge** rolls encounters, people and maps. People come with a look, a wish, a secret and a tie to something already in
+- **Overview** is where a campaign opens: the latest session, its characters and what is still open.
+- **Generate** rolls encounters, people and maps. People come with a look, a wish, a secret and a tie to something already in
   your notes. Maps are of a dungeon, a town or a region, and come with what is in each room or town. Keep what you like.
 - **Ask** answers questions such as "what was the kid they met at the beginning called?" from all of those notes. It
   quotes the lines it found and says whose notes they're from. This is a search that runs in the browser, not an AI:

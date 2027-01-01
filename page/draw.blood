@@ -1,33 +1,23 @@
-/// The whole page for a given state. The three columns are always there; `data-view` tells the
-/// stylesheet which of them a narrow screen shows.
+/// The whole page for a given state: the campaigns, or one campaign with its menu and notes down
+/// the side. `data-view` tells the stylesheet whether a phone shows the notes or what is open.
 namespace page
 
 pub fn draw(s: State, mut v: web.View<Msg>) {
-    let view = match s.panel { .List => "list", .Write => "write", .Tools(_) => "side" }
     v.div(class: "app") { v =>
-        v.attr("data-view", view)
+        v.attr("data-view", if s.panel == Panel.List { "list" } else { "open" })
         draw_mast(s, mut v)
         if s.home {
             draw_home(s, mut v)
             return
         }
-        v.nav(class: "views", label: "Panels") { v =>
-            draw_tab(s.panel == Panel.List, "go-list", "Notebook", .List, mut v)
-            draw_tab(s.panel == Panel.Write, "go-write", "Write", .Write, mut v)
-            draw_tools(s.panel is .Tools(_), s.side, mut v)
-        }
-        v.main(class: "grid") { v =>
-            v.section(class: "col list", label: "Notebook") { v => draw_list(s, mut v) }
-            v.section(class: "col write", label: "Write") { v => draw_write(s, mut v) }
-            v.section(class: "col side", label: "Tools") { v =>
-                v.div(class: "tabs") { v => draw_tools(true, s.side, mut v) }
-                match s.side {
-                    .Links => draw_links(s, mut v),
-                    .Forge => draw_forge(s, mut v),
-                    .Ask => draw_ask(s, mut v),
-                }
+        v.div(class: "grid") { v =>
+            v.section(class: "col list", label: "Notes") { v =>
+                if !s.here.is_empty() { draw_menu(s, false, mut v) }
+                draw_list(s, mut v)
             }
+            v.main(class: "col open") { v => draw_open(s, mut v) }
         }
+        if !s.here.is_empty() { draw_menu(s, true, mut v) }
     }
     draw_new(s, mut v)
     draw_about(s, mut v)
@@ -39,18 +29,13 @@ priv fn draw_mast(s: State, mut v: web.View<Msg>) {
         if s.home {
             v.h1(class: "title") { v => v.text("Lorebook") }
         } else {
-            v.button("go-home", "‹ All", .Home, class: "link all", title: "All campaigns and characters")
-            if s.here.is_empty() {
-                v.h1(class: "title") { v => v.span(class: "campaign") { v => v.text("Not in a campaign") } }
-            } else {
-                v.button_with("about-open", .AskTitle(s.here.clone()), class: "title", title: "Name, party and tone") { v =>
-                    v.span(class: "campaign") { v => v.text(s.shelf.title_of(s.here)) }
-                    v.span(class: "pencil", decorative: true) { v => v.text("✎") }
-                }
+            v.button("go-home", "‹ Campaigns", .Home, class: "link all", title: "All campaigns and characters")
+            v.h1(class: "title") { v =>
+                v.span(class: "campaign") { v => v.text(if s.here.is_empty() { "Not in a campaign" } else { s.shelf.title_of(s.here) }) }
             }
         }
         v.p(id: "saved", class: if s.saved.bad { "saved bad" } else { "saved" }, role: "status") { v => v.text(s.saved.text) }
-        if s.home && s.phase == Phase.Open { v.button("files-open", "Files", .AskFiles, class: "btn quiet") }
+        if s.home && s.phase == Phase.Open { v.button("files-open", "Export and backups", .AskFiles, class: "link") }
     }
 }
 
@@ -139,16 +124,6 @@ priv fn sum_up(s: State, id: str) -> str {
     if party.is_empty() { out } else { "$out. With ${std.text.join(party, ", ")}." }
 }
 
-priv fn draw_tab(on: bool, key: str, label: str, to: Panel, mut v: web.View<Msg>) {
-    v.button(key, label, .Go(to), class: if on { "on" } else { "" })
-}
-
-priv fn draw_tools(shown: bool, side: Side, mut v: web.View<Msg>) {
-    draw_tab(shown && side == Side.Links, "go-links", "Links", .Tools(.Links), mut v)
-    draw_tab(shown && side == Side.Forge, "go-forge", "Forge", .Tools(.Forge), mut v)
-    draw_tab(shown && side == Side.Ask, "go-ask", "Ask", .Tools(.Ask), mut v)
-}
-
 priv fn draw_note(id: str, n: Note, mut v: web.View<Msg>) {
     v.p(id: id, class: if n.bad { "note bad" } else { "note" }, role: "status") { v => v.text(n.text) }
 }
@@ -157,16 +132,13 @@ priv fn draw_note(id: str, n: Note, mut v: web.View<Msg>) {
 
 priv fn draw_list(s: State, mut v: web.View<Msg>) {
     v.div(class: "list-head") { v =>
-        v.field("search", "Search everything", s.search, kind: .Search, placeholder: "Search everything") { move t => .Search(t) }
+        v.field("search", "Search everything", s.search, kind: .Search, placeholder: "Search notes") { move t => .Search(t) }
         v.button("new-open", "New", .AskNew("", ""), class: "btn gold")
-    }
-    if !s.here.is_empty() {
-        v.button("go-timeline", "Timeline", .Timeline, class: if s.timeline { "item to-timeline on" } else { "item to-timeline" })
     }
     v.div(class: "scroll", key: "entries") { v =>
         let wanted = std.text.lower(s.search.trim())
         let shown = false
-        for kind in book.KINDS {
+        for kind in ORDER {
             let rows = rows_of(s, kind, wanted)
             if rows.is_empty() { continue }
             shown = true
@@ -236,10 +208,18 @@ priv fn draw_group(s: State, kind: str, title: str, rows: Vec<u64>, wanted: str,
     let searching = !wanted.is_empty()
     let open = searching || !s.folded.contains(kind)
     v.div(key: kind) { v =>
-        v.button_with("fold", .Fold(kind.clone()), class: "group") { v =>
-            v.aria(.Expanded(open))
-            v.text(title)
-            v.span { v => v.text("${rows.len()}") }
+        v.div(class: "group") { v =>
+            v.button_with("fold", .Fold(kind.clone()), class: "fold") { v =>
+                v.aria(.Expanded(open))
+                v.text(title)
+                v.span { v => v.text("${rows.len()}") }
+            }
+            if kind != "bin" && !(s.here.is_empty() && kind != "character") {
+                v.button_with("add", .AskNew(kind.clone(), ""), class: "add") { v =>
+                    v.aria(.Label("New ${std.text.lower(book.kind_name(kind))}"))
+                    v.text("+")
+                }
+            }
         }
         if open {
             for i in rows {
@@ -257,7 +237,7 @@ priv fn draw_group(s: State, kind: str, title: str, rows: Vec<u64>, wanted: str,
 
 priv fn draw_row(s: State, e: book.Entry, under: bool, mut v: web.View<Msg>) {
     let over = e.status == "dead" || e.status == "resolved"
-    let class = "item${if e.id == s.current && !s.timeline { " on" } else { "" }}${if over { " gone" } else { "" }}${if under { " under" } else { "" }}"
+    let class = "item${if e.id == s.current && s.panel == Panel.Write && !s.timeline { " on" } else { "" }}${if over { " gone" } else { "" }}${if under { " under" } else { "" }}"
     v.button_with(e.id, .Open(e.id.clone()), class: class) { v =>
         v.text(e.name)
         if !e.summary.is_empty() { v.small { v => v.text(e.summary) } }
@@ -266,21 +246,35 @@ priv fn draw_row(s: State, e: book.Entry, under: bool, mut v: web.View<Msg>) {
 
 // ── Writing ──────────────────────────────────────────────────────────────────
 
-priv fn draw_write(s: State, mut v: web.View<Msg>) {
-    match s.phase {
-        .Loading => draw_empty("Opening the notebook…", "", mut v),
-        .Broken => draw_empty("The notebook didn't open", s.trouble, mut v),
-        .Open => {
+/// Whatever is open beside the notes.
+priv fn draw_open(s: State, mut v: web.View<Msg>) {
+    match s.panel {
+        .Tools(.Ask) => draw_ask(s, mut v),
+        .Tools(.Forge) => draw_forge(s, mut v),
+        .Write => {
             if s.timeline {
                 draw_timeline(s, mut v)
             } else if s.open_at() is .Some(i) {
-                draw_editor(s, s.shelf.entries[i], mut v)
-            } else if s.is_empty() {
-                draw_welcome(mut v)
+                draw_entry(s, s.shelf.entries[i], mut v)
             } else {
-                draw_empty("Pick something to work on", "Choose an entry from the notebook, or roll an encounter in the forge.", mut v)
+                draw_overview(s, mut v)
             }
         },
+        .Overview | .List => draw_overview(s, mut v),
+    }
+}
+
+/// An entry, and what it is tied to: beside it where there is room, or else below.
+priv fn draw_entry(s: State, e: book.Entry, mut v: web.View<Msg>) {
+    let key = "entry-${e.id}"
+    v.div(key: key, class: "entry") { v =>
+        draw_editor(s, e, mut v)
+        v.el("aside", key: "ties", class: "ties") { v =>
+            v.aria(.Label("Connections"))
+            draw_links(s, mut v)
+            if s.claude { draw_check(s, e, mut v) }
+            v.button("bin", if e.trashed { "Take out of the bin" } else { "Put in the bin" }, .Bin, class: "link")
+        }
     }
 }
 
@@ -291,17 +285,6 @@ priv fn draw_empty(title: str, text: str, mut v: web.View<Msg>) {
     }
 }
 
-priv fn draw_welcome(mut v: web.View<Msg>) {
-    v.div(class: "empty scroll", key: "welcome") { v =>
-        v.h2 { v => v.text("An empty notebook") }
-        v.p { v => v.text("Start with what you know: who the characters are, and a few lines about your last session. Names link themselves as you write, and you can ask about anything you've written.") }
-        v.div(class: "row") { v =>
-            v.button("own", "Add a character", .AskNew("character", ""), class: "btn gold")
-            v.button("first", "Write up a session", .AskNew("session", ""), class: "btn quiet")
-        }
-    }
-}
-
 priv fn upper_first(t: str) -> str {
     if t.is_empty() { "" } else { "${std.text.upper(t[0..1])}${t[1..t.len()]}" }
 }
@@ -309,8 +292,9 @@ priv fn upper_first(t: str) -> str {
 /// Keyed by entry, so that the cursor, the scroll position and undo start afresh with each one.
 priv fn draw_editor(s: State, e: book.Entry, mut v: web.View<Msg>) {
     let choices = book.statuses(e.kind)
-    v.div(key: e.id, id: "editor", class: "scroll") { v =>
+    v.div(key: e.id, id: "editor") { v =>
         v.div(class: "editor-top") { v =>
+            if !s.here.is_empty() { v.button("to-notes", "‹ Notes", .Go(.List), class: "link to-notes") }
             if s.shelf.index_of(e.owner) is .Some(w) {
                 v.button("writer", "${s.shelf.entries[w].name}'s note", .Open(e.owner.clone()), class: "kind link")
             } else {
@@ -319,7 +303,6 @@ priv fn draw_editor(s: State, e: book.Entry, mut v: web.View<Msg>) {
             if (e.kind == "session" || e.kind == "event") && !s.here.is_empty() {
                 v.button("see-timeline", "See it on the timeline", .Timeline, class: "link")
             }
-            v.button("bin", if e.trashed { "Take out of the bin" } else { "Put in the bin" }, .Bin, class: "link")
         }
         v.field("f-name", "Name", e.name, class: "name", autocomplete: "off", attrs: [("maxlength", "200")]) { move t => .Edit(.Name, t) }
         v.div(class: "fields") { v =>
@@ -460,7 +443,7 @@ priv fn draw_new(s: State, mut v: web.View<Msg>) {
                     v.text("What is it? ")
                     v.select(key: "new-kind") { v =>
                         v.on_change { move t => .NewKind(t) }
-                        for k in book.KINDS { v.option(k, book.kind_name(k), k == s.new_kind) }
+                        for k in ORDER { v.option(k, book.kind_name(k), k == s.new_kind) }
                     }
                 }
             }
@@ -510,8 +493,8 @@ priv fn draw_about(s: State, mut v: web.View<Msg>) {
 }
 
 priv fn draw_files(s: State, mut v: web.View<Msg>) {
-    v.el("dialog", key: box_key(.Files), label: "Files") { v =>
-        v.h2 { v => v.text("Files") }
+    v.el("dialog", key: box_key(.Files), label: "Export and backups") { v =>
+        v.h2 { v => v.text("Export and backups") }
         v.p { v =>
             v.text("Everything is in one readable file, ")
             v.code { v => v.text("data/lorebook.json") }

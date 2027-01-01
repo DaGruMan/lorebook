@@ -1,0 +1,35 @@
+/// Each place in the notebook has an address, so that the browser's Back button goes back one
+/// step instead of leaving, and a reload stays put.
+namespace page
+
+/// The path and query of an address, such as `/?c=c1&at=timeline`.
+@derive(Eq, Show)
+pub struct Address { pub text: str }
+
+impl web.Route for Address {
+    fn parse(path: str) -> Option<Self> { .Some(Address { text: path.clone() }) }
+    fn href(r: Self) -> str { r.text.clone() }
+}
+
+/// What `name` is set to in an address, or "".
+pub fn Address.get(a: Address, name: str) -> str {
+    let halves = std.text.split(a.text, "?")
+    if halves.len() < 2 { return "" }
+    for pair in std.text.split(halves[1], "&") {
+        if pair.starts_with("$name=") { return pair[name.len() + 1..pair.len()].clone() }
+    }
+    ""
+}
+
+/// Where the page is now.
+pub fn State.whereabouts(s: State) -> Address {
+    if s.home { return Address { text: "/" } }
+    let at = match s.section() {
+        .Overview => "overview",
+        .Timeline => "timeline",
+        .Ask => "ask",
+        .Generate => "generate",
+        .Notes => if s.panel == Panel.Write && !s.current.is_empty() { s.current.clone() } else { "notes" },
+    }
+    Address { text: "/?c=${s.here}&at=$at" }
+}
