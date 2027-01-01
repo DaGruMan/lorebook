@@ -60,4 +60,6 @@ let new = mentions.unknown("Lady Corwen Ash arrived.", ["Mara"], 8) // ["Lady Co
 
 `drafts` works with any blood-web page. `libs/drafts/drafts_tests.blood` holds a complete small page that uses it.
 
-Fonts: Spectral and Cormorant Garamond, under the licence in `web/fonts/LICENSE.txt`.
+## License
+
+MIT, see `LICENSE`. The fonts, Spectral and Cormorant Garamond, have their own license in `web/fonts/LICENSE.txt`.
