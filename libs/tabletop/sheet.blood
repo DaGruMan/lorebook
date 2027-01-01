@@ -1,0 +1,198 @@
+/// A character sheet. It keeps what a player decides, and works out the rest. Every field has a default, so a sheet
+/// that was saved before a field existed still opens.
+namespace tabletop
+
+/// How good somebody is at a skill.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Rank { None, Half, Proficient, Expert }
+
+@derive(Eq, Show, std.Json)
+pub struct Class { pub name: str = "", pub subclass: str = "", pub level: u64 = 1 }
+
+@derive(Eq, Show, std.Json)
+pub struct Skill { pub name: str = "", pub rank: Rank = .Proficient }
+
+/// `bonus` is text, because some attacks have a save instead: "+5" or "DC 15 DEX".
+@derive(Eq, Show, std.Json)
+pub struct Attack { pub name: str = "", pub bonus: str = "", pub damage: str = "", pub notes: str = "" }
+
+/// Something a class, a species or a feat gives. `source` says which.
+@derive(Eq, Show, std.Json)
+pub struct Feature { pub name: str = "", pub source: str = "", pub text: str = "" }
+
+/// `weight` is text, such as "3 lb.".
+@derive(Eq, Show, std.Json)
+pub struct Item {
+    pub name: str = "",
+    pub quantity: u64 = 1,
+    pub weight: str = "",
+    pub equipped: bool = false,
+    pub attuned: bool = false,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Coins { pub cp: u64 = 0, pub sp: u64 = 0, pub ep: u64 = 0, pub gp: u64 = 0, pub pp: u64 = 0 }
+
+/// What the coins are worth, in copper pieces.
+pub fn Coins.in_copper(c: Coins) -> u64 { c.cp + c.sp * 10 + c.ep * 50 + c.gp * 100 + c.pp * 1000 }
+
+/// One class's way of casting. Someone with two casting classes has two.
+@derive(Eq, Show, std.Json)
+pub struct Casting { pub class: str = "", pub ability: Ability = .Int, pub save_dc: i64 = 0, pub attack: i64 = 0 }
+
+/// The spell slots of one level.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Slots { pub level: u64 = 1, pub total: u64 = 0, pub used: u64 = 0 }
+
+/// A level of 0 is a cantrip. `source` is the class or feature it comes from, and `roll` its save or attack.
+@derive(Eq, Show, std.Json)
+pub struct Spell {
+    pub name: str = "",
+    pub level: u64 = 0,
+    pub prepared: bool = false,
+    pub source: str = "",
+    pub time: str = "",
+    pub range: str = "",
+    pub components: str = "",
+    pub duration: str = "",
+    pub roll: str = "",
+    pub notes: str = "",
+}
+
+/// A piece of the description: "Eyes", "Bonds", "Backstory".
+@derive(Eq, Show, std.Json)
+pub struct About { pub title: str = "", pub text: str = "" }
+
+/// A total that isn't what the rules give, because of an item or a house rule. See [[Sheet.set_total]].
+@derive(Eq, Show, std.Json)
+pub struct Override { pub name: str = "", pub value: i64 = 0 }
+
+@derive(Eq, Show, std.Json)
+pub struct Sheet {
+    pub name: str = "",
+    pub player: str = "",
+    pub species: str = "",
+    pub background: str = "",
+    pub alignment: str = "",
+    pub xp: u64 = 0,
+    pub classes: Vec<Class> = [],
+    pub abilities: Scores = Scores {},
+    /// The abilities whose saving throws the character is proficient in.
+    pub saves: Vec<Ability> = [],
+    /// Only the skills that are more than untrained need to be here.
+    pub skills: Vec<Skill> = [],
+    pub ac: i64 = 10,
+    pub speed: str = "30 ft.",
+    pub hp_max: i64 = 0,
+    pub hp_now: i64 = 0,
+    pub hp_temp: i64 = 0,
+    pub hit_dice: str = "",
+    pub inspiration: bool = false,
+    pub senses: str = "",
+    pub defenses: str = "",
+    pub languages: str = "",
+    /// Armor, weapons and tools.
+    pub proficiencies: str = "",
+    pub attacks: Vec<Attack> = [],
+    pub actions: str = "",
+    pub features: Vec<Feature> = [],
+    pub items: Vec<Item> = [],
+    pub coins: Coins = Coins {},
+    pub casting: Vec<Casting> = [],
+    pub slots: Vec<Slots> = [],
+    pub spells: Vec<Spell> = [],
+    pub about: Vec<About> = [],
+    pub notes: str = "",
+    pub overrides: Vec<Override> = [],
+}
+
+/// All class levels together, and at least 1.
+pub fn Sheet.level(s: Sheet) -> u64 {
+    let all: u64 = 0
+    for c in s.classes { all += std.num.min(c.level, 20) }
+    std.num.max(all, 1)
+}
+
+/// "Fighter 3 (Champion), Wizard 1".
+pub fn Sheet.class_line(s: Sheet) -> str {
+    let out = ""
+    for c in s.classes {
+        if !out.is_empty() { out.push(", ") }
+        out.push("${c.name} ${c.level}")
+        if !c.subclass.is_empty() { out.push(" (${c.subclass})") }
+    }
+    out
+}
+
+/// The value set for a total, whatever its capitals.
+pub fn Sheet.override_of(s: Sheet, name: str) -> Option<i64> {
+    let want = std.text.lower(name)
+    for o in s.overrides { if std.text.lower(o.name) == want { return .Some(o.value) } }
+    .None
+}
+
+pub fn Sheet.proficiency(s: Sheet) -> i64 {
+    s.override_of("proficiency") ?? proficiency(s.level())
+}
+
+pub fn Sheet.modifier(s: Sheet, a: Ability) -> i64 { modifier(s.abilities.of(a)) }
+
+pub fn Sheet.initiative(s: Sheet) -> i64 { s.override_of("initiative") ?? s.modifier(.Dex) }
+
+/// The bonus to a saving throw.
+pub fn Sheet.save(s: Sheet, a: Ability) -> i64 {
+    s.override_of("${a.short()} save") ?? s.modifier(a) + (if s.saves.contains(a) { s.proficiency() } else { 0 })
+}
+
+pub fn Sheet.rank(s: Sheet, skill: str) -> Rank {
+    let want = std.text.lower(skill.trim())
+    for k in s.skills { if std.text.lower(k.name) == want { return k.rank } }
+    .None
+}
+
+/// The bonus to a skill. A name that isn't one of [[SKILLS]] gives 0, unless it was set.
+pub fn Sheet.skill(s: Sheet, skill: str) -> i64 {
+    if s.override_of(skill.trim()) is .Some(n) { return n }
+    let .Some(a) = skill_ability(skill) else { return 0 }
+    s.modifier(a) + match s.rank(skill) {
+        .None => 0,
+        .Half => s.proficiency() / 2,
+        .Proficient => s.proficiency(),
+        .Expert => s.proficiency() * 2,
+    }
+}
+
+/// Passive Perception and the like.
+pub fn Sheet.passive(s: Sheet, skill: str) -> i64 {
+    s.override_of("passive ${skill.trim()}") ?? 10 + s.skill(skill)
+}
+
+/// Keeps a total that a printed sheet or a player gave. One that the rules give anyway isn't stored, so it goes on
+/// following the sheet. The names are "proficiency", "initiative", "STR save", a skill, and "passive " with a skill.
+/// Set the proficiency first, because the others depend on it.
+pub fn Sheet.set_total(mut s: Sheet, name: str, value: i64) {
+    let want = std.text.lower(name.trim())
+    s.overrides.retain { o => std.text.lower(o.name) != want }
+    let usual = s.total(want)
+    if usual is .Some(n) { if n == value { return } }
+    s.overrides.push(Override { name: move want, value })
+}
+
+/// The total with this name, or nothing if there is no such total.
+pub fn Sheet.total(s: Sheet, name: str) -> Option<i64> {
+    let n = std.text.lower(name.trim())
+    if n == "proficiency" { return .Some(s.proficiency()) }
+    if n == "initiative" { return .Some(s.initiative()) }
+    if n.ends_with(" save") {
+        let .Some(a) = Ability.from_name(n[0..n.len() - 5]) else { return .None }
+        return .Some(s.save(a))
+    }
+    if n.starts_with("passive ") {
+        if skill_ability(n[8..n.len()]) is .None { return s.override_of(n) }
+        return .Some(s.passive(n[8..n.len()]))
+    }
+    if skill_ability(n) is .None { return s.override_of(n) }
+    .Some(s.skill(n))
+}
+
+pub fn Sheet.to_json(s: Sheet) -> str { std.json.encode(s) }

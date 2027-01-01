@@ -1,0 +1,45 @@
+namespace tabletop
+
+// Made up for this test, in the older layout.
+priv const OLD: str = "**Lamp Eater**\n*Small monstrosity (moth), unaligned*\n\n**Armor Class** 13 (natural armor)\n**Hit Points** 1,022 (5d6 \u{2212} 5)\n**Speed** 10 ft., fly 40 ft.\n\nSTR DEX CON INT WIS CHA\n6 (\u{2212}2) 16 (+3) 8 (\u{2212}1) 3 (\u{2212}4) 12 (+1) 5 (\u{2212}3)\n\n**Saving Throws** Dex +5, Wis +3\n**Damage Immunities** fire\n**Condition Immunities** blinded\n**Senses** darkvision 60 ft., passive Perception 11\n**Languages** \u{2014}\n**Challenge** 1/2 (100 XP)\n\n***Drawn to Light.*** The moth moves toward the brightest light.\nIt can't help it.\n\n**Actions**\n***Bite.*** *Melee Weapon Attack:* +5 to hit. *Hit:* 5 (1d4 + 3) piercing damage."
+
+test "the older layout is read too" {
+    let c = read_creature(OLD)?
+    assert c.name == "Lamp Eater" && c.size == "Small" && c.kind == "monstrosity" && c.tags == "moth" && c.alignment == "unaligned"
+    assert c.ac == 13 && c.ac_note == "natural armor" && c.hp == 1022 && c.hp_dice == "5d6 - 5"
+    assert c.scores == Scores { str: 6, dex: 16, con: 8, int: 3, wis: 12, cha: 5 }
+    assert c.initiative == 3 && c.save(.Dex) == 5 && c.save(.Wis) == 3 && c.save(.Con) == -1
+    assert c.immunities == "fire; blinded" && c.cr.text() == "1/2" && c.xp == 100
+    assert c.parts.len() == 2 && c.parts[0].title == "Traits" && c.parts[0].deeds[0].name == "Drawn to Light"
+    assert c.parts[0].deeds[0].text == "The moth moves toward the brightest light.\nIt can't help it."
+    assert c.parts[1].deeds[0].text == "Melee Weapon Attack: +5 to hit. Hit: 5 (1d4 + 3) piercing damage."
+    assert read_creature(c.to_text())? == c
+    assert std.json.decode<Creature>(std.json.encode(c))? == c
+}
+
+test "the abilities may stand on lines of their own" {
+    let c = read_creature("Ox\nLarge beast, unaligned\nAC 10\nHP 15\nSTR\n18 (+4)\nDEX\n9 (-1)\nSpeed 30 ft.\nChallenge 1/4 (50 XP)")?
+    assert c.scores.str == 18 && c.scores.dex == 9 && c.speed == "30 ft." && c.initiative == -1
+}
+
+test "what isn't a stat block is refused, and nothing makes the reader trap" {
+    for bad in ["", "Dear Sam,\nthe roof leaks.", "AC\nHP", "\u{2014}\n\u{2014}\n(", "Name\nAC 12"] {
+        let refused = try { let _ = read_creature(bad)?; false } catch { NotACreature { .. } => true }
+        assert refused
+    }
+    let whole = OLD
+    let n: u64 = 0
+    // Every beginning of a stat block, cut between characters.
+    for ch in whole.split(" ") {
+        n += ch.len() + 1
+        if n <= whole.len() { let _ = try { Option.Some(read_creature(whole[0..n - 1])?) } catch { NotACreature { .. } => .None } }
+    }
+    let _ = read_creature("X\u{e9}\nAC \u{e9}(\nHP )(\nCR 99\nSTR \u{e9} DEX\n\u{e9}\u{e9}. \u{e9}")?
+}
+
+test "ratings" {
+    for t in ["0", "1/8", "1/4", "1/2", "1", "17", "30"] { assert (Cr.read(t) ?? Cr { eighths: 999 }).text() == t }
+    assert Cr.read("1/3") is .None && Cr.read("31") is .None && Cr.read("") is .None
+    assert Cr.of(4).proficiency() == 2 && Cr.of(5).proficiency() == 3 && Cr.of(30).proficiency() == 9 && Cr.of(0).proficiency() == 2
+    assert Cr.of(30).xp() == 155_000 && Cr.of(1).xp() == 200 && Cr { eighths: 2 } < Cr.of(1)
+}

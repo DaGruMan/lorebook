@@ -33,6 +33,7 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
     sub.route { move a => .Arrive(move a) }
     sub.visible { on => .Visible(on) }
     sub.files("notes") { move r => .NotesRead(move r) }
+    sub.files("sheet") { move r => .SheetRead(move r) }
     sub.files("restore") { move r => .FileRead(move r) }
     if s.asking is .Some(a) {
         sub.every("second", std.time.seconds(1), .Second)
@@ -124,6 +125,8 @@ priv fn State.open(mut s: State, id: str) {
         s.saves.hurry()
         s.tie = NewTie {}
         s.drawn = .None
+        s.sheet_open = false
+        s.amount = ""
     }
     s.current = id.clone()
     if s.open_at() is .Some(i) {
@@ -334,7 +337,7 @@ pub fn box_id(b: Box) -> web.Id {
 }
 
 pub fn box_key(b: Box) -> str {
-    match b { .New => "new-box", .About => "about-box", .Files => "files-box", .Dates => "dates-box", .Bring => "bring-box" }
+    match b { .New => "new-box", .About => "about-box", .Files => "files-box", .Dates => "dates-box", .Bring => "bring-box", .Sheet => "sheet-box" }
 }
 
 priv fn State.story_ask(s: State) -> book.Ask {
@@ -428,6 +431,7 @@ pub fn State.failed(mut s: State, why: Why, text: str) {
         .SaveCalendar => s.dates_note = text.clone(),
         .BringIn => s.bring_note = text.clone(),
         .Picture(_) => s.saved = wrong(text),
+        .SheetIn => s.sheet_note = text.clone(),
         .Sample => if s.phase == Phase.Loading { s.phase = .Broken; s.trouble = text.clone() } else { s.saved = wrong(text) },
         .TakeIn | .Restore => {
             s.files_note = text.clone()
@@ -444,6 +448,11 @@ pub fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web.
             s.welcome(res.json<book.Entry>()?)
             c.close_dialog(box_id(.New))
             c.focus_target(.Select("#f-summary"))
+        },
+        .SheetIn => {
+            s.welcome(res.json<book.Entry>()?)
+            s.sheet_found = .None
+            c.close_dialog(box_id(.Sheet))
         },
         .KeepStory => {
             s.welcome(res.json<book.Entry>()?)
@@ -604,6 +613,25 @@ priv fn State.change(mut s: State, mut c: web.Cmds<Msg>, f: (mut book.Entry) -> 
     f(mut s.shelf.entries[i])
     s.reread()
     s.touch(mut c)
+}
+
+/// The open character's sheet.
+priv fn State.open_sheet(s: State) -> Option<tabletop.Sheet> {
+    let .Some(i) = s.open_at() else { return .None }
+    s.shelf.entries[i].sheet.clone()
+}
+
+/// Gives the open character another sheet, or none. The one they had can be put back.
+priv fn State.put_sheet(mut s: State, move x: Option<tabletop.Sheet>, mut c: web.Cmds<Msg>) {
+    s.sheet_before = if s.open_sheet() is .Some(old) { .Some((s.current.clone(), old.clone())) } else { .None }
+    s.change(mut c) { mut e: book.Entry => e.sheet = x.clone() }
+}
+
+/// Changes the open character's sheet, and has it saved.
+priv fn State.turn(mut s: State, mut c: web.Cmds<Msg>, f: (mut tabletop.Sheet) -> ()) {
+    let .Some(x) = s.open_sheet() else { return }
+    f(mut x)
+    s.change(mut c) { mut e: book.Entry => e.sheet = .Some(x.clone()) }
 }
 
 /// Goes to an address. One that leads nowhere any more goes to the list of campaigns.
@@ -968,6 +996,64 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
                 .None => s.bring_note = "That file couldn't be read. It has to be plain text or Markdown, up to 2 MB.",
             }
         },
+        .AskSheet(id) => {
+            s.saves.hurry()
+            s.sheet_for = move id
+            s.sheet_found = .None
+            s.sheet_note = ""
+            c.show_modal(box_id(.Sheet))
+        },
+        .PickSheet => c.read_files("sheet", .Select("#$SHEET"), max_bytes: 20_000_000, max_files: 1),
+        .SheetRead(r) => match r {
+            .Ok(files) => if !files.is_empty() { s.look_at_sheet(files[0].bytes) },
+            .Err(_) => s.sheet_note = "That file couldn't be read. It can be up to 20 MB.",
+        },
+        .SheetFor(id) => s.sheet_for = move id,
+        .SheetIn => {
+            let .Some(x) = s.sheet_found.clone() else { return }
+            if s.shelf.index_of(s.sheet_for) is .None {
+                s.send(.SheetIn, web.Request.post_json("/api/entries", book.character_of(x, if s.home { "" } else { s.here.clone() })), mut c)
+                return
+            }
+            let id = s.sheet_for.clone()
+            s.open(id)
+            s.remember(mut c)
+            s.change(mut c) { mut e: book.Entry =>
+                if e.player.is_empty() { e.player = x.player.clone() }
+                if e.summary.is_empty() || (e.sheet is .Some(old) && e.summary == book.sheet_line(old)) { e.summary = book.sheet_line(x) }
+            }
+            s.put_sheet(.Some(if s.open_sheet() is .Some(old) { book.newer_sheet(old, x) } else { move x }), mut c)
+            s.sheet_found = .None
+            s.sheet_open = false
+            c.close_dialog(box_id(.Sheet))
+            c.set_title(s.page_title())
+        },
+        .SheetBack => if s.sheet_before.clone() is .Some(b) { if b.0 == s.current { s.put_sheet(.Some(b.1.clone()), mut c) } },
+        .BlankSheet => {
+            s.put_sheet(.Some(tabletop.Sheet { classes: [tabletop.Class {}] }), mut c)
+            s.sheet_open = true
+        },
+        .DropSheet => {
+            s.put_sheet(.None, mut c)
+            s.sheet_open = false
+        },
+        .EditSheet(on) => s.sheet_open = on,
+        .Part(key, text) => s.turn(mut c) { mut x: tabletop.Sheet => book.set_part(mut x, key, text) },
+        .AddRow(list) => s.turn(mut c) { mut x: tabletop.Sheet => book.add_row(mut x, list) },
+        .DropRow(list, i) => s.turn(mut c) { mut x: tabletop.Sheet => book.drop_row(mut x, list, i) },
+        .Amount(t) => s.amount = move t,
+        .Hurt => {
+            let n = std.num.parse_u64(s.amount.trim()) ?? 0
+            s.turn(mut c) { mut x: tabletop.Sheet => book.hurt(mut x, n) }
+            s.amount = ""
+        },
+        .Heal => {
+            let n = std.num.parse_u64(s.amount.trim()) ?? 0
+            s.turn(mut c) { mut x: tabletop.Sheet => book.heal(mut x, n) }
+            s.amount = ""
+        },
+        .Spend(level, back) => s.turn(mut c) { mut x: tabletop.Sheet => book.spend(mut x, level, back) },
+        .Rest => s.turn(mut c) { mut x: tabletop.Sheet => book.long_rest(mut x) },
         .Sift => {
             let taken: Vec<str> = []
             for e in s.campaign.entries { if !e.trashed { taken.push(e.name.clone()) } }

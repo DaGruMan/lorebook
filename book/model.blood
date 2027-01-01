@@ -50,6 +50,8 @@ pub struct Entry {
     pub ticks: Vec<u64> = [],
     /// For a handout: the name of its picture's file, or "".
     pub picture: str = "",
+    /// For a character: their sheet.
+    pub sheet: Option<tabletop.Sheet> = .None,
 }
 
 /// One campaign with everything that belongs to it. [[Shelf.campaign]] makes these.
@@ -90,6 +92,10 @@ priv fn check_entry(e: Entry) fails { Refusal } {
     for t in e.ties { if !BONDS.contains(t.how) { fail .Invalid("Unknown kind of relationship.") } }
     if !e.ticks.is_empty() && e.kind != "clock" { fail .Invalid("Only a clock has steps.") }
     if !e.picture.is_empty() && !(e.kind == "handout" && is_picture(e.picture)) { fail .Invalid("That isn't a picture Lorebook saved.") }
+    if e.sheet is .Some(s) {
+        if e.kind != "character" { fail .Invalid("Only a character has a sheet.") }
+        check_sheet(s)?
+    }
 }
 
 /// Adds `e` under a new id and returns its position.
@@ -179,6 +185,7 @@ pub fn Campaign.to_markdown(c: Campaign) -> str {
             if !e.summary.is_empty() { out.push("\n${e.summary}\n") }
             if !e.body.is_empty() { out.push("\n${e.body}\n") }
             for d in details_of(kind) { if !e.detail(d.key).is_empty() { out.push("\n**${d.title}:** ${e.detail(d.key)}\n") } }
+            if e.sheet is .Some(s) { out.push("\n${sheet_words(e.name, s).replace("\n", "\n\n")}\n") }
             let facts = c.facts(e)
             if !facts.is_empty() { out.push("\n${std.text.join(facts, " ")}\n") }
         }

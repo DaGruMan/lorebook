@@ -1,0 +1,107 @@
+namespace page
+
+priv fn cleric(level: u64) -> tabletop.Sheet {
+    tabletop.Sheet { name: "Wren", player: "Sam", species: "High Elf", classes: [tabletop.Class { name: "Cleric", level }], hp_max: 30, hp_now: 30, slots: [tabletop.Slots { level: 1, total: 4 }], items: [tabletop.Item { name: "Mace" }] }
+}
+
+priv fn party() -> book.Shelf {
+    let all = sample()
+    all.entries.push(book.Entry { id: "e9", kind: "character", name: "wren", plays: ["c1"], body: "Afraid of boats.", rev: 1 })
+    all.next_id = 10
+    all
+}
+
+/// What comes back when somebody picks the PDF of a cleric of this level. It has one page, and its boxes are laid out as
+/// D&D Beyond does it: nothing in the file says that it is a form.
+priv fn picked(level: u64) -> Msg {
+    let objects: Vec<str> = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", ""]
+    let refs = ""
+    for b in ["/T (CharacterName) /V (Wren)", "/T (PLAYER NAME) /V (Sam)", "/T (RACE) /V (High Elf)", "/T (CLASS  LEVEL) /V (Cleric $level)", "/T (STR) /V (10)", "/T (MaxHP) /V (30)", "/T (spellSlotHeader1) /V (4 Slots OOOO)", "/T (Eq Name0) /V (Mace)", "/T (Eq Qty0) /V (1)"] {
+        objects.push("<< /Type /Annot /Subtype /Widget $b >>")
+        refs = "$refs ${objects.len()} 0 R"
+    }
+    objects[2] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [$refs] >>"
+    let out = "%PDF-1.4\n"
+    let starts: Vec<u64> = []
+    for i in 0..objects.len() {
+        starts.push(out.len())
+        out = "$out${i + 1} 0 obj\n${objects[i]}\nendobj\n"
+    }
+    let at = out.len()
+    out = "${out}xref\n0 ${objects.len() + 1}\n0000000000 65535 f \n"
+    for s in starts { std.text.push_u64_pad_start(mut out, s, 10, std.text.Char(48)); out = "$out 00000 n \n" }
+    out = "${out}trailer\n<< /Size ${objects.len() + 1} /Root 1 0 R >>\nstartxref\n$at\n%%EOF\n"
+    .SheetRead(.Ok([web.FileData { name: "wren.pdf", mime: "", size: out.len(), last_modified_ms: 0, bytes: std.bytes.of_str(out) }]))
+}
+
+test "a file that isn't a PDF is refused with a reason" {
+    let t = opened(sample())?
+    t.send(.AskSheet(""))
+    t.send(.SheetRead(.Ok([web.FileData { name: "a.pdf", mime: "", size: 5, last_modified_ms: 0, bytes: std.bytes.of_str("hello") }])))
+    assert t.state().sheet_note == "That file can't be read as a PDF." && t.state().sheet_found is .None
+    t.send(.SheetIn)
+    assert t.pending_fetches().is_empty()
+}
+
+test "a new character is only added once the sheet has been looked over" {
+    let t = opened(sample())?
+    t.send(.AskSheet(""))
+    t.send(picked(5))
+    assert t.pending_fetches().is_empty()
+    assert t.render_html().contains("High Elf, Cleric 5")
+    t.send(.SheetIn)
+    let sent = only(t)
+    assert sent.1.url == "/api/entries"
+    let e = std.json.decode<book.Entry>(body_of(sent.1))?
+    assert e.kind == "character" && e.name == "Wren" && e.plays == ["c1"] && e.player == "Sam"
+    assert e.sheet is .Some(_)
+    t.reply_json(sent.0, 200, book.Entry { id: "e5", rev: 1, ..e.clone() })
+    assert t.state().current == "e5" && t.state().sheet_found is .None
+    assert t.render_html().contains("Character sheet")
+}
+
+test "a newer sheet goes on the character of that name, keeps what was written, and can be undone" {
+    let t = opened(party())?
+    t.send(.AskSheet(""))
+    t.send(picked(5))
+    assert t.state().sheet_for == "e9"
+    t.send(.SheetIn)
+    let i = t.state().shelf.index_of("e9") ?? 0
+    assert t.state().shelf.entries[i].body == "Afraid of boats." && t.state().shelf.entries[i].summary == "High Elf, Cleric 5"
+    t.send(.Part("notes", "Owes the baker."))
+    t.send(.Spend(1, false))
+    t.send(.AskSheet("e9"))
+    t.send(picked(6))
+    assert t.render_html().contains("Classes: Cleric 5, now Cleric 6")
+    t.send(.SheetIn)
+    let now = t.state().shelf.entries[i].sheet ?? tabletop.Sheet {}
+    assert now.level() == 6 && now.notes == "Owes the baker." && now.slots[0].used == 1
+    assert t.state().shelf.entries[i].summary == "High Elf, Cleric 6"
+    t.send(.SheetBack)
+    let back = t.state().shelf.entries[i].sheet ?? tabletop.Sheet {}
+    assert back.level() == 5
+}
+
+test "a sheet is used in play and changed by hand" {
+    let all = party()
+    let n = all.entries.len() - 1
+    all.entries[n].sheet = .Some(cleric(5))
+    let t = opened(all)?
+    t.send(.Open("e9"))
+    t.send(.Amount("12"))
+    t.send(.Hurt)
+    assert t.render_html().contains("18 of 30") && t.state().amount.is_empty()
+    t.send(.Rest)
+    assert t.render_html().contains("30 of 30")
+    t.send(.EditSheet(true))
+    t.send(.AddRow("item"))
+    t.send(.Part("item 1 name", "Lantern"))
+    t.send(.Part("total Stealth", "9"))
+    assert t.render_html().contains("Lantern")
+    t.send(.EditSheet(false))
+    assert t.render_html().contains("Lantern") && t.render_html().contains("+9")
+    t.send(.DropSheet)
+    assert t.state().shelf.entries[n].sheet is .None
+    t.send(.SheetBack)
+    assert t.state().shelf.entries[n].sheet is .Some(_)
+}

@@ -134,7 +134,10 @@ priv fn draw_party(s: State, mut v: web.View<Msg>) {
     v.section(key: "party", label: "Characters") { v =>
         v.div(class: "home-head") { v =>
             v.h3 { v => v.text("Characters") }
-            v.button("add-character", "Add a character", .AskNew("character", ""), class: "btn")
+            v.div(class: "row") { v =>
+                v.button("add-character", "Add a character", .AskNew("character", ""), class: "btn")
+                v.button("import-character", "Import from D&D Beyond", .AskSheet(""), class: "btn quiet")
+            }
         }
         let any = false
         v.div(class: "cards") { v =>

@@ -1,0 +1,7 @@
+/// Fifth edition rules for tabletop programs: character sheets, stat blocks, encounter difficulty and treasure.
+Package {
+    name: "tabletop"
+    version: "0.1.0"
+    src: "."
+    caps: []
+}

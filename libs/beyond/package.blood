@@ -1,0 +1,7 @@
+/// Reads the character sheet PDF that D&D Beyond exports.
+Package {
+    name: "beyond"
+    src: "."
+    caps: []
+    deps: [Dep { name: "pdfform" }, Dep { name: "tabletop" }]
+}

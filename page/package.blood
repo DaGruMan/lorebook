@@ -14,5 +14,7 @@ Package {
         Dep { name: "weave" }
         Dep { name: "trove" }
         Dep { name: "rolls" }
+        Dep { name: "tabletop" }
+        Dep { name: "beyond" }
     ]
 }

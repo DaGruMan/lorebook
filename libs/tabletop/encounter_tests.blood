@@ -1,0 +1,82 @@
+namespace tabletop
+
+test "budgets add up over the party" {
+    assert budget([1, 1, 1, 1], .Low) == 200 && budget([5, 5, 5], .High) == 3_300 && budget([20], .Moderate) == 13_200
+    assert budget([2, 3], .Moderate) == 375 && budget([], .High) == 0 && budget([0, 99], .Low) == 6_450
+}
+
+test "a fight is measured" {
+    let party: Vec<u64> = [3, 3, 3, 3]
+    // Four of CR 1/2 and one of CR 1 come to 600, exactly the low budget.
+    let half = Cr { eighths: 4 }
+    let easy = measure(party, [half, half, half, half, .of(1)])
+    assert easy.xp == 600 && easy.difficulty == .Some(.Low) && easy.warnings.is_empty()
+    assert measure(party, [half, half, half, half, half, .of(1)]).difficulty == .Some(.Moderate)
+    // 1,100 is more than the moderate 900 and less than the high 1,600, for one creature above their level.
+    let hard = measure(party, [.of(4)])
+    assert hard.xp == 1_100 && hard.difficulty == .Some(.High) && hard.warnings.len() == 1
+    assert measure(party, [.of(9)]).difficulty is .None && measure(party, [.of(9)]).warnings.len() == 2
+    let rats: Vec<Cr> = []
+    for _i in 0..9 { rats.push(.of(0)) }
+    assert measure(party, rats).warnings.len() == 1
+}
+
+test "a suggestion keeps to the budget, the party and the list" {
+    let from: Vec<Cr> = [.of(0), Cr { eighths: 1 }, Cr { eighths: 2 }, Cr { eighths: 4 }, .of(1), .of(2), .of(3), .of(5), .of(8), .of(13)]
+    let rng = std.rand.seeded(1)
+    let spent: u64 = 0
+    let allowed: u64 = 0
+    for i in 0..400 {
+        let level = i % 12 + 1
+        let party: Vec<u64> = [level, level + 1, level]
+        let d = if i % 3 == 0 { Difficulty.Low } else if i % 3 == 1 { Difficulty.Moderate } else { Difficulty.High }
+        let packs = suggest(mut rng, party, d, from)
+        assert !packs.is_empty()
+        let xp: u64 = 0
+        let count: u64 = 0
+        for p in packs {
+            assert p.count > 0 && from[p.at].eighths <= level * 8
+            xp += from[p.at].xp() * p.count
+            count += p.count
+        }
+        assert xp <= budget(party, d) && count <= 6
+        spent += xp
+        allowed += budget(party, d)
+    }
+    // Most of the budget is used.
+    assert spent * 100 / allowed >= 75
+    let a = std.rand.seeded(9)
+    let b = std.rand.seeded(9)
+    assert suggest(mut a, [4, 4], .High, from) == suggest(mut b, [4, 4], .High, from)
+    assert suggest(mut a, [], .High, from).is_empty() && suggest(mut a, [1], .Low, [.of(20)]).is_empty() && suggest(mut a, [1], .Low, []).is_empty()
+}
+
+test "treasure is worth about what it should be" {
+    let rng = std.rand.seeded(3)
+    let prizes: Vec<Prize> = []
+    for r in [Rarity.Common, .Uncommon, .Rare, .VeryRare, .Legendary] {
+        for i in 0..5u64 { prizes.push(Prize { name: "${r.title()} $i", rarity: r }) }
+    }
+    for cr in [0u64, 1, 4, 5, 10, 11, 17, 20, 30] {
+        let c = Cr.of(cr)
+        let all: u64 = 0
+        for _i in 0..300 {
+            let t = hoard(mut rng, c, prizes)
+            let g = t.gold()
+            assert g >= c.xp() * 2 * 74 / 100 && g <= c.xp() * 2 * 126 / 100
+            assert t.items.len() <= 4
+            for v in t.valuables { assert v.worth >= 10 && !v.name.is_empty() }
+            for i in t.items {
+                if cr < 5 { assert i.rarity <= .Rare }
+                if cr >= 17 { assert i.rarity >= .Uncommon }
+            }
+            all += g
+        }
+        let mean = all / 300
+        assert mean >= c.xp() * 2 * 95 / 100 && mean <= c.xp() * 2 * 105 / 100
+        let p = pocket(mut rng, c)
+        assert p.coins.in_copper() * 100 >= c.xp() * 5 * 74 && p.coins.in_copper() * 100 <= c.xp() * 5 * 126
+    }
+    assert hoard(mut rng, .of(10), []).items.is_empty()
+    assert Prize { name: "a", rarity: .Rare, used_up: true }.worth() == 2_000
+}
