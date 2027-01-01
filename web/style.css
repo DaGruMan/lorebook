@@ -138,6 +138,15 @@ textarea{resize:vertical;line-height:1.6}
 .hold[aria-pressed=true]{background:var(--gilt);border-color:var(--gilt);color:#1a140a}
 .parts p{margin:4px 0 2px;color:var(--vellum);overflow-wrap:anywhere}
 .parts small{color:var(--dim);font-size:14px}
+.choose{display:flex;margin-bottom:16px;border:1px solid var(--line2);border-radius:4px;overflow:hidden}
+.choose button{flex:1;background:none;border:0;min-height:44px;color:var(--parch)}
+.choose button+button{border-left:1px solid var(--line2)}
+.choose button.on{background:var(--ink4);color:var(--vellum);font-weight:600}
+.map{display:block;border-radius:4px;overflow:hidden;background:#ead9b8}
+.map svg{display:block;width:100%;height:auto;stroke-linejoin:round;stroke-linecap:round}
+.map text{font-family:var(--display);font-weight:600;text-anchor:middle;fill:#3a2a1a;stroke:#ead9b8;stroke-width:4px;paint-order:stroke}
+.map-box{margin:4px 0 16px}
+.legend b{color:var(--gilt)}
 .story{min-height:280px}
 .answer{border-top:1px solid var(--line);padding:12px 0}
 .answer h3{margin:0 0 6px}

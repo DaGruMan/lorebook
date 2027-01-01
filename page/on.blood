@@ -77,6 +77,9 @@ priv fn State.push_saves(mut s: State, mut c: web.Cmds<Msg>) {
 priv fn State.reread(mut s: State) {
     s.campaign = s.shelf.campaign(s.here)
     s.links = s.campaign.links()
+    let recipe = if s.open_at() is .Some(i) { s.shelf.entries[i].map.clone() } else { "" }
+    let same = if s.shown is .Some(d) { d.recipe == recipe } else { recipe.is_empty() }
+    if !same { s.shown = if atlas.from_recipe(recipe) is .Some(m) { .Some(Drawn { recipe, map: m.clone() }) } else { .None } }
     s.meet()
 }
 
@@ -121,6 +124,9 @@ priv fn State.enter(mut s: State, id: str, mut c: web.Cmds<Msg>) {
     s.search = ""
     s.place = ""
     s.encounter = .None
+    s.person = .None
+    s.rolled = .None
+    s.map_for = ""
     s.held = []
     s.story = .None
     s.found = .None
@@ -362,7 +368,7 @@ priv fn State.failed(mut s: State, why: Why, text: str) {
             s.trouble = text.clone()
         },
         .Create => s.new_note = text.clone(),
-        .KeepStory => s.forge_note = wrong(text),
+        .KeepStory | .KeepMade => s.forge_note = wrong(text),
         .KeepAnswer(_) => s.ask_note = wrong(text),
         .SaveTitle => {
             s.about_note = text.clone()
@@ -393,6 +399,13 @@ priv fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web
             s.story = .None
             s.extra = ""
             s.forge_note = said("Kept as a planned encounter. Mark it played afterwards and later rolls will call back to it.")
+        },
+        .KeepMade => {
+            s.welcome(res.json<book.Entry>()?)
+            s.person = .None
+            s.rolled = .None
+            s.held = []
+            s.forge_note = said("It's in the notebook.")
         },
         .KeepAnswer(i) => {
             s.shelf.entries.push(res.json<book.Entry>()?)
@@ -482,19 +495,35 @@ priv fn State.find(mut s: State) {
     s.found = .Some(Finding { reply: s.shelf.campaign(s.here).recall(question), question })
 }
 
+priv fn held_of(parts: Vec<book.Part>, held: Vec<str>) -> Vec<book.Part> {
+    let out: Vec<book.Part> = []
+    for p in parts { if held.contains(p.slot) { out.push(p.clone()) } }
+    out
+}
+
 priv fn State.roll(mut s: State) {
-    let keep: Vec<book.Part> = []
-    if s.encounter is .Some(enc) {
-        for p in enc.parts {
-            if s.held.contains(p.slot) { keep.push(p.clone()) }
-        }
-    }
     // A plain step through the seeds is enough, because each one is shuffled again when used.
     s.seed = s.seed.wrapping_add(0x9e37_79b9_7f4a_7c15)
+    s.forge_note = Note {}
+    match s.making {
+        .Person => {
+            let keep = if s.person is .Some(p) { held_of(p.parts, s.held) } else { [] }
+            let ask = book.PersonAsk { place: s.place.clone(), walk: s.walk.clone(), keep, seed: s.seed }
+            s.person = .Some(s.shelf.campaign(s.here).meet(ask))
+            return
+        },
+        .Map => {
+            // Short enough to read out, and still a few billion maps.
+            let seed = s.seed % 4_294_967_296
+            s.rolled = .Some(Drawn { recipe: atlas.recipe(s.map_kind, seed), map: atlas.draw(s.map_kind, seed) })
+            return
+        },
+        .Encounter => (),
+    }
+    let keep = if s.encounter is .Some(enc) { held_of(enc.parts, s.held) } else { [] }
     let ask = book.ForgeAsk { place: s.place.clone(), mood: s.mood.clone(), keep, seed: s.seed }
     s.encounter = .Some(s.shelf.campaign(s.here).forge(ask))
     s.story = .None
-    s.forge_note = Note {}
 }
 
 // ── The one place the state changes ──────────────────────────────────────────
@@ -682,7 +711,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
 
         .Place(id) => {
             s.place = move id
-            s.held.retain({ k => k != "where" })
+            s.held.retain({ k => k != "where" && k != "haunt" })
         },
         .Mood(mood) => s.mood = move mood,
         .Roll => s.roll(),
@@ -707,6 +736,49 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             s.send(.KeepStory, web.Request.post_json("/api/entries", e), mut c)
         },
 
+        .Make(what) => {
+            s.making = what
+            s.forge_note = Note {}
+        },
+        .Walk(walk) => {
+            s.walk = move walk
+            s.held.retain({ k => k != "role" })
+        },
+        .KeepPerson => {
+            let .Some(p) = s.person.clone() else { return }
+            let e = p.to_entry()
+            e.campaign = s.here.clone()
+            s.send(.KeepMade, web.Request.post_json("/api/entries", e), mut c)
+        },
+        .MapKind(kind) => {
+            s.map_kind = move kind
+            s.rolled = .None
+        },
+        .MapFor(id) => s.map_for = move id,
+        .KeepMap => {
+            let .Some(d) = s.rolled.take() else { return }
+            let e = book.place_of(d.map, d.recipe)
+            if s.shelf.index_of(s.map_for) is .Some(i) {
+                let id = s.map_for.clone()
+                s.shelf.entries[i].map = d.recipe.clone()
+                let body = s.shelf.entries[i].body.trim()
+                s.shelf.entries[i].body = if body.is_empty() { e.body.clone() } else { "$body\n\n${e.body}" }
+                s.map_for = ""
+                s.open(id)
+                s.touch(mut c)
+                s.forge_note = said("The map is on the page, and what it shows is in the notes.")
+            } else {
+                e.campaign = s.here.clone()
+                s.rolled = .Some(move d)
+                s.send(.KeepMade, web.Request.post_json("/api/entries", e), mut c)
+            }
+        },
+        .DropMap => {
+            let .Some(i) = s.open_at() else { return }
+            s.shelf.entries[i].map = ""
+            s.reread()
+            s.touch(mut c)
+        },
         .Question(text) => s.question = move text,
         .Find => s.find(),
         .CopyQuestion => match s.prompt(s.question_ask()) {

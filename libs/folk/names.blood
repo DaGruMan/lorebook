@@ -1,0 +1,91 @@
+/// Names for people, places and inns. The same generator state always gives the same name.
+namespace folk
+
+/// The sounds a name can be made of.
+pub const STYLES: Vec<str> = ["soft", "northern", "harsh", "old", "plain"]
+
+/// One of `options`, every one as likely as the next. `options` must not be empty.
+pub fn one_of(mut rng: std.rand.Rng, options: Vec<str>) -> str {
+    options[rng.below(std.num.max(options.len(), 1))].clone()
+}
+
+priv struct Sounds {
+    starts: Vec<str>,
+    middles: Vec<str>,
+    ends: Vec<str>,
+}
+
+priv fn sounds(style: str) -> Sounds {
+    match style {
+        "soft" => Sounds {
+            starts: ["El", "Ly", "Mira", "Sae", "Thal", "Vae", "Ily", "Nae", "Cael", "Ari", "Fen", "Ore", "Isa", "Lio"],
+            middles: ["", "", "", "li", "ra", "no", "the", "vi", "sa"],
+            ends: ["riel", "wyn", "nor", "ssa", "lan", "ris", "mir", "dra", "lis", "then", "ne", "ra"],
+        },
+        "northern" => Sounds {
+            starts: ["As", "Bjar", "Ein", "Gud", "Hal", "Ing", "Ket", "Rag", "Sig", "Thor", "Ulf", "Yr", "Sten", "Hild"],
+            middles: ["", "", "", "", "a", "i", "ve"],
+            ends: ["rid", "var", "gar", "run", "mund", "dis", "rik", "stein", "ulf", "ny", "geir", "a"],
+        },
+        "harsh" => Sounds {
+            starts: ["Gr", "Kr", "Dr", "Zg", "Br", "Sk", "V", "G", "K", "Th", "Ur", "M"],
+            middles: ["a", "o", "u", "i", "azu", "ogo", "ura"],
+            ends: ["g", "k", "sh", "zz", "rk", "gash", "mok", "thar", "nak", "dush", "gra", "zha"],
+        },
+        "old" => Sounds {
+            starts: ["Aur", "Cass", "Dom", "Fla", "Hel", "Jov", "Luc", "Mar", "Oct", "Per", "Quin", "Sev", "Tib", "Val"],
+            middles: ["", "", "i", "e", "an", "er"],
+            ends: ["ia", "ius", "ian", "ina", "us", "ella", "ax", "ora", "io", "enna"],
+        },
+        _ => Sounds {
+            starts: ["Ad", "Bet", "Cor", "Dal", "Ed", "Gar", "Hob", "Jen", "Mar", "Nel", "Os", "Per", "Ros", "Tam", "Wil"],
+            middles: [""],
+            ends: ["a", "in", "by", "ric", "ny", "win", "ley", "et", "ton", "is", "ard", "ie"],
+        },
+    }
+}
+
+priv const FRONTS: Vec<str> = ["Ash", "Black", "Bram", "Cold", "Crow", "Dun", "Elder", "Fair", "Flint", "Gray", "Hallow", "Harrow", "Hollow", "Iron", "Kettle", "Long", "Marsh", "Mill", "Night", "Oak", "Quill", "Raven", "Salt", "Stone", "Thorn", "Under", "Weather", "Winter", "Wolf", "Yarrow"]
+priv const SURNAME_BACKS: Vec<str> = ["well", "wood", "hand", "croft", "man", "field", "bridge", "water", "smith", "down", "burn", "more", "ward", "lock", "shaw"]
+priv const PLACE_BACKS: Vec<str> = ["ford", "mere", "wick", "haven", "bridge", "stead", "gate", "holt", "fell", "hollow", "moor", "ton", "barrow", "cross", "reach", "watch", "water"]
+
+/// Three of the same letter in a row read as a slip.
+priv fn join(a: str, b: str) -> str {
+    if a.is_empty() || b.is_empty() { return "$a$b" }
+    let last = std.text.lower(a[a.len() - 1..a.len()])
+    let first = std.text.lower(b[0..1])
+    if last == first { "$a${b[1..b.len()]}" } else { "$a$b" }
+}
+
+/// A first name in one of [[STYLES]]. Anything else gives a plain one.
+pub fn first_name(mut rng: std.rand.Rng, style: str) -> str {
+    let s = sounds(style)
+    let front = join(one_of(mut rng, s.starts), one_of(mut rng, s.middles))
+    join(front, one_of(mut rng, s.ends))
+}
+
+pub fn surname(mut rng: std.rand.Rng) -> str { join(one_of(mut rng, FRONTS), one_of(mut rng, SURNAME_BACKS)) }
+
+pub fn full_name(mut rng: std.rand.Rng, style: str) -> str {
+    let first = first_name(mut rng, style)
+    "$first ${surname(mut rng)}"
+}
+
+/// A town or village.
+pub fn place_name(mut rng: std.rand.Rng) -> str { join(one_of(mut rng, FRONTS), one_of(mut rng, PLACE_BACKS)) }
+
+/// An inn or a tavern.
+pub fn inn_name(mut rng: std.rand.Rng) -> str {
+    let what = one_of(mut rng, ["Eel", "Lantern", "Stag", "Kettle", "Magpie", "Anchor", "Goose", "Candle", "Crown", "Boot", "Hare", "Barrel", "Badger", "Key"])
+    "The ${one_of(mut rng, ["Gilded", "Crooked", "Sleeping", "Painted", "Last", "Drowned", "Merry", "Blind", "Copper", "Wandering", "Patient", "Broken"])} $what"
+}
+
+/// Somewhere wild: "The Gaunt Teeth", "Harrow Wood". `what` is mountains, wood or sea.
+pub fn wild_name(mut rng: std.rand.Rng, what: str) -> str {
+    let word = one_of(mut rng, ["Gaunt", "Sallow", "Weeping", "Hushed", "Broken", "Amber", "Widow's", "Hungry", "Pale", "Sleepless", "Old", "Bitter"])
+    match what {
+        "mountains" => "The $word ${one_of(mut rng, ["Teeth", "Peaks", "Shoulders", "Crags", "Spine", "Steps"])}",
+        "wood" => if rng.below(2) == 0 { "${one_of(mut rng, FRONTS)} Wood" } else { "The $word ${one_of(mut rng, ["Wood", "Tangle", "Boughs"])}" },
+        _ => "The $word ${one_of(mut rng, ["Sea", "Deep", "Reach", "Water"])}",
+    }
+}

@@ -1,0 +1,196 @@
+/// Maps drawn from a seed: a dungeon, a town or a region. Everything is worked out in whole
+/// numbers, so the same recipe gives the same map on every computer.
+///
+///     let m = atlas.draw("town", 42)
+///     let file = m.to_svg(m.name)
+namespace atlas
+
+pub const KINDS: Vec<str> = ["dungeon", "town", "region"]
+
+pub const WIDTH: i64 = 1000
+pub const HEIGHT: i64 = 700
+
+pub const PAPER: str = "#ead9b8"
+pub const INK: str = "#3a2a1a"
+
+/// Goes up when a kind of map starts to come out differently, so that an old recipe is refused
+/// instead of quietly giving another map.
+priv const EDITION: str = "1"
+
+/// One stroke or fill. `d` is an SVG path.
+@derive(Eq)
+pub struct Shape {
+    pub d: str,
+    pub fill: str = "none",
+    pub stroke: str = "none",
+    pub width: i64 = 0,
+    /// An SVG dash pattern, or "".
+    pub dash: str = "",
+}
+
+/// Words on the map, centered on `x`.
+@derive(Eq)
+pub struct Label {
+    pub x: i64,
+    pub y: i64,
+    pub text: str,
+    pub size: i64 = 20,
+    pub slanted: bool = false,
+}
+
+/// Something worth knowing about a place on the map. Numbered ones are marked with that number.
+@derive(Eq)
+pub struct Spot {
+    /// 0 for one that has its name on the map instead.
+    pub number: u64 = 0,
+    pub name: str,
+    pub note: str = "",
+}
+
+@derive(Eq)
+pub struct Map {
+    pub kind: str,
+    pub name: str,
+    /// One line on what it is.
+    pub about: str,
+    pub shapes: Vec<Shape> = [],
+    pub labels: Vec<Label> = [],
+    pub spots: Vec<Spot> = [],
+}
+
+/// The short text that stands for a map: "town1:42".
+pub fn recipe(kind: str, seed: u64) -> str { "$kind$EDITION:$seed" }
+
+/// The map a recipe stands for. None if it isn't a recipe, or is from another edition.
+pub fn from_recipe(text: str) -> Option<Map> {
+    for kind in KINDS {
+        let front = "$kind$EDITION:"
+        if !text.starts_with(front) { continue }
+        let seed = try { std.num.parse_u64(text[front.len()..text.len()])? } catch { _ => return .None }
+        return .Some(draw(kind, seed))
+    }
+    .None
+}
+
+/// Whether [[from_recipe]] would give a map, without drawing it.
+pub fn is_recipe(text: str) -> bool {
+    for kind in KINDS {
+        let front = "$kind$EDITION:"
+        if !text.starts_with(front) { continue }
+        return try { let _ = std.num.parse_u64(text[front.len()..text.len()])?; true } catch { _ => false }
+    }
+    false
+}
+
+/// Draws one of [[KINDS]]. Anything else gives a region.
+pub fn draw(kind: str, seed: u64) -> Map {
+    let rng = std.rand.seeded(seed)
+    match kind {
+        "dungeon" => dungeon(mut rng),
+        "town" => town(mut rng),
+        _ => land_map(mut rng, seed),
+    }
+}
+
+priv fn escaped(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;") }
+
+/// The map as an SVG file that stands on its own.
+pub fn Map.to_svg(m: Map, title: str) -> str {
+    let out = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $WIDTH $HEIGHT\" font-family=\"'Cormorant Garamond', Georgia, serif\" text-anchor=\"middle\">\n"
+    out.push("<title>${escaped(title)}</title>\n<rect width=\"$WIDTH\" height=\"$HEIGHT\" fill=\"$PAPER\"/>\n")
+    for s in m.shapes {
+        out.push("<path d=\"${s.d}\" fill=\"${s.fill}\" stroke=\"${s.stroke}\" stroke-width=\"${s.width}\" stroke-linejoin=\"round\" stroke-linecap=\"round\"")
+        if !s.dash.is_empty() { out.push(" stroke-dasharray=\"${s.dash}\"") }
+        out.push("/>\n")
+    }
+    for l in m.labels {
+        out.push("<text x=\"${l.x}\" y=\"${l.y}\" font-size=\"${l.size}\" font-weight=\"600\"${if l.slanted { " font-style=\"italic\"" } else { "" }} fill=\"$INK\" stroke=\"$PAPER\" stroke-width=\"4\" paint-order=\"stroke\">${escaped(l.text)}</text>\n")
+    }
+    out.push("</svg>\n")
+    out
+}
+
+/// The spots as plain lines: "1. The gate. Rusted open."
+pub fn Map.legend(m: Map) -> str {
+    let out = ""
+    for s in m.spots {
+        if s.number > 0 { out.push("${s.number}. ") }
+        out.push(s.name)
+        if !s.note.is_empty() { out.push(". ${s.note}") }
+        out.push("\n")
+    }
+    out.trim()
+}
+
+// ── Shared tools ─────────────────────────────────────────────────────────────
+
+/// A whole number from `lo` up to, but not including, `hi`.
+priv fn between(mut rng: std.rand.Rng, lo: i64, hi: i64) -> i64 {
+    if hi <= lo { return lo }
+    lo + rng.below(std.num.max((hi - lo).to_u64(), 1)).to_i64()
+}
+
+priv fn abs(n: i64) -> i64 { if n < 0 { -n } else { n } }
+
+/// The whole part of the square root.
+priv fn root(n: i64) -> i64 {
+    if n <= 0 { return 0 }
+    let x = n
+    let y = (x + 1) / 2
+    while y < x {
+        x = y
+        y = (x + n / x) / 2
+    }
+    x
+}
+
+priv fn distance(a: (i64, i64), b: (i64, i64)) -> i64 {
+    let dx = a.0 - b.0
+    let dy = a.1 - b.1
+    root(dx * dx + dy * dy)
+}
+
+priv fn polygon(points: Vec<(i64, i64)>) -> str {
+    let out = ""
+    for i in 0..points.len() { out.push("${if i == 0 { "M" } else { "L" }}${points[i].0} ${points[i].1}") }
+    out.push("Z")
+    out
+}
+
+/// A curve that rounds off every corner of `points`.
+priv fn curve(points: Vec<(i64, i64)>, closed: bool) -> str {
+    let n = points.len()
+    if n < 3 {
+        let out = ""
+        for i in 0..n { out.push("${if i == 0 { "M" } else { "L" }}${points[i].0} ${points[i].1}") }
+        return out
+    }
+    let out = ""
+    if closed {
+        let last = points[n - 1]
+        out.push("M${(last.0 + points[0].0) / 2} ${(last.1 + points[0].1) / 2}")
+        for i in 0..n {
+            let p = points[i]
+            let q = points[(i + 1) % n]
+            out.push("Q${p.0} ${p.1} ${(p.0 + q.0) / 2} ${(p.1 + q.1) / 2}")
+        }
+        out.push("Z")
+    } else {
+        out.push("M${points[0].0} ${points[0].1}")
+        for i in 1..n - 1 {
+            let p = points[i]
+            let q = points[i + 1]
+            out.push("Q${p.0} ${p.1} ${(p.0 + q.0) / 2} ${(p.1 + q.1) / 2}")
+        }
+        out.push("L${points[n - 1].0} ${points[n - 1].1}")
+    }
+    out
+}
+
+priv fn circle(x: i64, y: i64, r: i64) -> str { "M${x - r} ${y}a$r $r 0 1 0 ${2 * r} 0a$r $r 0 1 0 ${-2 * r} 0Z" }
+
+/// A numbered mark: a small disc with its number on it.
+priv fn mark(mut m: Map, x: i64, y: i64, number: u64) {
+    m.shapes.push(Shape { d: circle(x, y, 14), fill: "#fbf3df", stroke: INK.clone(), width: 2 })
+    m.labels.push(Label { x, y: y + 7, text: "$number", size: 21 })
+}

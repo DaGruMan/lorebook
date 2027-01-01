@@ -1,0 +1,420 @@
+/// Regions: land rising out of the sea, rivers that find their own way down, and towns where
+/// people would put them.
+namespace atlas
+
+priv const GW: i64 = 77
+priv const GH: i64 = 56
+priv const STEP: i64 = 14
+
+priv fn node(x: i64, y: i64) -> u64 { (y * GW + x).to_u64() }
+
+/// Where a grid point is on the map. The grid reaches a little past every edge.
+priv fn spot_of(x: i64, y: i64) -> (i64, i64) { ((x - 2) * STEP - 7, (y - 2) * STEP - 7) }
+
+priv fn corner(seed: u64, x: i64, y: i64) -> i64 { (std.rand.splitmix_word(seed, (y * 1000 + x).to_u64()) % 1024).to_i64() }
+
+/// Smooth hills of about `size` grid steps across, from 0 to 1023.
+priv fn noise(seed: u64, x: i64, y: i64, size: i64) -> i64 {
+    let gx = x / size
+    let gy = y / size
+    let tx = x % size * 256 / size
+    let ty = y % size * 256 / size
+    let sx = tx * tx * (768 - 2 * tx) / 65536
+    let sy = ty * ty * (768 - 2 * ty) / 65536
+    let s = seed.wrapping_add(size.to_u64())
+    let top = corner(s, gx, gy) * (256 - sx) + corner(s, gx + 1, gy) * sx
+    let low = corner(s, gx, gy + 1) * (256 - sx) + corner(s, gx + 1, gy + 1) * sx
+    (top * (256 - sy) + low * sy) / 65536
+}
+
+/// The value that `percent` of `values` are below.
+priv fn percentile(values: Vec<i64>, percent: u64) -> i64 {
+    if values.is_empty() { return 0 }
+    let sorted = values.clone()
+    sorted.sort_by { (a: i64, b: i64) -> Ordering => a.cmp(b) }
+    sorted[std.num.min(sorted.len() * percent / 100, sorted.len() - 1)]
+}
+
+/// The outlines of everything higher than `level`, as closed loops. The outermost ring of the
+/// grid has to be lower than that.
+priv fn outlines(h: Vec<i64>, level: i64) -> Vec<Vec<(i64, i64)>> {
+    let none: u64 = 1_000_000
+    // Every grid edge that an outline crosses leads to the next one. Edge 2n goes right from
+    // point n, and 2n + 1 goes down.
+    let next: Vec<u64> = Vec.filled(h.len() * 2, none)
+    for y in 0..GH - 1 {
+        for x in 0..GW - 1 {
+            let a = h[node(x, y)] > level
+            let b = h[node(x + 1, y)] > level
+            let c = h[node(x + 1, y + 1)] > level
+            let d = h[node(x, y + 1)] > level
+            let top = node(x, y) * 2
+            let left = top + 1
+            let right = node(x + 1, y) * 2 + 1
+            let low = node(x, y + 1) * 2
+            let corners: u64 = (if a { 1 } else { 0 }) + (if b { 2 } else { 0 }) + (if c { 4 } else { 0 }) + (if d { 8 } else { 0 })
+            match corners {
+                1 => next[left] = top,
+                2 => next[top] = right,
+                3 => next[left] = right,
+                4 => next[right] = low,
+                5 => { next[left] = top; next[right] = low },
+                6 => next[top] = low,
+                7 => next[left] = low,
+                8 => next[low] = left,
+                9 => next[low] = top,
+                10 => { next[top] = right; next[low] = left },
+                11 => next[low] = right,
+                12 => next[right] = left,
+                13 => next[right] = top,
+                14 => next[top] = left,
+                _ => (),
+            }
+        }
+    }
+    let out: Vec<Vec<(i64, i64)>> = []
+    for start in 0..next.len() {
+        let loop_points: Vec<(i64, i64)> = []
+        let at = start
+        while next[at] != none {
+            let n = (at / 2).to_i64()
+            let x = n % GW
+            let y = n / GW
+            let other = if at % 2 == 0 { node(x + 1, y) } else { node(x, y + 1) }
+            let here = h[at / 2]
+            let span = h[other] - here
+            let p = spot_of(x, y)
+            let t = if span == 0 { 7 } else { (level - here) * STEP / span }
+            loop_points.push(if at % 2 == 0 { (p.0 + t, p.1) } else { (p.0, p.1 + t) })
+            let to = next[at]
+            next[at] = none
+            at = to
+        }
+        if loop_points.len() >= 8 { out.push(move loop_points) }
+    }
+    out
+}
+
+priv fn drawn(loops: Vec<Vec<(i64, i64)>>) -> str {
+    let out = ""
+    for l in loops { out.push(curve(l, true)) }
+    out
+}
+
+/// The eight ways off a grid point, and how long each is.
+priv const WAYS: Vec<(i64, i64, i64)> = [(1, 0, 10), (-1, 0, 10), (0, 1, 10), (0, -1, 10), (1, 1, 14), (1, -1, 14), (-1, 1, 14), (-1, -1, 14)]
+
+/// For every land point, the next point on its way down to the sea, going around nothing and
+/// through as little high ground as it can.
+priv fn drains(h: Vec<i64>, sea: i64) -> Vec<u64> {
+    let to: Vec<u64> = Vec.filled(h.len(), h.len())
+    let done: Vec<bool> = Vec.filled(h.len(), false)
+    let queue: Vec<Vec<u64>> = []
+    for _n in 0..2200 { queue.push([]) }
+    for i in 0..h.len() { if h[i] <= sea { done[i] = true; queue[0].push(i) } }
+    for level in 0..queue.len() {
+        let k: u64 = 0
+        while k < queue[level].len() {
+            let i = queue[level][k]
+            k += 1
+            let x = i.to_i64() % GW
+            let y = i.to_i64() / GW
+            for w in WAYS {
+                let nx = x + w.0
+                let ny = y + w.1
+                if nx < 0 || ny < 0 || nx >= GW || ny >= GH { continue }
+                let n = node(nx, ny)
+                if done[n] { continue }
+                done[n] = true
+                to[n] = i
+                let up = std.num.clamp(h[n] - sea, 0, 2199).to_u64()
+                queue[std.num.max(up, level)].push(n)
+            }
+        }
+    }
+    to
+}
+
+/// The cheapest way from `from` to any of `goals`.
+priv fn route(cost: Vec<i64>, from: u64, goals: Vec<u64>) -> Vec<u64> {
+    let n = cost.len()
+    let best: Vec<i64> = Vec.filled(n, 1_000_000)
+    let back: Vec<u64> = Vec.filled(n, n)
+    let queue: Vec<Vec<u64>> = []
+    for _n in 0..6000 { queue.push([]) }
+    best[from] = 0
+    queue[0].push(from)
+    for far in 0..queue.len() {
+        let k: u64 = 0
+        while k < queue[far].len() {
+            let i = queue[far][k]
+            k += 1
+            if best[i].to_u64() != far { continue }
+            if goals.contains(i) {
+                let path: Vec<u64> = [i]
+                let at = i
+                while at != from && path.len() < n { at = back[at]; path.push(at) }
+                return path
+            }
+            let x = i.to_i64() % GW
+            let y = i.to_i64() / GW
+            for w in WAYS {
+                let nx = x + w.0
+                let ny = y + w.1
+                if nx < 2 || ny < 2 || nx >= GW - 2 || ny >= GH - 2 { continue }
+                let to = node(nx, ny)
+                if cost[to] <= 0 { continue }
+                let total = far.to_i64() + cost[to] * w.2 / 10
+                if total < best[to] && total < 6000 {
+                    best[to] = total
+                    back[to] = i
+                    queue[total.to_u64()].push(to)
+                }
+            }
+        }
+    }
+    []
+}
+
+/// Room for words, so that no two end up on top of each other.
+priv struct Space { taken: Vec<(i64, i64, i64, i64)> }
+
+priv fn Space.claim(mut s: Space, x: i64, y: i64, text: str, size: i64) -> bool {
+    let half = text.len().to_i64() * size * 26 / 100 + 4
+    let box = (x - half, y - size, x + half, y + size / 3)
+    if box.0 < 6 || box.1 < 6 || box.2 > WIDTH - 6 || box.3 > HEIGHT - 6 { return false }
+    for t in s.taken { if box.0 < t.2 && t.0 < box.2 && box.1 < t.3 && t.1 < box.3 { return false } }
+    s.taken.push(box)
+    true
+}
+
+priv fn land_map(mut rng: std.rand.Rng, seed: u64) -> Map {
+    // An island, or a coast with land running off one or two edges of the map.
+    let shape = rng.below(4)
+    let wet_left = shape == 0 || shape == 1
+    let wet_right = shape == 0 || shape == 2
+    let wet_top = shape != 2
+    let wet_bottom = shape == 0 || shape == 2 || shape == 3
+    let h: Vec<i64> = []
+    for y in 0..GH {
+        for x in 0..GW {
+            let rough = (noise(seed, x, y, 19) * 4 + noise(seed, x, y, 9) * 3 + noise(seed, x, y, 4)) / 8
+            let drop: i64 = 0
+            let reach: i64 = 20
+            if wet_left { drop = std.num.max(drop, reach - x) }
+            if wet_right { drop = std.num.max(drop, reach - (GW - 1 - x)) }
+            if wet_top { drop = std.num.max(drop, reach - y) }
+            if wet_bottom { drop = std.num.max(drop, reach - (GH - 1 - y)) }
+            h.push(rough + 400 - drop * drop * 5 / 3)
+        }
+    }
+    let sea = percentile(h, 42 + rng.below(12))
+    // Past the edge there is nothing, which closes every outline out of sight.
+    for y in 0..GH {
+        for x in 0..GW { if x == 0 || y == 0 || x == GW - 1 || y == GH - 1 { h[node(x, y)] = sea - 300 } }
+    }
+    let land: Vec<i64> = []
+    for v in h { if v > sea { land.push(v) } }
+    let peaks = percentile(land, 86)
+    let foot = percentile(land, 68)
+
+    let m = Map { kind: "region", name: "", about: "" }
+    let coast = outlines(h, sea)
+    m.shapes.push(Shape { d: "M0 0H${WIDTH}V${HEIGHT}H0Z", fill: "#b9c7b6" })
+    m.shapes.push(Shape { d: drawn(outlines(h, sea - 46)), stroke: "#9fb2a3", width: 2 })
+    m.shapes.push(Shape { d: drawn(outlines(h, sea - 20)), stroke: "#8ba193", width: 2 })
+    m.shapes.push(Shape { d: drawn(coast), fill: PAPER.clone(), stroke: INK.clone(), width: 4 })
+    m.shapes.push(Shape { d: drawn(outlines(h, foot)), fill: "#dfc99c" })
+
+    // Rivers, from high ground that is well apart.
+    let to = drains(h, sea)
+    let wet: Vec<bool> = Vec.filled(h.len(), false)
+    let sources: Vec<(i64, i64)> = []
+    let water = ""
+    for _n in 0..400 {
+        if sources.len() >= 5 { break }
+        let p = (between(mut rng, 4, GW - 4), between(mut rng, 4, GH - 4))
+        let i = node(p.0, p.1)
+        if h[i] <= foot || wet[i] { continue }
+        let near = false
+        for o in sources { if distance(o, p) < 13 { near = true } }
+        if near { continue }
+        let path: Vec<u64> = [i]
+        let at = i
+        while to[at] < h.len() && !wet[at] { at = to[at]; path.push(at) }
+        if path.len() < 9 { continue }
+        sources.push(p)
+        let points: Vec<(i64, i64)> = []
+        for k in 0..path.len() {
+            let n = path[k].to_i64()
+            let q = spot_of(n % GW, n / GW)
+            // A river wanders. Where it meets the sea or another river it has to arrive.
+            let bend: i64 = if k == 0 || k + 1 == path.len() { 0 } else { between(mut rng, -4, 5) }
+            points.push((q.0 + bend, q.1 - bend))
+            if h[path[k]] > sea { wet[path[k]] = true }
+        }
+        water.push(curve(points, false))
+    }
+    m.shapes.push(Shape { d: water, stroke: "#7d9a93", width: 4 })
+
+    // Towns like rivers, coasts and low ground, and keep their distance.
+    let towns: Vec<(i64, i64)> = []
+    let wanted = 5 + rng.below(3)
+    for _n in 0..wanted {
+        let best: i64 = -1
+        let pick = (0i64, 0i64)
+        for _k in 0..260 {
+            let p = (between(mut rng, 7, GW - 7), between(mut rng, 6, GH - 7))
+            let i = node(p.0, p.1)
+            if h[i] <= sea + 6 || h[i] > peaks || wet[i] { continue }
+            let score = 100 + between(mut rng, 0, 60) - (h[i] - sea) / 6
+            for w in WAYS {
+                let n = node(p.0 + w.0, p.1 + w.1)
+                if wet[n] { score += 30 }
+                if h[n] <= sea { score += 18 }
+            }
+            for t in towns { if distance(t, p) < 11 { score = -1 } }
+            if score > best { best = score; pick = p }
+        }
+        if best >= 0 { towns.push(pick) }
+    }
+
+    let cost: Vec<i64> = []
+    for i in 0..h.len() { cost.push(if h[i] <= sea { 0 } else { 10 + (if h[i] > peaks { 60 } else if h[i] > foot { 14 } else { 0 }) + (if wet[i] { 12 } else { 0 }) }) }
+    let busy: Vec<bool> = wet.clone()
+    let roads = ""
+    let joined: Vec<u64> = []
+    for t in towns {
+        let here = node(t.0, t.1)
+        if !joined.is_empty() {
+            let path = route(cost, here, joined)
+            let points: Vec<(i64, i64)> = []
+            for i in path {
+                busy[i] = true
+                // The next road is glad to share this one.
+                cost[i] = 4
+                points.push(spot_of(i.to_i64() % GW, i.to_i64() / GW))
+                if !joined.contains(i) { joined.push(i) }
+            }
+            roads.push(curve(points, false))
+        }
+        joined.push(here)
+        for dy in -1i64..2 { for dx in -1i64..2 { busy[node(t.0 + dx, t.1 + dy)] = true } }
+    }
+    m.shapes.push(Shape { d: roads, stroke: "#8a5a3a", width: 3, dash: "9 7" })
+
+    // Mountains and woods, drawn from the back to the front.
+    let trees = ""
+    let heights: Vec<(i64, i64)> = []
+    let woods: Vec<(i64, i64)> = []
+    for y in 3..GH - 3 {
+        for x in 3..GW - 3 {
+            let i = node(x, y)
+            if h[i] <= sea + 12 || busy[i] { continue }
+            let p = spot_of(x, y)
+            let jx = between(mut rng, -4, 5)
+            let jy = between(mut rng, -4, 5)
+            if h[i] > peaks {
+                if y % 2 == 0 && (x + y / 2 * 2) % 3 == 0 {
+                    heights.push((x, y))
+                    let s = 12 + std.num.clamp((h[i] - peaks) / 5, 0, 12)
+                    let px = p.0 + jx
+                    let py = p.1 + jy + 8
+                    m.shapes.push(Shape { d: "M${px - s} ${py}L${px - s / 5} ${py - s * 3 / 2}L$px ${py - s * 4 / 3}L${px + s} ${py}", fill: "#e6d3ab", stroke: INK.clone(), width: 2 })
+                    m.shapes.push(Shape { d: "M${px} ${py - s * 4 / 3}l${s / 5} ${s / 2}l${-s / 6} ${s / 3}M${px + s / 3} ${py - s * 4 / 5}l${s / 6} ${s / 2}", stroke: "#8a7150", width: 2 })
+                }
+            } else if noise(seed ^ 77, x, y, 11) > 590 && h[i] <= foot + 20 {
+                woods.push((x, y))
+                trees.push(tree(p.0 + jx, p.1 + jy))
+            }
+        }
+    }
+    m.shapes.push(Shape { d: trees, fill: "#aeb083", stroke: "#5e6340", width: 1 })
+
+    let space = Space { taken: [] }
+    let symbols = ""
+    for i in 0..towns.len() {
+        let p = spot_of(towns[i].0, towns[i].1)
+        space.taken.push((p.0 - 12, p.1 - 12, p.0 + 12, p.1 + 12))
+        symbols.push(if i == 0 { "M${p.0 - 11} ${p.1 + 8}v-16h5v5h4v-9h4v9h4v-5h5v16z" } else { circle(p.0, p.1, 6) })
+    }
+    m.shapes.push(Shape { d: symbols, fill: "#a2452c", stroke: INK.clone(), width: 2 })
+
+    let used: Vec<str> = []
+    for i in 0..towns.len() {
+        let name = folk.place_name(mut rng)
+        while used.contains(name) { name = folk.place_name(mut rng) }
+        used.push(name.clone())
+        let p = spot_of(towns[i].0, towns[i].1)
+        let size: i64 = if i == 0 { 30 } else { 23 }
+        let side = name.len().to_i64() * size * 26 / 100 + 18
+        for q in [(p.0, p.1 - 18), (p.0, p.1 + 14 + size), (p.0 + side, p.1 + 7), (p.0 - side, p.1 + 7), (p.0 + side, p.1 - 12), (p.0 - side, p.1 + 26)] {
+            if space.claim(q.0, q.1, name, size) {
+                m.labels.push(Label { x: q.0, y: q.1, text: name.clone(), size })
+                break
+            }
+        }
+        let harbor = false
+        for w in WAYS { if h[node(towns[i].0 + w.0, towns[i].1 + w.1)] <= sea { harbor = true } }
+        m.spots.push(Spot { name, note: if i == 0 { "The largest town. ${folk.one_of(mut rng, TOWN_NOTES)}" } else if harbor { "A harbor. ${folk.one_of(mut rng, TOWN_NOTES)}" } else { folk.one_of(mut rng, TOWN_NOTES) } })
+    }
+
+    // Names for the wild places, each at the densest part of what it names.
+    for wild in [("mountains", heights.clone()), ("wood", woods.clone())] {
+        if wild.1.len() < 8 { continue }
+        let name = folk.wild_name(mut rng, wild.0)
+        let spots = thick_of(mut rng, wild.1)
+        for c in spots {
+            let p = spot_of(c.0, c.1)
+            if space.claim(p.0, p.1 + 8, name, 24) {
+                m.labels.push(Label { x: p.0, y: p.1 + 8, text: name.clone(), size: 24, slanted: true })
+                m.spots.push(Spot { name, note: folk.one_of(mut rng, if wild.0 == "wood" { WOOD_NOTES } else { PEAK_NOTES }) })
+                break
+            }
+        }
+    }
+    let name = folk.wild_name(mut rng, "sea")
+    let open: Vec<(i64, i64)> = []
+    for y in 4..GH - 4 {
+        for x in 4..GW - 4 { if h[node(x, y)] < sea - 50 { open.push((x, y)) } }
+    }
+    if open.len() > 60 {
+        for c in thick_of(mut rng, open) {
+            let p = spot_of(c.0, c.1)
+            if space.claim(p.0, p.1, name, 30) {
+                m.labels.push(Label { x: p.0, y: p.1, text: name.clone(), size: 30, slanted: true })
+                break
+            }
+        }
+    }
+    let realm = folk.one_of(mut rng, ["Isle", "Coast", "Marches", "Reaches", "Holdings", "Vale"])
+    if shape == 0 { realm = "Isle" } else if realm == "Isle" { realm = "Coast" }
+    m.name = "The $realm of ${folk.first_name(mut rng, folk.STYLES[rng.below(4)])}"
+    m.about = "${if shape == 0 { "An island" } else { "A stretch of coast" }} with ${towns.len()} towns, ${sources.len()} ${if sources.len() == 1 { "river" } else { "rivers" }} and some wild country."
+    m
+}
+
+/// Some of `points`, those with the most others around them first.
+priv fn thick_of(mut rng: std.rand.Rng, points: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
+    let ranked: Vec<(u64, (i64, i64))> = []
+    if points.is_empty() { return [] }
+    for _n in 0..60 {
+        let p = points[rng.below(std.num.max(points.len(), 1))]
+        let around: u64 = 0
+        for q in points { if abs(p.0 - q.0) <= 9 && abs(p.1 - q.1) <= 4 { around += 1 } }
+        ranked.push((around, p))
+    }
+    ranked.sort_by { (a: (u64, (i64, i64)), b: (u64, (i64, i64))) -> Ordering => b.0.cmp(a.0) }
+    let out: Vec<(i64, i64)> = []
+    for r in ranked { out.push(r.1) }
+    out
+}
+
+priv const TOWN_NOTES: Vec<str> = [
+    "Nobody here will talk about last winter.", "Known for its cheese, and for a murder.", "Two families run it, and they have just stopped speaking.",
+    "The well turned sweet a month ago. People are drinking more of it.", "Half the houses are for sale.", "A fair is coming, and so is somebody the town owes.",
+    "The young people have all left in the same direction.", "Its mayor is nine years old, which is legal.", "Every door has a fresh mark in chalk.",
+    "It pays taxes to two lords and hopes they never meet.", "Strangers eat for free. Nobody explains it.", "The road was moved to pass it by.",
+]
+priv const PEAK_NOTES: Vec<str> = ["Lights on the pass at night, always an odd number.", "The echo arrives before the shout.", "Snow on one side only, all year."]
+priv const WOOD_NOTES: Vec<str> = ["The paths are kept clear, though nobody does it.", "No birds past the first stream.", "Woodcutters work the edge and never go in alone."]

@@ -30,6 +30,8 @@ pub struct Entry {
     pub plays: Vec<str> = [],
     /// For a note a character wrote: that character's id.
     pub owner: str = "",
+    /// For a place: the recipe of its map, for the `atlas` library, or "".
+    pub map: str = "",
     /// For a character: who plays them.
     pub player: str = "",
 }
@@ -64,6 +66,7 @@ priv fn check_entry(e: Entry) fails { Refusal } {
     if !KINDS.contains(e.kind) { fail .Invalid("Unknown kind of entry.") }
     if e.name.trim().is_empty() { fail .Invalid("Give it a name first.") }
     if e.name.len() > 200 { fail .Invalid("That name is too long.") }
+    if !e.map.is_empty() && !(e.kind == "place" && atlas.is_recipe(e.map)) { fail .Invalid("That map can't be drawn by this version of Lorebook.") }
 }
 
 /// Adds `e` under a new id and returns its position.

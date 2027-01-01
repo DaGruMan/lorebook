@@ -158,6 +158,10 @@ priv fn answer(req: http.Request) -> http.Response
             store(c)?
             http.Response.json(200, c.campaigns[i])
         },
+        16u32 => match atlas.from_recipe(req.param(0) ?? "") {
+            .Some(m) => http.Response.text(200, m.to_svg(m.name)).with_content_type("image/svg+xml; charset=utf-8"),
+            .None => http.Response.status(404),
+        },
         _ => http.Response.status(404),
     }
 }
@@ -182,6 +186,7 @@ pub layer Lorebook: http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std
             http.get_route("/api/export/{id}"),
             http.post_route("/api/restore"),
             http.post_route("/api/take-in"),
+            http.get_route("/api/map/{recipe}"),
         ]
         for i in 0..all.len() { b.add_endpoint(all[i], i.to_u32())? }
     }

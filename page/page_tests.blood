@@ -266,3 +266,34 @@ test "the timeline opens what is on it, and adds events to a session" {
     t.send(.Open("e11"))
     assert !t.state().timeline && t.state().current == "e11"
 }
+
+test "a rolled person is kept in the open campaign" {
+    let t = opened(sample())?
+    t.send(.Make(.Person))
+    t.send(.Roll)
+    let .Some(p) = t.state().person.clone() else { assert false; return }
+    t.send(.KeepPerson)
+    let sent = only(t)
+    let e = std.json.decode<book.Entry>(body_of(sent.1)) ?? book.Entry { kind: "", name: "" }
+    assert e.kind == "npc" && e.name == p.name && e.campaign == "c1"
+    e.id = "e5"
+    t.reply_json(sent.0, 200, e)
+    assert t.state().current == "e5" && t.state().person is .None
+}
+
+test "a map goes on a page that is already there, and comes off again" {
+    let t = opened(sample())?
+    t.send(.Go(.Tools(.Forge)))
+    t.send(.Make(.Map))
+    t.send(.MapKind("town"))
+    t.send(.MapFor("e1"))
+    t.send(.Roll)
+    assert t.render_html().contains("<svg")
+    t.send(.KeepMap)
+    let e = t.state().shelf.entries[0].clone()
+    assert e.map.starts_with("town1:")
+    assert e.body.starts_with("Mara keeps it.") && e.body.contains("An inn. Kept by")
+    assert t.state().current == "e1" && t.render_html().contains("Take the map off")
+    t.send(.DropMap)
+    assert !t.render_html().contains("<svg")
+}

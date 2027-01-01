@@ -9,6 +9,8 @@ by reading the text, and rolls encounters out of them. Initiative stays in D&D B
   goes to all of theirs. What happened in one campaign doesn't show up in another, and a campaign keeps what was
   written in it after a character leaves.
 - **The timeline** puts history, sessions, events and the characters' notes in order, and each opens its page.
+- **The forge** rolls encounters, people and maps. People come with a look, a wish, a secret and a tie to something already in
+  your notes. Maps are of a dungeon, a town or a region, and come with what is in each room or town. Keep what you like.
 - **Ask** answers questions such as "what was the kid they met at the beginning called?" from all of those notes. It
   quotes the lines it found and says whose notes they're from. This is a search that runs in the browser, not an AI:
   it knows many words for the same thing and when things happened, but it can't reason, and it says so when the notes
@@ -50,6 +52,8 @@ Everything is Blood, including the page, which runs in the browser as WebAssembl
 | `server/` | The file on disk, the web server, and running Claude |
 | `libs/mentions` | Library: finds known names in a text, and names nobody has recorded yet |
 | `libs/recall` | Library: answers a question with the passages that best fit it, allowing for other words, typos and time |
+| `libs/folk` | Library: names for people, towns and inns, and quick characters, from a seed |
+| `libs/atlas` | Library: maps of dungeons, towns and regions as SVG, from a seed |
 | `libs/drafts` | Library: saves while someone types, one save at a time, and tries again after a failure |
 | `deploy/` | Running it on a server: the locked-down service, the web server in front, and removing it again |
 | `web/` | Styles, fonts and the sample campaign |
@@ -74,6 +78,10 @@ let new = mentions.unknown("Lady Corwen Ash arrived.", ["Mara"], 8) // ["Lady Co
 ```
 
 `recall` takes your own list of texts: `recall.search(docs, recall.read("who was the kid they met?"), 3)`.
+
+`atlas.draw("town", 42).to_svg("Dunford")` gives a whole SVG file, with `legend()` for what the numbers mean.
+`atlas.KINDS` lists the kinds of map. Lorebook saves a map as its recipe, `town1:42`, and draws it again when needed. In
+`folk`, try `folk.full_name(mut rng, "northern")`, `folk.place_name(mut rng)` or `folk.inn_name(mut rng)`.
 
 `drafts` works with any blood-web page. `libs/drafts/drafts_tests.blood` holds a complete small page that uses it.
 

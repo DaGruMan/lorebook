@@ -1,0 +1,243 @@
+/// Towns: a walled shape, cut in two again and again. The first cuts are the river and the main
+/// streets, the next ones are lanes, and what is left in the end are houses.
+namespace atlas
+
+priv struct Plot { shape: Vec<(i64, i64)>, near: i64 }
+
+/// The side of a convex shape where `nx * x + ny * y >= c`.
+priv fn clipped(shape: Vec<(i64, i64)>, nx: i64, ny: i64, c: i64) -> Vec<(i64, i64)> {
+    let out: Vec<(i64, i64)> = []
+    for i in 0..shape.len() {
+        let a = shape[i]
+        let b = shape[(i + 1) % shape.len()]
+        let da = nx * a.0 + ny * a.1 - c
+        let db = nx * b.0 + ny * b.1 - c
+        if da >= 0 { out.push(a) }
+        if (da >= 0) != (db >= 0) {
+            let span = da - db
+            out.push((a.0 + (b.0 - a.0) * da / span, a.1 + (b.1 - a.1) * da / span))
+        }
+    }
+    out
+}
+
+/// Cuts a shape along the line through `p` in direction `d`, and leaves a street of `gap`.
+priv fn split(shape: Vec<(i64, i64)>, p: (i64, i64), d: (i64, i64), gap: i64) -> (Vec<(i64, i64)>, Vec<(i64, i64)>) {
+    let nx = -d.1
+    let ny = d.0
+    let c = nx * p.0 + ny * p.1
+    let half = root(nx * nx + ny * ny) * gap / 2
+    (clipped(shape, nx, ny, c + half), clipped(shape, -nx, -ny, half - c))
+}
+
+priv fn area(shape: Vec<(i64, i64)>) -> i64 {
+    let sum: i64 = 0
+    for i in 0..shape.len() {
+        let a = shape[i]
+        let b = shape[(i + 1) % shape.len()]
+        sum += a.0 * b.1 - b.0 * a.1
+    }
+    abs(sum) / 2
+}
+
+priv fn center(shape: Vec<(i64, i64)>) -> (i64, i64) {
+    let x: i64 = 0
+    let y: i64 = 0
+    for p in shape { x += p.0; y += p.1 }
+    let n = std.num.max(shape.len().to_i64(), 1)
+    (x / n, y / n)
+}
+
+/// Halves a shape across its longest side until every piece is smaller than `size`.
+priv fn divide(mut rng: std.rand.Rng, shape: Vec<(i64, i64)>, size: i64, gap: i64, mut out: Vec<Vec<(i64, i64)>>, depth: u64) {
+    if shape.len() < 3 { return }
+    if depth == 0 || area(shape) < size { out.push(shape.clone()); return }
+    let long: u64 = 0
+    let best: i64 = -1
+    for i in 0..shape.len() {
+        let len = distance(shape[i], shape[(i + 1) % shape.len()])
+        if len > best { best = len; long = i }
+    }
+    let a = shape[long]
+    let b = shape[(long + 1) % shape.len()]
+    let t = between(mut rng, 38, 63)
+    let p = (a.0 + (b.0 - a.0) * t / 100, a.1 + (b.1 - a.1) * t / 100)
+    // Straight across, give or take a little.
+    let lean = between(mut rng, -12, 13)
+    let dx = b.0 - a.0
+    let dy = b.1 - a.1
+    let two = split(shape, p, (-dy + dx * lean / 100, dx + dy * lean / 100), gap)
+    divide(mut rng, two.0, size, gap, mut out, depth - 1)
+    divide(mut rng, two.1, size, gap, mut out, depth - 1)
+}
+
+priv const TRADES: Vec<(str, str)> = [
+    ("smithy", "Open late. The smith is working on something that isn't for sale."), ("market hall", "Everything by weight, and the weights are wrong."),
+    ("temple", "The doors are never locked, and nobody will say why."), ("guildhall", "A vote is due, and both sides are buying drinks."),
+    ("bathhouse", "The best place in town to overhear something."), ("watch house", "Two cells, both taken."), ("apothecary", "Cures on the left. Don't touch the right."),
+    ("counting house", "Lends to anyone. Collects from everyone."), ("stables", "One stall is paid for all year and always empty."), ("old tower", "Older than the wall, and not on the town's own map."),
+    ("theater", "The same play for eleven years. The ending changes."), ("graveyard", "Very well kept. Suspiciously well."), ("tannery", "Nobody visits unless they must, which suits some people."),
+    ("school", "Three pupils, and a teacher who is afraid of one of them."), ("warehouse", "The night watchman is paid more than the mayor."),
+]
+
+priv fn town(mut rng: std.rand.Rng) -> Map {
+    let name = folk.place_name(mut rng)
+    let middle = (WIDTH / 2, HEIGHT / 2)
+    // A lumpy ring for the wall, in sixteen steps of a circle.
+    let round: Vec<(i64, i64)> = [(100, 0), (92, 38), (71, 71), (38, 92), (0, 100), (-38, 92), (-71, 71), (-92, 38), (-100, 0), (-92, -38), (-71, -71), (-38, -92), (0, -100), (38, -92), (71, -71), (92, -38)]
+    let wall: Vec<(i64, i64)> = []
+    let size = between(mut rng, 240, 285)
+    for p in round {
+        let r = size + between(mut rng, -9, 10)
+        wall.push((middle.0 + p.0 * r * 138 / 10000, middle.1 + p.1 * r / 100))
+    }
+
+    let water = rng.below(3) > 0
+    let turn = between(mut rng, 0, 16).to_u64()
+    let along = round[turn]
+    let cross = round[(turn + 4) % 16]
+    let off = between(mut rng, -50, 51)
+    let heart = (middle.0 + cross.0 * off / 100, middle.1 + cross.1 * off / 100)
+    let river_gap: i64 = 54
+    let quarters: Vec<Vec<(i64, i64)>> = []
+    let first = split(wall, heart, along, if water { river_gap } else { 22 })
+    let bridge = (heart.0 + along.0 * between(mut rng, -60, 61) / 100, heart.1 + along.1 * between(mut rng, -60, 61) / 100)
+    let street = (cross.0 + along.0 * between(mut rng, -15, 16) / 100, cross.1 + along.1 * between(mut rng, -15, 16) / 100)
+    for half in [first.0.clone(), first.1.clone()] {
+        let two = split(half, bridge, street, 22)
+        quarters.push(two.0.clone())
+        quarters.push(two.1.clone())
+    }
+
+    let blocks: Vec<Vec<(i64, i64)>> = []
+    for q in quarters { divide(mut rng, q, 11000, 13, mut blocks, 8) }
+
+    // The square: the block nearest the crossing, kept open.
+    let square: u64 = 0
+    for i in 0..blocks.len() {
+        if distance(center(blocks[i]), bridge) < distance(center(blocks[square]), bridge) { square = i }
+    }
+    let plots: Vec<Plot> = []
+    for i in 0..blocks.len() {
+        if i == square { continue }
+        let houses: Vec<Vec<(i64, i64)>> = []
+        divide(mut rng, blocks[i], between(mut rng, 650, 1150), 3, mut houses, 8)
+        for h in houses {
+            let near = distance(center(h), bridge)
+            // Gardens and yards, more of them toward the wall.
+            if area(h) < 130 || rng.below(1000) < (near * 3 / 5).to_u64() { continue }
+            plots.push(Plot { shape: h.clone(), near })
+        }
+    }
+
+    let about = "A walled town${if water { " with a river through it" } else { " where two roads cross" }}, about ${plots.len() * 7 / 10 * 10} people."
+    let m = Map { kind: "town", name: name.clone(), about }
+
+    // Roads out of every gate, and the river under them.
+    let far = (bridge.0 - street.0 * 12, bridge.1 - street.1 * 12)
+    let away = (bridge.0 + street.0 * 12, bridge.1 + street.1 * 12)
+    let roads = "M${far.0} ${far.1}L${away.0} ${away.1}"
+    let up = (heart.0 - along.0 * 12, heart.1 - along.1 * 12)
+    let down = (heart.0 + along.0 * 12, heart.1 + along.1 * 12)
+    fields(mut rng, mut m, wall, bridge, heart, street, along)
+    let stream = "M${up.0} ${up.1}L${down.0} ${down.1}"
+    if water {
+        m.shapes.push(Shape { d: stream.clone(), stroke: "#6f8a86", width: 44 })
+        m.shapes.push(Shape { d: stream, stroke: "#a9c0b6", width: 38 })
+    } else {
+        roads.push(stream)
+    }
+    m.shapes.push(Shape { d: roads, stroke: "#d8c396", width: 18 })
+    m.shapes.push(Shape { d: polygon(blocks[square]), fill: "#dfcca2" })
+    if water {
+        let s = root(street.0 * street.0 + street.1 * street.1)
+        let reach: i64 = 31
+        m.shapes.push(Shape { d: "M${bridge.0 - street.0 * reach / s} ${bridge.1 - street.1 * reach / s}L${bridge.0 + street.0 * reach / s} ${bridge.1 + street.1 * reach / s}", stroke: INK.clone(), width: 22 })
+        m.shapes.push(Shape { d: "M${bridge.0 - street.0 * reach / s} ${bridge.1 - street.1 * reach / s}L${bridge.0 + street.0 * reach / s} ${bridge.1 + street.1 * reach / s}", stroke: "#d8c396", width: 16 })
+    }
+
+    let light = ""
+    let dark = ""
+    for p in plots { if rng.below(3) == 0 { dark.push(polygon(p.shape)) } else { light.push(polygon(p.shape)) } }
+    m.shapes.push(Shape { d: light, fill: "#c9a77a", stroke: INK.clone(), width: 1 })
+    m.shapes.push(Shape { d: dark, fill: "#b58c62", stroke: INK.clone(), width: 1 })
+
+    // The wall is left open wherever a street or the river goes through it.
+    let ring: Vec<(i64, i64)> = []
+    for p in wall { ring.push((middle.0 + (p.0 - middle.0) * 104 / 100, middle.1 + (p.1 - middle.1) * 105 / 100)) }
+    let stones = ""
+    let towers = ""
+    for i in 0..ring.len() {
+        let a = ring[i]
+        let b = ring[(i + 1) % ring.len()]
+        let steps = std.num.max(distance(a, b) / 8, 1)
+        for k in 0..steps {
+            let p = (a.0 + (b.0 - a.0) * k / steps, a.1 + (b.1 - a.1) * k / steps)
+            let q = (a.0 + (b.0 - a.0) * (k + 1) / steps, a.1 + (b.1 - a.1) * (k + 1) / steps)
+            let open = off_line(p, bridge, street) < 17 || off_line(p, heart, along) < (if water { 30 } else { 17 })
+            if !open { stones.push("M${p.0} ${p.1}L${q.0} ${q.1}") }
+        }
+        if off_line(a, bridge, street) > 24 && off_line(a, heart, along) > 36 { towers.push(circle(a.0, a.1, 9)) }
+    }
+    m.shapes.push(Shape { d: stones, stroke: INK.clone(), width: 7 })
+    m.shapes.push(Shape { d: towers, fill: "#8a6f4e", stroke: INK.clone(), width: 3 })
+
+    // Where people go, spread out over the town. The square is always the first.
+    let at = center(blocks[square])
+    mark(mut m, at.0, at.1, 1)
+    m.spots.push(Spot { number: 1, name: "${name} square", note: folk.one_of(mut rng, ["Market on every third day, and gossip on all of them.", "The fountain has been dry since spring.", "The statue has lost its head twice. The same head.", "A gallows, used mostly for hanging flags."]) })
+    let trades = TRADES.clone()
+    rng.shuffle(mut trades)
+    let taken: Vec<(i64, i64)> = [at]
+    let order: Vec<u64> = []
+    for i in 0..plots.len() { order.push(i) }
+    rng.shuffle(mut order)
+    let special = ""
+    for i in order {
+        if taken.len() >= 8 { break }
+        let c = center(plots[i].shape)
+        let clear = area(plots[i].shape) > 420
+        for t in taken { if distance(t, c) < 84 { clear = false } }
+        if !clear { continue }
+        taken.push(c)
+        special.push(polygon(plots[i].shape))
+        let n = taken.len()
+        if n <= 3 {
+            let keeper = folk.full_name(mut rng, "plain")
+            m.spots.push(Spot { number: n, name: folk.inn_name(mut rng), note: "An inn. Kept by $keeper." })
+        } else {
+            let t = trades[n % trades.len()].clone()
+            m.spots.push(Spot { number: n, name: "The ${t.0}", note: t.1 })
+        }
+    }
+    m.shapes.push(Shape { d: special, fill: "#8d4f36", stroke: INK.clone(), width: 2 })
+    for i in 1..taken.len() { mark(mut m, taken[i].0, taken[i].1, i + 1) }
+    m
+}
+
+/// How far `p` is from the line through `a` in direction `d`.
+priv fn off_line(p: (i64, i64), a: (i64, i64), d: (i64, i64)) -> i64 {
+    abs((p.0 - a.0) * d.1 - (p.1 - a.1) * d.0) / std.num.max(root(d.0 * d.0 + d.1 * d.1), 1)
+}
+
+/// Plowed fields and trees outside the wall, clear of the roads and the river.
+priv fn fields(mut rng: std.rand.Rng, mut m: Map, wall: Vec<(i64, i64)>, bridge: (i64, i64), heart: (i64, i64), street: (i64, i64), along: (i64, i64)) {
+    let rows = ""
+    let trees = ""
+    let middle = (WIDTH / 2, HEIGHT / 2)
+    for _n in 0..260 {
+        let p = (between(mut rng, 20, WIDTH - 20), between(mut rng, 20, HEIGHT - 20))
+        // Distance from the middle as the wall sees it: wider than it is high.
+        let out = distance((middle.0 + (p.0 - middle.0) * 100 / 138, p.1), middle)
+        if out < 335 || off_line(p, bridge, street) < 34 || off_line(p, heart, along) < 42 { continue }
+        if rng.below(5) == 0 {
+            for k in 0i64..5 { rows.push("M${p.0 - 26} ${p.1 - 12 + 6 * k}l52 -6") }
+        } else {
+            trees.push(tree(p.0, p.1))
+        }
+    }
+    m.shapes.push(Shape { d: rows, stroke: "#cdb485", width: 2 })
+    m.shapes.push(Shape { d: trees, fill: "#b9b383", stroke: "#6d6a45", width: 1 })
+}
+
+priv fn tree(x: i64, y: i64) -> str { "M${x - 5} ${y}a5 6 0 1 1 10 0zM$x ${y}v5" }

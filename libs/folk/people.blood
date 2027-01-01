@@ -1,0 +1,62 @@
+/// A person the players can meet: who they are, how they come across, and what they want.
+namespace folk
+
+pub const WALKS: Vec<str> = ["common", "trade", "power", "crime", "faith", "arms", "craft"]
+
+/// What to call one of [[WALKS]] in a list.
+pub fn walk_title(walk: str) -> str {
+    match walk {
+        "common" => "Ordinary folk",
+        "trade" => "Merchants and travelers",
+        "power" => "Nobles and officials",
+        "crime" => "Crooks",
+        "faith" => "The faithful",
+        "arms" => "Soldiers and hunters",
+        _ => "Scholars and magic",
+    }
+}
+
+pub fn roles(walk: str) -> Vec<str> {
+    match walk {
+        "common" => ["Ferry keeper", "Midwife", "Gravedigger", "Baker who starts at midnight", "Goatherd", "Well digger", "Laundress to the whole street", "Fishmonger", "Orphan who runs errands", "Retired sailor", "Lamplighter", "Beekeeper"],
+        "trade" => ["Spice trader", "Mapseller", "Horse dealer", "Pawnbroker", "Innkeeper", "Barge captain", "Traveling tooth puller", "Wine merchant", "Dealer in secondhand armor", "Caravan cook", "Bookseller", "Puppeteer"],
+        "power" => ["Magistrate", "Tax collector", "Youngest heir of a small house", "Harbor master", "Ambassador nobody asked for", "Steward of an empty manor", "Mayor by accident", "Court poet", "Judge", "Keeper of the town seal", "Widowed baroness", "Royal surveyor"],
+        "crime" => ["Smuggler", "Forger", "Fence with a flower stall", "Pickpocket", "Debt collector", "Card cheat", "Grave robber", "Blackmailer", "Informer paid by both sides", "Burglar who only takes letters", "Poisoner, retired", "Con artist"],
+        "faith" => ["Hedge priest", "Pilgrim", "Bell ringer", "Keeper of a roadside shrine", "Monk sworn to silence, mostly", "Doubting acolyte", "Undertaker", "Relic seller", "Hermit", "Confessor", "Choir master", "Prophet with a poor record"],
+        "arms" => ["Gate guard", "Deserter", "Bounty hunter", "Old sergeant", "Fencing teacher", "Gamekeeper", "Mercenary between wars", "Jailer", "Scout", "Bodyguard with nobody to guard", "Monster hunter", "Watch captain"],
+        _ => ["Alchemist", "Apprentice who ran away", "Clockmaker", "Astrologer", "Archivist", "Seller of small charms", "Bone setter", "Translator of dead languages", "Glassblower", "Village witch", "Tattooist who works in runes", "Expert on one kind of moss"],
+    }
+}
+
+pub const LOOKS: Vec<str> = [
+    "Ink on every finger", "One sleeve always rolled down", "A coat made for somebody much larger", "Hair gone white too early",
+    "A burn scar shaped like a leaf", "Spotless boots on a muddy day", "Two different eyes", "A broken nose, set badly", "Smells of oranges",
+    "Wears three rings on one finger", "Very tall, and sorry about it", "A missing front tooth and a wide grin", "Sunburned in winter",
+    "A velvet patch over a perfectly good eye", "Carries a bird cage with no bird", "Gloves, indoors and out", "Freckles like spilled pepper",
+    "Leans on a cane that is clearly a sword", "A child's ribbon tied at the wrist", "Dressed for a funeral",
+]
+
+pub const MANNERS: Vec<str> = [
+    "answers a question with a question", "laughs just before bad news", "whispers, even outdoors", "never sits with their back to a door",
+    "counts things out loud", "calls everybody by the wrong name", "finishes other people's sentences", "tells every story as if it were a trial",
+    "stops talking whenever a bell rings", "agrees with everything, then does the opposite", "haggles over things that are free", "hums the same four notes",
+    "writes down whatever is said to them", "offers food before a greeting", "swears by saints nobody has heard of", "stares a moment too long",
+    "apologizes to furniture", "speaks slowly, as if to a horse", "is always packing to leave", "bets on everything",
+]
+
+pub const WANTS: Vec<str> = [
+    "To leave town before the month is out, and not alone", "To be forgiven by a sister who won't open the door", "To buy back a ring that was never theirs to sell",
+    "To finish the map their mother started", "To be remembered for anything except the fire", "To see one particular person lose",
+    "To find out who has been leaving flowers", "To retire, which the others won't allow", "To win back a house lost on a single card",
+    "To learn to read before anyone notices", "To get a letter across the border unopened", "To hear a certain song one more time",
+    "To stop having the dream", "To prove that the drowning was no accident", "To marry well, or at least soon", "To keep a promise made to an enemy",
+]
+
+pub const SECRETS: Vec<str> = [
+    "Has been dead on paper for six years", "Is paid every month by somebody they have never met", "Took the name from a gravestone",
+    "Saw who did it, and sold that person the knife", "Can't do the job at all, and has bluffed for years", "Keeps a second family two towns over",
+    "Is hiding somebody in the cellar", "Informs for the other side, badly and on purpose", "Owes a debt that can only be paid in years",
+    "Opened the door that night", "Is the last one who knows where it is buried", "Has never once been where they say they are from",
+    "Writes the threatening letters they complain about", "Is waiting for a sign, and will accept almost anything", "Swapped the real one for a copy long ago",
+    "Hears a voice from the well, and has started to answer",
+]

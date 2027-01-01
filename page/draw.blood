@@ -384,6 +384,12 @@ priv fn draw_editor(s: State, e: book.Entry, mut v: web.View<Msg>) {
             v.text("In one line ")
             v.field("f-summary", "", e.summary, autocomplete: "off", attrs: [("id", "f-summary")]) { move t => .Edit(.Summary, t) }
         }
+        if s.shown is .Some(d) && d.recipe == e.map {
+            v.div(key: "map-box", class: "map-box") { v =>
+                draw_map(d, mut v)
+                v.button("drop-map", "Take the map off this page", .DropMap, class: "link")
+            }
+        }
         if e.kind == "character" { draw_notes(s, e, mut v) }
         v.label(class: "grow") { v =>
             v.text(if e.kind != "character" { "Notes " } else if e.plays.len() > 1 { "About them, in all their campaigns " } else { "About them " })

@@ -37,7 +37,14 @@ pub struct Finding { pub question: str, pub reply: book.Reply }
 pub struct Answered { pub id: u64, pub title: str, pub text: str, pub kept: bool }
 
 /// Why a request was sent, so that its reply finds its way.
-pub enum Why { Load, Create, KeepStory, KeepAnswer(u64), SaveTitle, Sample, TakeIn, Restore, Ask, Poll }
+pub enum Why { Load, Create, KeepStory, KeepMade, KeepAnswer(u64), SaveTitle, Sample, TakeIn, Restore, Ask, Poll }
+
+/// What the forge is set to make.
+@derive(Copy, Eq, Show)
+pub enum Making { Encounter, Person, Map }
+
+/// A map and the recipe it was drawn from.
+pub struct Drawn { pub recipe: str, pub map: atlas.Map }
 
 pub struct State {
     pub phase: Phase
@@ -90,6 +97,16 @@ pub struct State {
     pub held: Vec<str>
     pub extra: str
     pub story: Option<str>
+    pub making: Making
+    /// What sort of person to roll, and who came up.
+    pub walk: str
+    pub person: Option<book.Person>
+    pub map_kind: str
+    pub rolled: Option<Drawn>
+    /// The place the rolled map is for, or "" for a new one.
+    pub map_for: str
+    /// The open entry's own map.
+    pub shown: Option<Drawn>
     pub forge_note: Note
     pub seed: u64
 
@@ -106,7 +123,7 @@ pub fn blank(move _p: ()) -> State {
         current: "", panel: .Write, side: .Ask, search: "", folded: [], timeline: false,
         saves: drafts.Queue.new(), saved: Note {}, rescued: [], waiting: [],
         new_kind: "npc", new_name: "", new_owner: "", new_place: "", new_session: 0, new_note: "", about: book.Title {}, about_note: "", files_note: "",
-        place: "", mood: "any", encounter: .None, held: [], extra: "", story: .None, forge_note: Note {}, seed: 1,
+        place: "", mood: "any", encounter: .None, held: [], extra: "", story: .None, making: .Encounter, walk: "any", person: .None, map_kind: "dungeon", rolled: .None, map_for: "", shown: .None, forge_note: Note {}, seed: 1,
         question: "", found: .None, ask_note: Note {}, asking: .None, answers: [],
     }
 }
@@ -172,6 +189,13 @@ pub enum Msg {
     CopyStory
     WriteStory
     KeepStory
+    Make(Making)
+    Walk(str)
+    KeepPerson
+    MapKind(str)
+    MapFor(str)
+    KeepMap
+    DropMap
     // Claude
     Question(str)
     Find
