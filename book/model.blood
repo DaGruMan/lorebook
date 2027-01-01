@@ -1,7 +1,8 @@
 /// What a campaign is made of, and the rules for changing one.
 namespace book
 
-pub const KINDS: Vec<str> = ["session", "npc", "place", "faction", "event", "lore", "thread", "encounter"]
+/// What a campaign's notebook is made of, in the order it is shown.
+pub const KINDS: Vec<str> = ["character", "session", "note", "npc", "place", "faction", "event", "lore", "thread", "encounter"]
 
 /// One page of the notebook. `kind` is one of [[KINDS]].
 @derive(std.Json, Eq)
@@ -13,15 +14,22 @@ pub struct Entry {
     pub aka: str = "",
     pub summary: str = "",
     pub body: str = "",
-    /// npc: alive, missing, dead. thread: open, resolved. encounter: planned, played.
+    /// One of [[statuses]], or "".
     pub status: str = "",
     /// The session it happened in, or 0.
     pub session: u64 = 0,
     /// Goes up by one on each save, so a stale tab can't overwrite newer text.
     pub rev: u64 = 0,
     pub trashed: bool = false,
+    /// The campaign it belongs to. A character's is the one they play in now, or "" for none.
+    pub campaign: str = "",
+    /// For a note a character wrote: that character's id. Such a note stays with its writer.
+    pub owner: str = "",
+    /// For a character: who plays them.
+    pub player: str = "",
 }
 
+/// One campaign with everything that belongs to it. [[Shelf.campaign]] makes these.
 @derive(std.Json, Eq)
 pub struct Campaign {
     pub version: u64 = 1,
@@ -98,6 +106,8 @@ pub fn Campaign.latest_session(c: Campaign) -> u64 {
 
 pub fn kind_title(kind: str) -> str {
     match kind {
+        "character" => "Characters",
+        "note" => "Campaign notes",
         "session" => "Sessions",
         "npc" => "People",
         "place" => "Places",
@@ -121,6 +131,8 @@ pub fn Campaign.to_markdown(c: Campaign) -> str {
             if first { out.push("\n## ${kind_title(kind)}\n") }
             first = false
             out.push("\n### ${e.name}\n")
+            if !e.player.is_empty() { out.push("\n*Played by ${e.player}*\n") }
+            if c.index_of(e.owner) is .Some(w) { out.push("\n*Written by ${c.entries[w].name}*\n") }
             if e.session > 0 { out.push("\n*Session ${e.session}*\n") }
             if !e.status.is_empty() { out.push("\n*${e.status}*\n") }
             if !e.summary.is_empty() { out.push("\n${e.summary}\n") }
@@ -133,6 +145,8 @@ pub fn Campaign.to_markdown(c: Campaign) -> str {
 /// One of a kind, as opposed to [[kind_title]]'s many.
 pub fn kind_name(kind: str) -> str {
     match kind {
+        "character" => "Character",
+        "note" => "Note",
         "session" => "Session",
         "npc" => "Person",
         "place" => "Place",
@@ -147,6 +161,7 @@ pub fn kind_name(kind: str) -> str {
 /// What the status of such an entry can be. The first is what a new one gets.
 pub fn statuses(kind: str) -> Vec<str> {
     match kind {
+        "character" => ["active", "retired", "dead"],
         "npc" => ["alive", "missing", "dead"],
         "thread" => ["open", "resolved"],
         "encounter" => ["planned", "played"],

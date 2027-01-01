@@ -18,14 +18,14 @@ priv fn of_refusal(r: book.Refusal) -> Trouble {
     }
 }
 
-priv fn open_book() -> book.Campaign needs { std.sys.Fs } fails { Trouble } {
+priv fn open_book() -> book.Shelf needs { std.sys.Fs } fails { Trouble } {
     load() catch {
         Unreadable { reason } => fail Trouble { status: 500, message: "$reason Nothing has been changed. Older copies are in $BACKUPS." },
         std.sys.IoError { path, kind } => fail Trouble { status: 500, message: "Couldn't read $path ($kind)." },
     }
 }
 
-priv fn store(c: book.Campaign) needs { std.sys.Fs, std.sys.Clock } fails { Trouble } {
+priv fn store(c: book.Shelf) needs { std.sys.Fs, std.sys.Clock } fails { Trouble } {
     save(c) catch { e => fail Trouble { status: 500, message: "Couldn't save to disk: $e. Copy your text somewhere safe." } }
 }
 
@@ -102,7 +102,7 @@ priv fn answer(req: http.Request) -> http.Response
         3u32 => file("style.css", "text/css; charset=utf-8"),
         4u32 => font(req),
         5u32 => file("sample.json", "application/json"),
-        6u32 => http.Response.json(200, book.Notebook { campaign: open_book()?, claude: claude_path() is .Some(_) }),
+        6u32 => http.Response.json(200, book.Notebook { shelf: open_book()?, claude: claude_path() is .Some(_) }),
         7u32 => {
             let c = open_book()?
             let e = body<book.Entry>(req)?
@@ -120,12 +120,10 @@ priv fn answer(req: http.Request) -> http.Response
         },
         9u32 => {
             let c = open_book()?
-            let about = body<book.About>(req)?
-            c.name = about.name.trim()
-            c.party = about.party.trim()
-            c.tone = about.tone.trim()
+            let t = body<book.Title>(req)?
+            let i = c.entitle(move t) catch { r => fail of_refusal(r) }
             store(c)?
-            http.Response.no_content()
+            http.Response.json(200, c.campaigns[i])
         },
         10u32 => {
             if claude_path() is .None { fail Trouble { status: 409, message: "Claude Code isn't set up where Lorebook runs. Use Copy prompt instead." } }
@@ -135,18 +133,30 @@ priv fn answer(req: http.Request) -> http.Response
         },
         11u32 => http.Response.json(200, read_answer(req.param(0) ?? "")),
         12u32 => http.Response.json(200, open_book()?)
-            .with_header("Content-Disposition", "attachment; filename=\"campaign.json\""),
-        13u32 => http.Response.text(200, open_book()?.to_markdown())
-            .with_content_type("text/markdown; charset=utf-8")
-            .with_header("Content-Disposition", "attachment; filename=\"campaign.md\""),
+            .with_header("Content-Disposition", "attachment; filename=\"lorebook.json\""),
+        13u32 => {
+            let c = open_book()?
+            let id = req.param(0) ?? ""
+            if c.title_at(id) is .None { fail Trouble { status: 404, message: "That campaign isn't here any more." } }
+            http.Response.text(200, c.campaign(id).to_markdown())
+                .with_content_type("text/markdown; charset=utf-8")
+                .with_header("Content-Disposition", "attachment; filename=\"campaign.md\"")
+        },
         14u32 => {
-            let c = body<book.Campaign>(req)?
-            c.check() catch { r => fail of_refusal(r) }
+            let new = body<book.Shelf>(req)?
+            new.check() catch { r => fail of_refusal(r) }
             back_up("before-restore-${stamp()}.json", true) catch {
-                e => fail Trouble { status: 500, message: "Couldn't back up the current campaign first, so nothing was replaced: $e." },
+                e => fail Trouble { status: 500, message: "Couldn't back up what's here first, so nothing was replaced: $e." },
             }
-            store(c)?
+            store(new)?
             http.Response.no_content()
+        },
+        15u32 => {
+            let c = open_book()?
+            let old = body<book.Campaign>(req)?
+            let i = c.take_in(old) catch { r => fail of_refusal(r) }
+            store(c)?
+            http.Response.json(200, c.campaigns[i])
         },
         _ => http.Response.status(404),
     }
@@ -162,15 +172,16 @@ pub layer Lorebook: http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std
             http.get_route("/style.css"),
             http.get_route("/fonts/{name}"),
             http.get_route("/sample.json"),
-            http.get_route("/api/campaign"),
+            http.get_route("/api/shelf"),
             http.post_route("/api/entries"),
             http.put_route("/api/entries/{id}"),
-            http.put_route("/api/about"),
+            http.put_route("/api/titles"),
             http.post_route("/api/ask"),
             http.get_route("/api/ask/{job}"),
             http.get_route("/api/export.json"),
-            http.get_route("/api/export.md"),
+            http.get_route("/api/export/{id}"),
             http.post_route("/api/restore"),
+            http.post_route("/api/take-in"),
         ]
         for i in 0..all.len() { b.add_endpoint(all[i], i.to_u32())? }
     }

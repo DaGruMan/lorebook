@@ -110,6 +110,8 @@ priv fn pool_of(c: Campaign, kinds: Vec<str>, skip: Vec<u64>) -> Vec<u64> {
         if c.entries[i].trashed || !kinds.contains(c.entries[i].kind) || skip.contains(i) { continue }
         let status = c.entries[i].status
         if status == "dead" || status == "resolved" || status == "planned" { continue }
+        // A note only calls back to something that happened if it is from a session.
+        if c.entries[i].kind == "note" && c.entries[i].session == 0 { continue }
         out.push(i)
     }
     out
@@ -309,10 +311,10 @@ pub fn Campaign.forge(c: Campaign, ask: ForgeAsk) -> Encounter {
     }
 
     // Echo: something that already happened, closest to this person and place.
-    let past = kept_entry(c, kept(ask, "echo"), ["event", "session", "encounter", "lore"])
+    let past = kept_entry(c, kept(ask, "echo"), ["event", "session", "encounter", "note", "lore"])
     let by_who = relevance(c, links, who)
     if past is .None {
-        let pool = pool_of(c, ["event", "session", "encounter"], nothing)
+        let pool = pool_of(c, ["event", "session", "encounter", "note"], nothing)
         if pool.is_empty() { pool = pool_of(c, ["lore"], nothing) }
         let both: Vec<u64> = []
         for i in 0..c.entries.len() { both.push(near.score[i] + by_who.score[i]) }

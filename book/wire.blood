@@ -4,16 +4,9 @@ namespace book
 
 @derive(std.Json)
 pub struct Notebook {
-    pub campaign: Campaign,
+    pub shelf: Shelf,
     /// Claude Code is installed on this computer.
     pub claude: bool,
-}
-
-@derive(std.Json, Eq)
-pub struct About {
-    pub name: str = "",
-    pub party: str = "",
-    pub tone: str = "",
 }
 
 @derive(std.Json)

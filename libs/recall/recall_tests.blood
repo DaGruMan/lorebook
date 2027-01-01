@@ -1,0 +1,41 @@
+namespace recall
+
+fn notes() -> Vec<Doc> {
+    [
+        Doc { about: "Tamsin day one", text: "Long wet walk from the ferry. We found a boy hiding under the wagon. Says his name is Pip. Dorrick thinks he's a thief.", from: 1, to: 1, dated: true },
+        Doc { about: "Session 3", text: "They met a girl at the fair. Bought a mule and named it Biscuit.", from: 3, to: 3, dated: true },
+        Doc { about: "Oxbow Mill", text: "Burned out and haunted." },
+        Doc { about: "Captain Corwen", text: "Commands the watch." },
+    ]
+}
+
+test "other words for the same thing, and when it was" {
+    let early = search(notes(), read("what was the kid called at the beginning"), 3)
+    assert early[0].doc == 0
+    assert given_name(early[0].after) == .Some("Pip")
+    assert search(notes(), read("which child did they meet in session 3"), 3)[0].doc == 1
+}
+
+test "a word counts with any ending, and a name with a slip in it" {
+    assert stem("burning") == stem("burned")
+    assert stem("parties") == stem("party")
+    assert search(notes(), read("who is Corwin"), 3)[0].doc == 3
+}
+
+test "what nobody wrote is not answered" {
+    assert search(notes(), read("what is the name of the blacksmith"), 3).is_empty()
+    assert search(notes(), read(""), 3).is_empty()
+    assert search([], read("who is Pip"), 3).is_empty()
+}
+
+test "a question about time alone gives that session" {
+    let last = search(notes(), read("what happened last session"), 3)
+    assert last.len() == 1
+    assert last[0].doc == 1
+}
+
+test "names stop where the name stops" {
+    assert names_in("Called Nim. Then Hob Tanner's dog bit Sable Finch, twice.", []) == ["Nim", "Hob Tanner", "Sable Finch"]
+    assert names_in("Silver lantern and a rope.", []).is_empty()
+    assert names_in("Pip ran.", ["pip"]) == ["Pip"]
+}

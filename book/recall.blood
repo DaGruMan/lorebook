@@ -1,0 +1,146 @@
+/// Asking a campaign a question. The answer is always somebody's own words, with where they are.
+namespace book
+
+@derive(Eq, Show)
+pub struct Find {
+    pub entry: str,
+    pub quote: str,
+    /// Where it is written, such as "Tamsin Reed's notes, session 1".
+    pub label: str,
+}
+
+@derive(Eq, Show)
+pub struct Reply {
+    /// A name, when the question asks for one and the notes seem to give it.
+    pub name: str,
+    pub finds: Vec<Find>,
+    /// The notes only touch on part of the question.
+    pub unsure: bool,
+}
+
+/// Finds that cover less of the question than this are only worth a maybe.
+priv const SURE: u64 = 45
+
+/// Where an entry's words come from, for the person reading them.
+pub fn Campaign.source_of(c: Campaign, i: u64) -> str {
+    let e = c.entries[i]
+    let out = match c.index_of(e.owner) {
+        .Some(w) => "${c.entries[w].name}'s notes: ${e.name}",
+        .None => if e.kind == "session" { e.name.clone() } else { "${kind_name(e.kind)}: ${e.name}" },
+    }
+    if e.session > 0 && e.kind != "session" && std.text.lower(e.name) != "session ${e.session}" { out.push(", session ${e.session}") }
+    if e.status.starts_with("from ") { out.push(", ${e.status}") }
+    out
+}
+
+/// The first and last session each entry belongs to: its own, or else those that mention it.
+priv fn Campaign.spans(c: Campaign) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for e in c.entries { out.push((e.session, e.session)) }
+    for l in c.links() {
+        let .Some(a) = c.index_of(l.source) else { continue }
+        let .Some(b) = c.index_of(l.to) else { continue }
+        let when = c.entries[a].session
+        if c.entries[b].session > 0 || when == 0 { continue }
+        let old = out[b]
+        out[b] = (if old.0 == 0 { when } else { std.num.min(old.0, when) }, std.num.max(old.1, when))
+    }
+    out
+}
+
+/// What the notes say about `question`, best first.
+pub fn Campaign.recall(c: Campaign, question: str) -> Reply {
+    let spans = c.spans()
+    let docs: Vec<recall.Doc> = []
+    let at: Vec<u64> = []
+    // Sessions go first, so that "what happened last session" opens with the session itself.
+    let order: Vec<u64> = []
+    for i in 0..c.entries.len() { if c.entries[i].kind == "session" { order.push(i) } }
+    for i in 0..c.entries.len() { if c.entries[i].kind != "session" { order.push(i) } }
+    for i in order {
+        let e = c.entries[i]
+        if e.trashed { continue }
+        let about = "${e.name} ${e.aka} ${if e.kind == "npc" || e.kind == "character" || e.kind == "session" { "" } else { kind_name(e.kind) }} ${e.status}"
+        if c.index_of(e.owner) is .Some(w) { about.push(" ${c.entries[w].name}") }
+        let text = "${e.summary}\n${e.body}"
+        if !e.player.is_empty() { text.push("\nPlayed by ${e.player}.") }
+        docs.push(recall.Doc { about: move about, text: move text, from: spans[i].0, to: spans[i].1, dated: e.session > 0 })
+        at.push(i)
+    }
+    let q = recall.read(question)
+    let wants_name = q.wants_name
+    let found = recall.search(docs, move q, 6)
+    let finds: Vec<Find> = []
+    let best = if found.is_empty() { 0 } else { found[0].score }
+    for f in found {
+        // Well behind the best one, it is noise.
+        if f.score * 100 < best * 45 { continue }
+        let i = at[f.doc]
+        let quote = if f.quote.is_empty() { c.entries[i].name.clone() } else { clip(f.quote, 420) }
+        finds.push(Find { entry: c.entries[i].id.clone(), quote, label: c.source_of(i) })
+    }
+    let unsure = found.is_empty() || found[0].covered < SURE
+    let name = if wants_name && !unsure { c.name_from(question, at[found[0].doc], found[0]) } else { "" }
+    Reply { name, finds: move finds, unsure }
+}
+
+/// The name that the best passage, found in entry `i`, most likely offers: one it gives outright,
+/// the entry's own, somebody it mentions, or somebody mentioned right after it. Never one the
+/// question already uses, and "" rather than a wild guess.
+priv fn Campaign.name_from(c: Campaign, question: str, i: u64, f: recall.Found) -> str {
+    let asked = mentions.words_of(question)
+    if recall.given_name(f.core) is .Some(name) { if is_new(name, asked) { return name } }
+    let kind = c.entries[i].kind
+    let person = kind == "npc" || kind == "character"
+    if (person || (!asked.contains("who") && (kind == "place" || kind == "faction"))) && is_new(c.entries[i].name, asked) {
+        return c.entries[i].name.clone()
+    }
+    let known: Vec<str> = []
+    for e in c.entries {
+        if e.kind != "npc" && e.kind != "character" { continue }
+        for w in mentions.words_of("${e.name} ${e.aka}") { known.push(w.clone()) }
+    }
+    let inside = c.someone_in(f.core, known, asked)
+    if !inside.is_empty() { return inside }
+    if recall.given_name(f.after) is .Some(name) { if is_new(name, asked) { return name } }
+    // Who did it? Not whoever the next sentence happens to be about.
+    if asked.contains("who") { return "" }
+    c.someone_in(f.after, known, asked)
+}
+
+/// People the notes know, then a name they don't if it is the only one, then the characters
+/// themselves.
+priv fn Campaign.someone_in(c: Campaign, text: str, known: Vec<str>, asked: Vec<str>) -> str {
+    let spare = ""
+    let hero = ""
+    for name in recall.names_in(text, known) {
+        if !is_new(name, asked) { continue }
+        match c.kind_of(name) {
+            "npc" => return name.clone(),
+            "character" => if hero.is_empty() { hero = name.clone() },
+            "" => if spare.is_empty() { spare = name.clone() },
+            _ => (),
+        }
+    }
+    if spare.is_empty() || recall.names_at_most(text) > 1 { hero } else { spare }
+}
+
+priv fn Campaign.kind_of(c: Campaign, name: str) -> str {
+    let wanted = mentions.words_of(name)
+    for e in c.entries {
+        let known: Vec<str> = e.aka.split(",")
+        known.push(e.name.clone())
+        for k in known {
+            let words = mentions.words_of(k)
+            for at in 0..words.len() { if mentions.matches_at(words, at, wanted) { return e.kind.clone() } }
+        }
+    }
+    ""
+}
+
+priv fn is_new(name: str, asked: Vec<str>) -> bool {
+    for w in mentions.words_of(name) {
+        if w.len() > 2 && w != "the" && !asked.contains(w) { return true }
+    }
+    false
+}

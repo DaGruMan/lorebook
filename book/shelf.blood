@@ -1,0 +1,180 @@
+/// Every campaign and every character. A character is kept apart from the campaigns, with their
+/// own notes, and plays in one campaign at a time or in none.
+namespace book
+
+@derive(std.Json, Eq)
+pub struct Title {
+    pub id: str = "",
+    pub name: str = "",
+    pub party: str = "",
+    pub tone: str = "",
+    /// Put away: kept, but out of sight.
+    pub away: bool = false,
+}
+
+@derive(std.Json, Eq)
+pub struct Shelf {
+    pub version: u64 = 2,
+    pub next_id: u64 = 1,
+    pub campaigns: Vec<Title> = [],
+    pub entries: Vec<Entry> = [],
+}
+
+pub fn Shelf.index_of(s: Shelf, id: str) -> Option<u64> {
+    if id.is_empty() { return .None }
+    for i in 0..s.entries.len() {
+        if s.entries[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Shelf.title_at(s: Shelf, id: str) -> Option<u64> {
+    for i in 0..s.campaigns.len() {
+        if s.campaigns[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Shelf.title_of(s: Shelf, id: str) -> str {
+    match s.title_at(id) {
+        .Some(i) => if s.campaigns[i].name.is_empty() { "Untitled campaign" } else { s.campaigns[i].name.clone() },
+        .None => "No campaign",
+    }
+}
+
+/// Whether entry `e` shows up in campaign `here`. What a character writes goes where they go, and
+/// what they wrote in a campaign stays part of it after they leave. `here` of "" stands for the
+/// characters who aren't playing in anything.
+pub fn Shelf.holds(s: Shelf, here: str, e: Entry) -> bool {
+    if e.campaign == here && (!here.is_empty() || e.owner.is_empty()) { return true }
+    if s.index_of(e.owner) is .Some(w) { return s.entries[w].campaign == here }
+    false
+}
+
+/// In the bin, or written by somebody who is.
+pub fn Shelf.binned(s: Shelf, e: Entry) -> bool {
+    if e.trashed { return true }
+    if s.index_of(e.owner) is .Some(w) { return s.entries[w].trashed }
+    false
+}
+
+/// A copy of one campaign. A note that a character brought along from another campaign says so,
+/// and loses its session number, which counted that other campaign's sessions.
+pub fn Shelf.campaign(s: Shelf, here: str) -> Campaign {
+    let out = Campaign { next_id: s.next_id }
+    if s.title_at(here) is .Some(i) {
+        out.name = s.campaigns[i].name.clone()
+        out.party = s.campaigns[i].party.clone()
+        out.tone = s.campaigns[i].tone.clone()
+    }
+    for e in s.entries {
+        if !s.holds(here, e) { continue }
+        let copy = e.clone()
+        copy.trashed = s.binned(e)
+        if e.campaign != here && !e.campaign.is_empty() {
+            copy.session = 0
+            copy.status = "from ${s.title_of(e.campaign)}"
+        }
+        out.entries.push(move copy)
+    }
+    out
+}
+
+/// Settles where an entry belongs, and refuses one that belongs nowhere.
+priv fn Shelf.place(s: Shelf, mut e: Entry) fails { Refusal } {
+    check_entry(e)?
+    if e.kind != "character" { e.player = "" }
+    if !e.owner.is_empty() {
+        let .Some(w) = s.index_of(e.owner) else { fail .Invalid("That character isn't here any more.") }
+        if e.kind != "note" || s.entries[w].kind != "character" { fail .Invalid("Only a character can keep notes of their own.") }
+    }
+    if e.campaign.is_empty() {
+        if e.kind != "character" && e.owner.is_empty() { fail .Invalid("Open a campaign first.") }
+    } else if s.title_at(e.campaign) is .None {
+        fail .Invalid("That campaign isn't here any more.")
+    }
+}
+
+/// Adds `e` under a new id and returns its position. A character's note belongs to the campaign
+/// they are playing in.
+pub fn Shelf.add(mut s: Shelf, move e: Entry) -> u64 fails { Refusal } {
+    if s.index_of(e.owner) is .Some(w) { e.campaign = s.entries[w].campaign.clone() }
+    s.place(mut e)?
+    e.id = "e${s.next_id}"
+    e.rev = 1
+    s.next_id += 1
+    s.entries.push(move e)
+    s.entries.len() - 1
+}
+
+/// Replaces the entry with the same id. Fails `Stale` when `e` was edited from an older copy.
+/// Only a character can move to another campaign, and nothing changes its kind or its writer.
+pub fn Shelf.update(mut s: Shelf, move e: Entry) -> u64 fails { Refusal } {
+    let .Some(i) = s.index_of(e.id) else { fail .Missing }
+    if s.entries[i].rev != e.rev { fail .Stale }
+    e.kind = s.entries[i].kind.clone()
+    e.owner = s.entries[i].owner.clone()
+    if e.kind != "character" { e.campaign = s.entries[i].campaign.clone() }
+    s.place(mut e)?
+    e.rev += 1
+    s.entries[i] = move e
+    i
+}
+
+/// Starts a campaign, or changes what one is called and like. Returns its position.
+pub fn Shelf.entitle(mut s: Shelf, move t: Title) -> u64 fails { Refusal } {
+    t.name = t.name.trim()
+    t.party = t.party.trim()
+    t.tone = t.tone.trim()
+    if t.name.is_empty() { fail .Invalid("Give it a name first.") }
+    if t.name.len() > 200 { fail .Invalid("That name is too long.") }
+    if t.id.is_empty() {
+        t.id = "c${s.next_id}"
+        s.next_id += 1
+        s.campaigns.push(move t)
+        return s.campaigns.len() - 1
+    }
+    let .Some(i) = s.title_at(t.id) else { fail .Missing }
+    s.campaigns[i] = move t
+    i
+}
+
+/// Takes in a whole campaign from a file made before there was a shelf, under new ids.
+pub fn Shelf.take_in(mut s: Shelf, c: Campaign) -> u64 fails { Refusal } {
+    c.check()?
+    let name = if c.name.trim().is_empty() { "My campaign" } else { c.name.clone() }
+    let at = s.entitle(Title { name, party: c.party.clone(), tone: c.tone.clone() })?
+    let home = s.campaigns[at].id.clone()
+    let first = s.next_id
+    for i in 0..c.entries.len() {
+        let e = c.entries[i].clone()
+        e.id = "e${first + i}"
+        e.campaign = home.clone()
+        if c.index_of(e.owner) is .Some(w) { e.owner = "e${first + w}" }
+        s.entries.push(move e)
+    }
+    s.next_id = first + c.entries.len()
+    at
+}
+
+/// Checks a whole shelf before it replaces the saved one.
+pub fn Shelf.check(s: Shelf) fails { Refusal } {
+    if s.version != 2 { fail .Invalid("This file was made by a different version of Lorebook.") }
+    let seen: Set<str> = Set.new<str>()
+    for t in s.campaigns {
+        if t.id.is_empty() || !seen.insert(t.id.clone()) { fail .Invalid("Two campaigns share an id, or one has none.") }
+        check_id(t.id, "c", s.next_id)?
+    }
+    for e in s.entries {
+        let copy = e.clone()
+        s.place(mut copy)?
+        if e.id.is_empty() || !seen.insert(e.id.clone()) { fail .Invalid("Two entries share an id, or one has none.") }
+        check_id(e.id, "e", s.next_id)?
+    }
+}
+
+priv fn check_id(id: str, letter: str, next: u64) fails { Refusal } {
+    if !id.starts_with(letter) { return }
+    let n = std.num.parse_u64(id[1..id.len()]) ?? 0
+    if n >= next { fail .Invalid("The file's next_id is lower than an id already in use.") }
+}

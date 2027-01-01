@@ -29,15 +29,28 @@ pub struct Asking {
     pub seconds: u64
 }
 
+/// What the notes said to the last question.
+@derive(Eq, Show)
+pub struct Finding { pub question: str, pub reply: book.Reply }
+
 @derive(Eq, Show)
 pub struct Answered { pub id: u64, pub title: str, pub text: str, pub kept: bool }
 
 /// Why a request was sent, so that its reply finds its way.
-pub enum Why { Load, Create, KeepStory, KeepAnswer(u64), SaveAbout(book.About), Sample, Restore, Ask, Poll }
+pub enum Why { Load, Create, KeepStory, KeepAnswer(u64), SaveTitle, Sample, TakeIn, Restore, Ask, Poll }
 
 pub struct State {
     pub phase: Phase
     pub trouble: str
+    /// Everything there is. This is what gets typed into.
+    pub shelf: book.Shelf
+    /// The open campaign, or "" for the characters who aren't in one.
+    pub here: str
+    /// Showing all campaigns and characters instead of an open one.
+    pub home: bool
+    /// The campaign that was open last time.
+    pub before: str
+    /// The open campaign's own copy, for whatever reads all of it. [[State.reread]] renews it.
     pub campaign: book.Campaign
     pub links: Vec<book.Link>
     /// Names in the open entry that the notebook doesn't know.
@@ -58,8 +71,10 @@ pub struct State {
 
     pub new_kind: str
     pub new_name: str
+    /// The character whose note it will be, or "".
+    pub new_owner: str
     pub new_note: str
-    pub about: book.About
+    pub about: book.Title
     pub about_note: str
     pub files_note: str
 
@@ -73,6 +88,7 @@ pub struct State {
     pub seed: u64
 
     pub question: str
+    pub found: Option<Finding>
     pub ask_note: Note
     pub asking: Option<Asking>
     pub answers: Vec<Answered>
@@ -80,18 +96,18 @@ pub struct State {
 
 pub fn blank(move _p: ()) -> State {
     State {
-        phase: .Loading, trouble: "", campaign: book.Campaign {}, links: [], strangers: [], claude: false,
-        current: "", panel: .Write, side: .Links, search: "", folded: [],
+        phase: .Loading, trouble: "", shelf: book.Shelf {}, here: "", home: true, before: "", campaign: book.Campaign {}, links: [], strangers: [], claude: false,
+        current: "", panel: .Write, side: .Ask, search: "", folded: [],
         saves: drafts.Queue.new(), saved: Note {}, rescued: [], waiting: [],
-        new_kind: "npc", new_name: "", new_note: "", about: book.About {}, about_note: "", files_note: "",
+        new_kind: "npc", new_name: "", new_owner: "", new_note: "", about: book.Title {}, about_note: "", files_note: "",
         place: "", mood: "any", encounter: .None, held: [], extra: "", story: .None, forge_note: Note {}, seed: 1,
-        question: "", ask_note: Note {}, asking: .None, answers: [],
+        question: "", found: .None, ask_note: Note {}, asking: .None, answers: [],
     }
 }
 
 /// The parts of an entry that can be typed into.
 @derive(Copy, Eq, Show)
-pub enum Field { Name, Aka, Summary, Body, Status, Session }
+pub enum Field { Name, Aka, Summary, Body, Status, Session, Player, Campaign }
 
 @derive(Copy, Eq, Show)
 pub enum Box { New, About, Files }
@@ -104,6 +120,7 @@ pub enum Msg {
     Replied(web.RequestId, Result<web.Response, web.NetError>)
     Saving(drafts.Event)
     Rescued(Option<str>)
+    Remembered(Option<str>)
     Copied(bool)
     Visible(bool)
     FileRead(Result<Vec<web.FileData>, web.FileError>)
@@ -111,6 +128,8 @@ pub enum Msg {
     Poll
     // Getting around
     Go(Panel)
+    Home
+    Enter(str)
     Search(str)
     Fold(str)
     Open(str)
@@ -119,12 +138,15 @@ pub enum Msg {
     Edit(Field, str)
     Bin
     AskNew(str, str)
+    AskNote(str)
     NewKind(str)
     NewName(str)
     Create
-    AskAbout
+    /// Name a new campaign for "", or change the one with this id.
+    AskTitle(str)
     About(AboutField, str)
-    SaveAbout
+    SaveTitle
+    PutAway(str)
     AskFiles
     PickFile
     LookAround
@@ -140,21 +162,26 @@ pub enum Msg {
     KeepStory
     // Claude
     Question(str)
+    Find
     CopyQuestion
     AskQuestion
     Check
     KeepAnswer(u64)
 }
 
-/// The open entry's place in the campaign.
-pub fn State.open_at(s: State) -> Option<u64> {
-    if s.current.is_empty() { return .None }
-    s.campaign.index_of(s.current)
+/// The open entry's place on the shelf.
+pub fn State.open_at(s: State) -> Option<u64> { s.shelf.index_of(s.current) }
+
+/// The campaign an entry is found in. A character's note is wherever its writer is.
+pub fn State.room_of(s: State, e: book.Entry) -> str {
+    if s.shelf.index_of(e.owner) is .Some(w) { return s.shelf.entries[w].campaign.clone() }
+    e.campaign.clone()
 }
 
+/// Nothing in the open campaign yet.
 pub fn State.is_empty(s: State) -> bool {
-    for e in s.campaign.entries {
-        if !e.trashed { return false }
+    for e in s.shelf.entries {
+        if !e.trashed && s.shelf.holds(s.here, e) { return false }
     }
     true
 }

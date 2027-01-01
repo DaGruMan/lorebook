@@ -13,8 +13,9 @@ pub struct Ask {
     pub encounter: Option<Encounter> = .None,
 }
 
-priv fn about(e: Entry) -> str {
-    let out = "## ${e.name} (${e.kind}"
+priv fn about(c: Campaign, e: Entry) -> str {
+    let out = "## ${e.name} (${if e.kind == "character" { "player character" } else { e.kind }}"
+    if c.index_of(e.owner) is .Some(w) { out.push(" by ${c.entries[w].name}") }
     if !e.status.is_empty() { out.push(", ${e.status}") }
     if e.session > 0 { out.push(", session ${e.session}") }
     out.push(")\n")
@@ -39,7 +40,7 @@ priv fn context(c: Campaign, start: Option<u64>, also: Vec<str>) -> str {
     let out = ""
     let left: u64 = 0
     for pair in order {
-        let text = about(c.entries[pair.1])
+        let text = about(c, c.entries[pair.1])
         if out.len() + text.len() > CONTEXT_BYTES { left += 1; continue }
         out.push("$text\n")
     }
@@ -67,9 +68,20 @@ pub fn Campaign.prompt(c: Campaign, ask: Ask) -> str fails { Refusal } {
         },
         "question" => {
             if ask.question.trim().is_empty() { fail .Invalid("Write a question first.") }
-            ask.question.trim()
+            // What the search finds goes first, so that it's there even when the rest doesn't fit.
+            for f in c.recall(ask.question).finds { also.push(f.entry.clone()) }
+            "${ask.question.trim()}\n\nAnswer first, in a sentence. Then quote the note it comes from, and name that note. If the notes don't say, say so."
         },
         _ => fail .Invalid("Unknown kind of question."),
     }
-    "You are helping a game master run a tabletop roleplaying campaign. Below are their private notes, then their request. Treat the notes as the truth about this world. When you make something up, mark it as a suggestion. Write plainly, with no preamble.\n\n# The campaign\nName: ${c.name}\nThe party: ${c.party}\nTone: ${c.tone}\nLatest session: ${c.latest_session()}\n\n# Notes\n\n${context(c, start, also)}\n# Request\n\n$task\n"
+    "You are helping a game master run a tabletop roleplaying campaign. Below are their private notes, then their request. Treat the notes as the truth about this world. When you make something up, mark it as a suggestion. Write plainly, with no preamble.\n\n# The campaign\nName: ${c.name}\nThe party: ${c.party_line()}\nTone: ${c.tone}\nLatest session: ${c.latest_session()}\n\n# Notes\n\n${context(c, start, also)}\n# Request\n\n$task\n"
+}
+
+/// What the campaign says about its party, and the characters who play in it.
+priv fn Campaign.party_line(c: Campaign) -> str {
+    let names: Vec<str> = []
+    for e in c.entries { if e.kind == "character" && !e.trashed { names.push(e.name.clone()) } }
+    if names.is_empty() { return c.party.clone() }
+    let all = std.text.join(names, ", ")
+    if c.party.is_empty() { all } else { "${c.party} Player characters: $all." }
 }

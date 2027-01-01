@@ -4,6 +4,14 @@ A private campaign notebook for a game master, written in [Blood](https://github
 trial of the language. It keeps people, places, factions, events, lore, loose threads and session notes, links them
 by reading the text, and rolls encounters out of them. Initiative stays in D&D Beyond.
 
+- **Campaigns** have their own notes, sessions and everything else, and characters who play in them.
+- **Characters** have notes of their own, by session. They play in one campaign at a time, or none. When one moves,
+  their notes go along, and the campaign they leave still has what was written there.
+- **Ask** answers questions such as "what was the kid they met at the beginning called?" from all of those notes. It
+  quotes the lines it found and says whose notes they're from. This is a search that runs in the browser, not an AI:
+  it knows many words for the same thing and when things happened, but it can't reason, and it says so when the notes
+  may not have an answer.
+
 ## Run it
 
 You need Blood 0.0.30, and Clang 16 or newer with its `wasm-ld`. On Windows you also need the Visual Studio C++ build
@@ -16,14 +24,15 @@ Then open <http://127.0.0.1:3400>. It listens on your own computer only, and has
 
 To run it on a Linux server instead, behind a password, see [`deploy/`](deploy/README.md).
 
-## Your campaign
+## Your notes
 
-Everything is in `data/campaign.json`, which is plain text. Each day's first change copies the old file to
+Everything is in `data/lorebook.json`, which is plain text. A `data/campaign.json` from before there could be several
+campaigns is read once, and left as it is. Each day's first change copies the old file to
 `data/backups`. A damaged file is never saved over. To move elsewhere, take that file, or use Files in the app for Markdown.
 
 ## Claude
 
-"Write it up", "Ask" and "Check" use Claude Code if `claude` is installed and signed in on the computer, with all its
+"Write it up", "Ask Claude" and "Check" use Claude Code if `claude` is installed and signed in on the computer, with all its
 tools switched off. They send your notes, or the most relevant 90 KB of them, to Claude. Everything else works without
 it, and Copy prompt gives you the same text to paste into a chat. Set `LOREBOOK_CLAUDE` to use a program elsewhere, or to `off`.
 
@@ -38,6 +47,7 @@ Everything is Blood, including the page, which runs in the browser as WebAssembl
 | `page/` | The page: state, what each action does, and what is drawn. `page/wasm` is its way into the browser |
 | `server/` | The file on disk, the web server, and running Claude |
 | `libs/mentions` | Library: finds known names in a text, and names nobody has recorded yet |
+| `libs/recall` | Library: answers a question with the passages that best fit it, allowing for other words, typos and time |
 | `libs/drafts` | Library: saves while someone types, one save at a time, and tries again after a failure |
 | `deploy/` | Running it on a server: the locked-down service, the web server in front, and removing it again |
 | `web/` | Styles, fonts and the sample campaign |
@@ -60,6 +70,8 @@ names.add("The Salt Crown", 2)
 let hits = names.scan("Mara Vell slept at the salt crown.")         // owners 1 and 2, once each
 let new = mentions.unknown("Lady Corwen Ash arrived.", ["Mara"], 8) // ["Lady Corwen Ash"]
 ```
+
+`recall` takes your own list of texts: `recall.search(docs, recall.read("who was the kid they met?"), 3)`.
 
 `drafts` works with any blood-web page. `libs/drafts/drafts_tests.blood` holds a complete small page that uses it.
 

@@ -1,0 +1,101 @@
+namespace book
+
+fn shelf() -> Shelf fails { Refusal } {
+    let s = Shelf {}
+    s.entitle(Title { name: "First" })?
+    s.entitle(Title { name: "Second" })?
+    s.add(Entry { kind: "character", name: "Tamsin", campaign: "c1" })?
+    s.add(Entry { kind: "note", name: "Day one", session: 1, owner: "e3", body: "We found a boy under the wagon. His name is Pip." })?
+    s.add(Entry { kind: "session", name: "Session 5", session: 5, campaign: "c1", body: "They slept in the watchtower." })?
+    s.add(Entry { kind: "npc", name: "Old Marrow", campaign: "c2", body: "A witch." })?
+    s
+}
+
+fn move_to(mut s: Shelf, id: str, campaign: str) fails { Refusal } {
+    let i = s.index_of(id) ?? 0
+    let e = s.entries[i].clone()
+    e.campaign = campaign.clone()
+    let _ = s.update(move e)?
+}
+
+test "a character takes their notes along, and the old campaign keeps them too" {
+    let s = shelf()?
+    assert s.campaign("c1").entries.len() == 3
+    move_to(mut s, "e3", "c2")?
+    let old = s.campaign("c1")
+    assert old.entries.len() == 2
+    assert old.recall("what was the kid's name").name == "Pip"
+    let new = s.campaign("c2")
+    assert new.entries.len() == 3
+    assert new.latest_session() == 0
+    assert new.recall("what was the kid's name").finds[0].label.contains("from First")
+}
+
+test "a character without a campaign keeps what they wrote" {
+    let s = shelf()?
+    move_to(mut s, "e3", "")?
+    assert s.campaign("").entries.len() == 2
+    s.add(Entry { kind: "note", name: "Between", owner: "e3" })?
+    assert s.campaign("").entries.len() == 3
+    assert s.campaign("c1").entries.len() == 2
+}
+
+test "only a character can change campaign" {
+    let s = shelf()?
+    move_to(mut s, "e6", "c1")?
+    assert s.entries[3].campaign == "c2"
+}
+
+test "an entry needs a campaign, and a note's writer must be a character" {
+    let s = shelf()?
+    assert try { s.add(Entry { kind: "npc", name: "Nobody" })?; false } catch { Refusal.Invalid(_) => true, _ => false }
+    assert try { s.add(Entry { kind: "npc", name: "Nobody", campaign: "c9" })?; false } catch { Refusal.Invalid(_) => true, _ => false }
+    assert try { s.add(Entry { kind: "note", name: "Hm", owner: "e6" })?; false } catch { Refusal.Invalid(_) => true, _ => false }
+    assert s.entries.len() == 4
+}
+
+test "the notes of a character in the bin go with them" {
+    let s = shelf()?
+    s.entries[0].trashed = true
+    assert s.campaign("c1").recall("what was the kid's name").finds.is_empty()
+}
+
+test "a campaign from before the shelf is taken in whole, next to the others" {
+    let s = shelf()?
+    let old = Campaign { name: "Older" }
+    old.add(Entry { kind: "character", name: "Ruk" })?
+    old.add(Entry { kind: "note", name: "Stew", owner: "e1" })?
+    let at = s.take_in(old)?
+    s.check()?
+    let c = s.campaign(s.campaigns[at].id)
+    assert c.entries.len() == 2
+    assert c.entries[1].owner == c.entries[0].id
+    assert s.campaign("c1").entries.len() == 3
+}
+
+test "a question is answered with its source, or not at all" {
+    let c = shelf()?.campaign("c1")
+    let r = c.recall("what was the name of the kid they ran across at the beginning of the campaign")
+    assert r.name == "Pip" && !r.unsure
+    assert r.finds[0].label == "Tamsin's notes: Day one, session 1"
+    c.entries[1].name = "Session 1"
+    assert c.source_of(1) == "Tamsin's notes: Session 1"
+    assert c.recall("what happened last session").finds[0].entry == "e5"
+    assert c.recall("what is the name of the blacksmith").name.is_empty()
+    assert c.recall("which god does Tamsin worship").unsure
+}
+
+test "a question for Claude carries the characters' notes" {
+    let p = shelf()?.campaign("c1").prompt(Ask { kind: "question", question: "Who is the kid?" })?
+    assert p.contains("Day one (note by Tamsin, session 1)")
+    assert p.contains("The party: Tamsin")
+}
+
+test "who did it is not answered with whoever comes up next" {
+    let c = Campaign {}
+    c.add(Entry { kind: "session", name: "Session 2", session: 2, body: "They burned the ledger. A letter from Captain Renn was waiting." })?
+    c.add(Entry { kind: "npc", name: "Captain Renn" })?
+    let r = c.recall("who burned the ledger")
+    assert r.finds[0].entry == "e1"
+    assert r.name == ""
+}

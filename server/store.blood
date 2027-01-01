@@ -1,9 +1,11 @@
-/// The campaign on disk: one readable JSON file, written whole and swapped in, so a crash can't
-/// leave half a campaign. It is read again on every request, so the file is the only copy.
+/// The shelf on disk: one readable JSON file, written whole and swapped in, so a crash can't
+/// leave half of it. It is read again on every request, so the file is the only copy.
 namespace lorebook
 
 pub const DATA: str = "data"
-pub const FILE: str = "data/campaign.json"
+pub const FILE: str = "data/lorebook.json"
+/// The single campaign that Lorebook kept before it had a shelf. It is read once and left alone.
+pub const OLD_FILE: str = "data/campaign.json"
 pub const BACKUPS: str = "data/backups"
 
 /// The file is there and can't be used. Nothing is saved over it.
@@ -12,30 +14,50 @@ pub struct Unreadable {
     pub reason: str,
 }
 
-pub fn load() -> book.Campaign needs { std.sys.Fs } fails { std.sys.IoError, Unreadable } {
-    if !std.sys.Fs.exists(FILE)? { return book.Campaign {} }
-    let text = std.sys.Fs.read_text(FILE) catch {
-        std.Malformed { .. } => fail Unreadable { reason: "$FILE is not plain text any more." },
-        _ => ?
-    }
-    let c = std.json.decode<book.Campaign>(text) catch {
+pub fn load() -> book.Shelf needs { std.sys.Fs } fails { std.sys.IoError, Unreadable } {
+    if !std.sys.Fs.exists(FILE)? { return load_old()? }
+    let text = read_plain(FILE)?
+    let s = std.json.decode<book.Shelf>(text) catch {
         bad => fail Unreadable { reason: "$FILE is damaged: ${bad.format_in(text)}." },
     }
-    c.check() catch {
+    s.check() catch {
         book.Refusal.Invalid(why) => fail Unreadable { reason: "$FILE can't be used. $why" },
         _ => fail Unreadable { reason: "$FILE can't be used." },
     }
-    c
+    s
+}
+
+priv fn load_old() -> book.Shelf needs { std.sys.Fs } fails { std.sys.IoError, Unreadable } {
+    let s = book.Shelf {}
+    if !std.sys.Fs.exists(OLD_FILE)? { return s }
+    let text = read_plain(OLD_FILE)?
+    let c = std.json.decode<book.Campaign>(text) catch {
+        bad => fail Unreadable { reason: "$OLD_FILE is damaged: ${bad.format_in(text)}." },
+    }
+    // A campaign that was never started isn't worth a place.
+    if c.entries.is_empty() && c.name.is_empty() && c.party.is_empty() { return s }
+    s.take_in(c) catch {
+        book.Refusal.Invalid(why) => fail Unreadable { reason: "$OLD_FILE can't be used. $why" },
+        _ => fail Unreadable { reason: "$OLD_FILE can't be used." },
+    }
+    s
+}
+
+priv fn read_plain(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Unreadable } {
+    std.sys.Fs.read_text(path) catch {
+        std.Malformed { .. } => fail Unreadable { reason: "$path is not plain text any more." },
+        _ => ?
+    }
 }
 
 /// Saves `c`. The first save of each day first copies yesterday's file to the backups folder.
-pub fn save(c: book.Campaign) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
-    back_up("campaign-${today()}.json", false)?
+pub fn save(c: book.Shelf) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    back_up("lorebook-${today()}.json", false)?
     let text = std.json.format_pretty(std.json.encode(c)) catch { _ => std.json.encode(c) }
     std.sys.write_text(FILE, text)?
 }
 
-/// Copies the saved campaign to `name`. Leaves an older copy of that name alone unless `again`.
+/// Copies the saved file to `name`. Leaves an older copy of that name alone unless `again`.
 pub fn back_up(name: str, again: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(BACKUPS)?
     let to = "$BACKUPS/$name"

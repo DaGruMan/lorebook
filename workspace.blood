@@ -1,6 +1,6 @@
 Workspace {
     toolchain: "0.0.30"
-    members: ["libs/mentions", "libs/drafts", "book", "page", "page/wasm", "server"]
+    members: ["libs/mentions", "libs/drafts", "libs/recall", "book", "page", "page/wasm", "server"]
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
         Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }

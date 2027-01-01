@@ -23,6 +23,22 @@ code{font-size:.9em;color:var(--vellum)}
 .saved{margin:0 0 0 auto;font-size:14px;color:var(--dim);text-align:right}
 .saved.bad,.note.bad{color:var(--rust)}
 
+.all{flex:none;padding:6px 0}
+h1.title{margin:0}
+.home{padding:24px 24px 40px;width:100%;max-width:980px;margin:0 auto}
+.home h2{margin:0}
+.home-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 14px}
+.home>.cards{margin-bottom:34px}
+.home>.btn{margin-bottom:34px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr));gap:12px}
+.cards:empty{display:none}
+.card{display:flex;flex-direction:column;gap:4px;min-height:96px;background:var(--ink2);border:1px solid var(--line);border-radius:6px;padding:14px 16px;text-align:left;overflow-wrap:anywhere}
+.card:hover{border-color:var(--gilt)}
+.card b{font:600 22px/1.2 var(--display);color:var(--vellum)}
+.card small{color:var(--dim);font-size:14px;margin-top:auto}
+.home>h2{margin:34px 0 8px}
+.away{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line)}
+
 .grid{flex:1;min-height:0;display:grid;grid-template-columns:270px minmax(0,1fr) 400px}
 .col{min-width:0;min-height:0;display:flex;flex-direction:column}
 .list,.side{background:var(--ink2)}
@@ -61,6 +77,7 @@ textarea{resize:vertical;line-height:1.6}
 .item.on{background:var(--ink4);border-left-color:var(--gilt);color:var(--vellum)}
 .item small{display:block;font-size:13px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .item.gone{color:var(--dim);text-decoration:line-through;text-decoration-color:var(--line2)}
+.item.under{padding-left:28px;font-size:15px}
 .list .note{padding:0 14px}
 
 #editor{display:flex;flex-direction:column;padding:20px 34px 28px;width:100%;max-width:860px;margin:0 auto}
@@ -69,6 +86,9 @@ textarea{resize:vertical;line-height:1.6}
 .name{background:none;border:0;border-bottom:1px solid transparent;border-radius:0;padding:0 0 4px;margin:0 0 16px;font:600 36px/1.2 var(--display)}
 .grow{flex:1;display:flex;flex-direction:column;margin:0}
 .grow textarea{flex:1;min-height:260px;resize:none;font-size:18px;line-height:1.7;padding:14px 16px}
+.their-notes{margin:4px 0 20px}
+.their-notes .home-head{margin:0 0 4px}
+.their-notes h3{margin:0}
 .empty{padding:12vh 30px 30px;max-width:620px;margin:0 auto;width:100%}
 .empty h2{font-size:34px}
 
@@ -80,6 +100,13 @@ textarea{resize:vertical;line-height:1.6}
 .ref{display:block;width:100%;background:none;border:0;border-bottom:1px solid var(--line);padding:8px 2px;text-align:left;color:var(--vellum)}
 .ref:hover{background:var(--ink3)}
 .ref small{display:block;color:var(--dim);font-size:14px}
+
+.found{border-top:1px solid var(--line);margin-top:14px;padding-top:12px;margin-bottom:28px}
+.found h3{margin:0 0 6px}
+.name-found{font-size:18px}
+.name-found b{font:600 26px/1.2 var(--display);color:var(--gilt)}
+.quote{overflow-wrap:anywhere}
+.quote small{margin-top:3px}
 
 .parts{list-style:none;margin:16px 0;padding:0}
 .parts li{padding:10px 0;border-top:1px solid var(--line)}
@@ -119,6 +146,7 @@ dialog::backdrop{background:rgba(8,6,3,.7)}
   .title{font-size:22px}
   #editor{padding:12px 14px 20px}
   .name{font-size:29px}
+  .home{padding:16px 14px 30px}
   #editor .fields{flex-wrap:wrap;column-gap:12px;row-gap:0}
   #editor .fields label:first-child{flex:1 0 100%}
   #editor .fields .small{flex:1}

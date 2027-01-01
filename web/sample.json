@@ -1,4 +1,4 @@
-{"version":1,"name":"The Drowned Bell","party":"Four adventurers, level 4: a retired smuggler, a river priest, a runaway noble and a very large fisherman.","tone":"Salt, fog and old debts. Funny until it isn't.","next_id":17,"entries":[
+{"version":1,"name":"The Drowned Bell","party":"Four adventurers, level 4: a retired smuggler, a river priest, a runaway noble and a very large fisherman.","tone":"Salt, fog and old debts. Funny until it isn't.","next_id":22,"entries":[
 {"id":"e1","kind":"place","name":"Cray Harbor","aka":"the harbor","summary":"A fishing town that has stopped catching fish.","body":"Everyone owes the Lamplighters. Since the Night of the Bell the nets come up full of river stones. The Salt Crown is the only inn still open."},
 {"id":"e2","kind":"place","name":"The Salt Crown","summary":"An inn built from the ribs of a ship.","body":"Mara Vell keeps it. The cellar floods at high tide, and there is a door down there she says leads nowhere."},
 {"id":"e3","kind":"place","name":"Lantern Skerry","summary":"A lighthouse with no keeper and a lit lamp.","body":"Half a mile out from Cray Harbor. Brother Osk rows there on moonless nights."},
@@ -14,5 +14,10 @@
 {"id":"e13","kind":"thread","name":"Who was in the twelfth boat?","status":"open","summary":"Eleven boats went out and twelve were counted.","body":"Osk knows. So might Mara."},
 {"id":"e14","kind":"thread","name":"The Wick wants the ledger paid for","status":"open","summary":"The Lamplighters have worked out who lit the match.","body":""},
 {"id":"e15","kind":"session","name":"Session 1","session":1,"summary":"The party came to Cray Harbor the morning after the bell.","body":"They took rooms at the Salt Crown and liked Mara at once. They helped Brother Osk carry coffins and noticed how light they were."},
-{"id":"e16","kind":"session","name":"Session 2","session":2,"summary":"A fire, a letter and a lie.","body":"They broke into the Lamplighters' boathouse and burned the ledger. Back at the Salt Crown a wet letter from Captain Renn was waiting. Mara read it, and said it was nothing. Brother Osk was seen rowing toward Lantern Skerry."}
+{"id":"e16","kind":"session","name":"Session 2","session":2,"summary":"A fire, a letter and a lie.","body":"They broke into the Lamplighters' boathouse and burned the ledger. Back at the Salt Crown a wet letter from Captain Renn was waiting. Mara read it, and said it was nothing. Brother Osk was seen rowing toward Lantern Skerry."},
+{"id":"e17","kind":"character","name":"Adda Calder","player":"","status":"active","summary":"A river priest who counts things when she is nervous.","body":"Left her order after the flood at Wend. Still wears the key to a chapel that isn't there."},
+{"id":"e18","kind":"character","name":"Hobb Marrow","player":"","status":"active","summary":"A retired smuggler who says he is retired.","body":"Knows the Lamplighters better than he admits. Used to run a boat for them."},
+{"id":"e19","kind":"note","name":"Session 1","session":1,"owner":"e17","summary":"","body":"Counted eleven coffins. Osk said twelve. On the quay there was a girl, nine or ten, selling rope ends. She says her name is Tilly and that nobody lost her, she's just early. I gave her my bread."},
+{"id":"e20","kind":"note","name":"Session 2","session":2,"owner":"e18","summary":"","body":"Burning that ledger felt good for about an hour. My own name was on page four. I didn't tell the others."},
+{"id":"e21","kind":"note","name":"How we play","summary":"","body":"Every other Thursday. Whoever is late brings the snacks."}
 ]}
