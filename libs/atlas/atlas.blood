@@ -92,15 +92,28 @@ pub fn draw(kind: str, seed: u64) -> Map {
     }
 }
 
-priv fn escaped(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;") }
+/// Safe to put in the picture: XML has signs of its own, and can't hold some others at all.
+priv fn escaped(s: str) -> str {
+    let out = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("\u{fffe}", "").replace("\u{ffff}", "")
+    let kept = ""
+    let from: u64 = 0
+    for i in 0..out.len() {
+        let b = out.byte(i)
+        if b >= 32 || b == '\t' || b == '\n' || b == '\r' { continue }
+        kept.push(out[from..i])
+        from = i + 1
+    }
+    kept.push(out[from..out.len()])
+    kept
+}
 
 /// The map as an SVG file that stands on its own.
 pub fn Map.to_svg(m: Map, title: str) -> str {
     let out = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $WIDTH $HEIGHT\" font-family=\"'Cormorant Garamond', Georgia, serif\" text-anchor=\"middle\">\n"
     out.push("<title>${escaped(title)}</title>\n<rect width=\"$WIDTH\" height=\"$HEIGHT\" fill=\"$PAPER\"/>\n")
     for s in m.shapes {
-        out.push("<path d=\"${s.d}\" fill=\"${s.fill}\" stroke=\"${s.stroke}\" stroke-width=\"${s.width}\" stroke-linejoin=\"round\" stroke-linecap=\"round\"")
-        if !s.dash.is_empty() { out.push(" stroke-dasharray=\"${s.dash}\"") }
+        out.push("<path d=\"${escaped(s.d)}\" fill=\"${escaped(s.fill)}\" stroke=\"${escaped(s.stroke)}\" stroke-width=\"${s.width}\" stroke-linejoin=\"round\" stroke-linecap=\"round\"")
+        if !s.dash.is_empty() { out.push(" stroke-dasharray=\"${escaped(s.dash)}\"") }
         out.push("/>\n")
     }
     for l in m.labels {

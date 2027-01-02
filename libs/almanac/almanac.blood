@@ -119,7 +119,7 @@ pub fn Almanac.write(a: Almanac, d: Day) -> str {
 
 priv const ORDINALS: Vec<str> = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"]
 
-/// The lower-case words and numbers of `text`.
+/// The lower-case words and numbers of `text`. A minus sign stays with its number: "-5".
 priv fn words(text: str) -> Vec<str> {
     let low = std.text.lower(text)
     let out: Vec<str> = []
@@ -128,6 +128,8 @@ priv fn words(text: str) -> Vec<str> {
         if i < low.len() {
             let b = low.byte(i)
             if b >= 128 || std.text.is_ascii_alpha(b) || (b >= '0' && b <= '9') { continue }
+            let sign = b == '-' && i == start && (i == 0 || low.byte(i - 1) == ' ') && i + 1 < low.len() && low.byte(i + 1) >= '0' && low.byte(i + 1) <= '9'
+            if sign { continue }
         }
         if i > start { out.push(low[start..i].clone()) }
         start = i + 1
@@ -143,6 +145,12 @@ priv fn number(word: str) -> Option<u64> {
     let tail = word[end..word.len()]
     if !(tail.is_empty() || tail == "st" || tail == "nd" || tail == "rd" || tail == "th") { return .None }
     .Some(std.num.parse_u64(word[0..end]) catch { _ => return .None })
+}
+
+/// -5 from "-5".
+priv fn before_zero(word: str) -> Option<i64> {
+    if !word.starts_with("-") { return .None }
+    if number(word[1..word.len()]) is .Some(n) { .Some(-n.to_i64()) } else { .None }
 }
 
 /// The day in a date as people write them: "12 Harvest, 1042", "First of Salt, 611", "Last night
@@ -180,14 +188,16 @@ pub fn Almanac.read(a: Almanac, text: str, year: i64) -> Option<Day> {
             if all[i] == ORDINALS[k] && day == 0 { day = k + 1; named = true }
         }
         if named { continue }
+        if before_zero(all[i]) is .Some(n) { if when is .None { when = .Some(n) }; continue }
         let .Some(n) = number(all[i]) else { continue }
         // A number before the month is its day. After it, one that could be a day is one if
         // another number follows for the year.
         let more = false
-        for k in i + 1..all.len() { if number(all[k]) is .Some(_) { more = true } }
+        for k in i + 1..all.len() { if number(all[k]) is .Some(_) || before_zero(all[k]) is .Some(_) { more = true } }
         if day == 0 && n > 0 && n <= days && (i < from || more) { day = n } else if when is .None { when = .Some(n.to_i64()) }
     }
     if day > days { return .None }
+    if when is .Some(y) { if y > 0 && (all.contains("bc") || all.contains("bce")) { when = .Some(-y) } }
     .Some(Day { year: when ?? year, month: m, day })
 }
 
@@ -226,6 +236,7 @@ pub fn from_text(months: str, week: str, moons: str, feasts: str) -> Almanac fai
         if line.trim().is_empty() { continue }
         let x = name_and_numbers(line, 2)
         if x.1.is_empty() || x.0.is_empty() { fail Unclear { why: "Write each moon with the days from one full moon to the next, such as “The moon 28”. This one isn't clear: “${line.trim()}”." } }
+        if x.1.len() > 1 && x.1[1] >= x.1[0] { fail Unclear { why: "“${line.trim()}” has two numbers. The first is the days from one full moon to the next, and the second, which can be left out, how many days later than usual it is full. If the moon's name ends in a number, write that as a word." } }
         a.moons.push(Moon { name: x.0.clone(), cycle: x.1[0], shift: if x.1.len() > 1 { x.1[1] } else { 0 } })
     }
     for line in feasts.lines() {

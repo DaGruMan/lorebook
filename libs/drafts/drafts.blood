@@ -17,6 +17,8 @@ pub struct Queue {
     /// Changed since they were last sent, oldest first.
     priv dirty: Vec<str>
     priv sending: Option<(str, web.RequestId)>
+    /// What is on its way was dropped, so it isn't sent again if that fails.
+    priv dropped: bool
     /// Turned down by the server. Sending the same thing again wouldn't help.
     priv refused: Vec<str>
     /// The last attempt failed, so the next one waits for [[RETRY]].
@@ -45,7 +47,7 @@ pub enum Outcome {
 }
 
 pub fn Queue.new() -> Queue {
-    Queue { dirty: [], sending: .None, refused: [], failing: false, hurried: false, turn: 0 }
+    Queue { dirty: [], sending: .None, dropped: false, refused: [], failing: false, hurried: false, turn: 0 }
 }
 
 /// Notes that `key` has changed.
@@ -72,10 +74,13 @@ pub fn Queue.next(mut q: Queue) -> Option<str> {
 
 pub fn Queue.sent(mut q: Queue, key: str, id: web.RequestId) {
     q.sending = .Some((key.clone(), id))
+    q.dropped = false
 }
 
-/// Drops `key`, for example because what it stood for has been replaced.
+/// Drops `key`, for example because what it stood for has been replaced. A save that is on its way can't be called
+/// back, but isn't sent again if it fails.
 pub fn Queue.forget(mut q: Queue, key: str) {
+    if q.sending is .Some(save) { if save.0 == key { q.dropped = true } }
     q.dirty.retain({ k => k != key })
     q.refused.retain({ k => k != key })
 }
@@ -88,7 +93,7 @@ pub fn Queue.unsaved(q: Queue) -> bool {
 /// `key` has changes that no server has confirmed.
 pub fn Queue.holds(q: Queue, key: str) -> bool {
     if q.sending is .Some(save) {
-        if save.0 == key { return true }
+        if save.0 == key && !q.dropped { return true }
     }
     q.dirty.contains(key) || q.refused.contains(key)
 }
@@ -131,7 +136,7 @@ pub fn Queue.step(mut q: Queue, move ev: Event) -> Outcome {
                 return .Failed { key, why: .Status(status, move body) }
             }
             // Anything typed since then is still worth sending.
-            if !q.dirty.contains(key) { q.refused.push(key.clone()) }
+            if !q.dropped && !q.dirty.contains(key) { q.refused.push(key.clone()) }
             .Refused { key, status, body: move body }
         },
         .Err(why) => {
@@ -142,7 +147,7 @@ pub fn Queue.step(mut q: Queue, move ev: Event) -> Outcome {
 }
 
 priv fn Queue.fail_with(mut q: Queue, key: str) {
-    if !q.dirty.contains(key) { q.dirty.push(key.clone()) }
+    if !q.dropped && !q.dirty.contains(key) { q.dirty.push(key.clone()) }
     q.failing = true
     q.hurried = false
     q.turn += 1

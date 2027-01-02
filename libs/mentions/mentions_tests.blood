@@ -41,3 +41,18 @@ test "a word ending in an opener or a joiner at the end of the text" {
     assert unknown("", none, 8).is_empty()
     assert unknown("The", none, 8).is_empty()
 }
+
+test "spaces and marks from other keyboards end a word" {
+    let names = Index.new()
+    names.add("Mara", 1)
+    for text in ["\u{a0}Mara left", "«Mara» left", "¡Mara!", "Mara\u{3000}left", "a\u{a0}Mara\u{a0}b"] { assert names.scan(text).len() == 1 }
+    // Letters all the same.
+    assert words_of("1ª nº µm 佐々木").len() == 4
+    assert unknown("We met Corwen\u{a0}Ash.", [], 8) == ["Corwen Ash"]
+}
+
+test "an opener and its joiner are no part of a name" {
+    assert unknown("In the Salt Crown we slept.", [], 8) == ["Salt Crown"]
+    assert unknown("But The Wick was shut.", [], 8).is_empty()
+    assert unknown("Later Tam Reed spoke.", ["Tam"], 8).is_empty()
+}

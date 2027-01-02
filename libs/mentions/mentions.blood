@@ -33,14 +33,26 @@ pub fn words_of(s: str) -> Vec<str> {
     out
 }
 
-/// Letters, digits and every non-ASCII letter. Curly quotes, dashes and ellipses (bytes E2 80 xx)
-/// separate words, as their plain versions do.
+/// Letters, digits and every other letter there is. Spaces and marks outside ASCII separate words, as the plain ones
+/// do: U+00A0 to U+00BF but for “ª”, “µ” and “º”, curly quotes, dashes and the like (U+2000 to U+203F), and the brackets and stops
+/// of Chinese and Japanese.
 priv fn is_word_byte(s: str, i: u64) -> bool {
     let b = s.byte(i)
     if b < 128 { return std.text.is_ascii_alpha(b) || (b >= '0' && b <= '9') }
     let lead = i
     while lead > 0 && s.byte(lead) >= 128 && s.byte(lead) < 192 { lead -= 1 }
-    !(s.byte(lead) == 0xE2 && lead + 1 < s.len() && s.byte(lead + 1) == 0x80)
+    if lead + 1 >= s.len() { return true }
+    let second = s.byte(lead + 1)
+    match s.byte(lead) {
+        0xC2 => second == 0xAA || second == 0xB5 || second == 0xBA,
+        0xE2 => second != 0x80,
+        0xE3 => {
+            if second != 0x80 || lead + 2 >= s.len() { return true }
+            let third = s.byte(lead + 2)
+            !(third <= 0x83 || (third >= 0x88 && third <= 0x9F) || third == 0xB0)
+        },
+        _ => true,
+    }
 }
 
 pub fn matches_at(text: Vec<str>, at: u64, words: Vec<str>) -> bool {
@@ -130,8 +142,9 @@ priv fn starts_big(w: str) -> bool {
 }
 
 priv fn only_spaces(s: str, from: u64, to: u64) -> bool {
-    for i in from..to {
-        if s.byte(i) != ' ' { return false }
+    let at = from
+    while at < to {
+        if s.byte(at) == ' ' { at += 1 } else if at + 1 < to && s.byte(at) == 0xC2 && s.byte(at + 1) == 0xA0 { at += 2 } else { return false }
     }
     to > from
 }
@@ -186,9 +199,10 @@ pub fn unknown(text: str, known: Vec<str>, max: u64) -> Vec<str> {
                 break
             }
         }
-        if OPENERS.contains(name[0]) {
+        // "In the Salt Crown" starts with the crown.
+        while !name.is_empty() && (OPENERS.contains(name[0]) || JOINERS.contains(name[0])) {
+            if OPENERS.contains(name[0]) { big -= 1 }
             name = name.slice(1, name.len())
-            big -= 1
         }
         if big < 2 { continue }
         let last = name.len() - 1
@@ -197,7 +211,7 @@ pub fn unknown(text: str, known: Vec<str>, max: u64) -> Vec<str> {
         let key = " ${key_of(whole)} "
         let old = seen.contains(key)
         for k in keys {
-            if key == k || (k.len() > 5 && key.contains(k)) { old = true }
+            if key == k || (k.len() >= 5 && key.contains(k)) { old = true }
         }
         if old { continue }
         seen.push(move key)

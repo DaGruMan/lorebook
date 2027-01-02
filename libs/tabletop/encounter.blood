@@ -65,11 +65,15 @@ pub fn suggest(mut rng: std.rand.Rng, levels: Vec<u64>, d: Difficulty, from: Vec
     let all = budget(levels, d)
     let lowest: u64 = 20
     for l in levels { lowest = std.num.min(lowest, std.num.max(l, 1)) }
-    // Creatures worth almost nothing would only fill the table.
     let usable: Vec<u64> = []
+    let small: Vec<u64> = []
     for i in 0..from.len() {
-        if from[i].eighths <= lowest * 8 && from[i].xp() <= all && from[i].xp() * levels.len() * 8 >= all { usable.push(i) }
+        let xp = from[i].xp()
+        if from[i].eighths > lowest * 8 || xp > all || xp == 0 { continue }
+        // Creatures worth almost nothing would only fill the table, unless there are no others.
+        if xp * levels.len() * 8 >= all { usable.push(i) } else { small.push(i) }
     }
+    if usable.is_empty() { usable = move small }
     if usable.is_empty() { return best }
     for _try in 0..24 {
         let packs: Vec<Pack> = []

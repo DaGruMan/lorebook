@@ -55,12 +55,15 @@ pub fn listings() -> Vec<Listing> {
     out
 }
 
+/// Parts of the names of items that are gone once they are used. Potions are too.
+priv const USED_UP: Vec<str> = ["Ammunition", "Bead of Force", "Bead of Nourishment", "Dust of ", "Elemental Gem", "Feather Token", "Marvelous Pigments", "Sovereign Glue", "Universal Solvent"]
+
 /// The names of the magic items, for [[tabletop.hoard]]. Artifacts and spell scrolls are left out: nobody should find
 /// the first by chance, and the second are worth what their spell costs to write.
 pub fn items() -> Vec<tabletop.Prize> {
     let out: Vec<tabletop.Prize> = []
     for i in ITEMS {
-        let used_up = i.2 == "Potion" || i.0.ends_with("Ammunition")
+        let used_up = i.2 == "Potion" || USED_UP.any { u => i.0.contains(u) }
         out.push(tabletop.Prize { name: i.0.clone(), rarity: i.1, used_up })
     }
     out

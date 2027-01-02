@@ -43,3 +43,28 @@ test "ratings" {
     assert Cr.of(4).proficiency() == 2 && Cr.of(5).proficiency() == 3 && Cr.of(30).proficiency() == 9 && Cr.of(0).proficiency() == 2
     assert Cr.of(30).xp() == 155_000 && Cr.of(1).xp() == 200 && Cr { eighths: 2 } < Cr.of(1)
 }
+
+test "abilities in any order, and words that only look like them, are read without harm" {
+    let c = read_creature("Ox\nLarge beast, unaligned\nAC 10\nHP 15\nDEX 15 +2 +2 STR 8 -1 -1")?
+    assert c.scores.dex == 15 && c.scores.str == 8
+    let _ = read_creature("Ox\nLarge beast, unaligned\nAC 10\nHP 15\nIt has WIS and STR of a bear")?
+    // Capitals that are longer or shorter than the small letters they come from.
+    let d = read_creature("Ox\nLarge beast, unaligned\nAC 10\nHP 15\nııı STR 15 +2 +2")?
+    assert d.scores.str == 15
+    let _ = read_creature("Ox\nLarge beast, unaligned\nAC 10\nHP 15\nɐɐɐɐɐɐ str")?
+    let e = read_creature("Ox\nLarge beast, unaligned\nAC 10\nHP 15\nSaving Throws Fué +2, Wis +3")?
+    assert e.saves == [Save { ability: .Wis, bonus: 3 }]
+}
+
+test "saves come in one order, and a note on the armor stays" {
+    let c = read_creature("Ox\nLarge beast, unaligned\nAC 12 (natural armor) Initiative +3\nHP 15\nSaving Throws Wis +9, Dex +8")?
+    assert c.ac_note == "natural armor" && c.initiative == 3
+    assert read_creature(c.to_text())? == c
+}
+
+test "a line of nothing but marks doesn't take long" {
+    let marks = ""
+    for _i in 0..200_000 { marks.push("#") }
+    let c = read_creature("Ox\nLarge beast, unaligned\nAC 10\nHP 15\n$marks")?
+    assert c.ac == 10
+}

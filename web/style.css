@@ -180,6 +180,7 @@ textarea{resize:vertical;line-height:1.6}
 .story{min-height:280px}
 .answer{border-top:1px solid var(--line);padding:12px 0}
 .answer h3{margin:0 0 6px}
+.answer .row{gap:4px 20px;margin:4px 0 0}
 .answer p{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--vellum)}
 
 dialog{background:var(--ink2);color:var(--parch);border:1px solid var(--line2);border-radius:6px;padding:22px;width:min(440px,calc(100vw - 32px))}

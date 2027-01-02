@@ -132,13 +132,13 @@ pub fn Campaign.check(c: Campaign) fails { Refusal } {
     }
 }
 
-/// The highest session number in the notes.
+/// The highest session number in the notes. The page lets nobody type a higher one than 9999.
 pub fn Campaign.latest_session(c: Campaign) -> u64 {
     let top: u64 = 0
     for e in c.entries {
         if !e.trashed && e.session > top { top = e.session }
     }
-    top
+    std.num.min(top, 9999)
 }
 
 pub fn kind_title(kind: str) -> str {

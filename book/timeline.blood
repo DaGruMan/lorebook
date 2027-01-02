@@ -79,10 +79,12 @@ pub fn year_of(date: str) -> i64 {
     let last: i64 = 0
     let some = false
     let inside = false
+    let minus = false
     for i in 0..date.len() {
         let b = date.byte(i)
         if b >= '0' && b <= '9' {
             let digit = (b - '0').to_i64()
+            if !inside { minus = i > 0 && date.byte(i - 1) == '-' && (i == 1 || date.byte(i - 2) == ' ') }
             last = if inside { std.num.min(last * 10 + digit, 1_000_000_000) } else { digit }
             inside = true
             some = true
@@ -92,7 +94,7 @@ pub fn year_of(date: str) -> i64 {
     }
     if !some { return 2_000_000_000 }
     let low = std.text.lower(date)
-    if low.contains(" ago") || low.contains(" before") || low.contains(" bc") || low.starts_with("-") { -last } else { last }
+    if low.contains(" ago") || low.contains(" before") || low.contains(" bc") || minus { -last } else { last }
 }
 
 // ── The calendar ─────────────────────────────────────────────────────────────
@@ -104,6 +106,8 @@ pub fn Campaign.today(c: Campaign) -> Option<almanac.Day> {
     for e in c.entries {
         if e.trashed || e.session == 0 || e.session < latest { continue }
         let .Some(d) = c.almanac.read(e.date, 0) else { continue }
+        // Further off than the calendar goes, which is a slip of the keys.
+        if !c.almanac.has(almanac.Day { day: 1, ..d }) { continue }
         if out is .Some(o) { if e.session == latest && c.almanac.count(o) >= c.almanac.count(d) { continue } }
         latest = e.session
         out = .Some(d)

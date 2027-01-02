@@ -215,6 +215,16 @@ pub fn Shelf.add_all(mut s: Shelf, all: Vec<Entry>) -> Vec<Entry> fails { Refusa
     out
 }
 
+/// The entries that adding all of these has already made, if it has. See [[Shelf.added]].
+pub fn Shelf.added_all(s: Shelf, all: Vec<Entry>) -> Option<Vec<Entry>> {
+    let out: Vec<Entry> = []
+    for e in all {
+        let .Some(i) = s.added(e.clone()) else { return .None }
+        out.push(s.entries[i].clone())
+    }
+    .Some(out)
+}
+
 /// Every random table in the campaign, as its name and its text.
 pub fn Campaign.tables(c: Campaign) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []

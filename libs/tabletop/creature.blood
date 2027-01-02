@@ -105,8 +105,8 @@ priv const TITLES: Vec<str> = ["Traits", "Actions", "Bonus Actions", "Reactions"
 /// The line without the marks that Markdown puts around words, and with plain dashes.
 priv fn plain(line: str) -> str {
     let s = line.replace("*", "").replace("\u{2212}", "-").replace("\u{2013}", "-").replace("\u{2019}", "'").replace("\r", "")
-    while s.starts_with("#") || s.starts_with(">") { s = s[1..s.len()].trim().clone() }
-    s
+    let at = s.skip_bytes(0, |b: u8| -> bool { b == '#' || b == '>' || b == ' ' || b == '\t' })
+    if at == 0 { s } else { s[at..s.len()].trim().clone() }
 }
 
 /// What follows `label` at the start of the line.
@@ -227,7 +227,8 @@ priv fn read_kind(mut c: Creature, line: str) {
 /// INT WIS CHA", then "8 (-1) 15 (+2)" and so on. Says whether the line was about abilities.
 priv fn read_abilities(mut c: Creature, line: str, mut waiting: Vec<Ability>) -> bool {
     let names: Vec<(Ability, u64)> = []
-    let upper = std.text.upper(line)
+    // Plain letters only, so that a place in one is the same place in the other.
+    let upper = std.text.ascii_upper_str(line)
     for a in ABILITIES {
         if position(upper, a.short(), 0) is .Some(at) {
             let end = at + 3
@@ -235,6 +236,7 @@ priv fn read_abilities(mut c: Creature, line: str, mut waiting: Vec<Ability>) ->
             if starts && (end == line.len() || line.byte(end) == ' ' || line.byte(end) == '|') { names.push((a, end)) }
         }
     }
+    names.sort_by { (a: (Ability, u64), b: (Ability, u64)) -> Ordering => a.1.cmp(b.1) }
     if names.is_empty() {
         if waiting.is_empty() { return false }
         let at: u64 = 0
@@ -266,7 +268,7 @@ priv fn read_abilities(mut c: Creature, line: str, mut waiting: Vec<Ability>) ->
 priv fn read_saves(mut c: Creature, text: str) {
     for p in text.split(",") {
         let t = p.trim().clone()
-        if t.len() < 3 { continue }
+        if t.len() < 3 || !t.is_char_boundary(3) { continue }
         let .Some(a) = Ability.from_name(t[0..3]) else { continue }
         let .Some(n) = next_number(t, 3) else { continue }
         c.saves.push(Save { ability: a, bonus: n.0 })
@@ -304,6 +306,7 @@ pub fn read_creature(text: str) -> Creature fails { NotACreature } {
                 if position(armor, "Initiative", 0) is .Some(at) {
                     c.initiative = first_number(armor[at..armor.len()].clone(), 0)
                     has_initiative = true
+                    c.ac_note = in_brackets(armor[0..at].clone())
                 } else { c.ac_note = in_brackets(armor) }
                 continue
             }
@@ -359,6 +362,10 @@ pub fn read_creature(text: str) -> Creature fails { NotACreature } {
     }
     if c.name.is_empty() || !has_ac || !has_hp { fail NotACreature {} }
     if !has_initiative { c.initiative = modifier(c.scores.dex) }
+    // In the order of the abilities, whichever way they were written.
+    let saves: Vec<Save> = []
+    for a in ABILITIES { for s in c.saves { if s.ability == a { saves.push(s) } } }
+    c.saves = move saves
     c
 }
 

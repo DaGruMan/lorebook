@@ -62,7 +62,10 @@ priv fn State.send(mut s: State, move why: Why, move req: web.Request, mut c: we
     let key = once(why)
     if !key.is_empty() { for w in s.waiting { if once(w.1) == key { return } } }
     if s.demo { s.answer_here(move why, req, mut c); return }
-    let id = c.fetch(req.with_header("X-Lorebook", "1"))
+    // See [[book.Shelf.added]].
+    let again = !key.is_empty() && s.doubts.contains(key)
+    s.doubts.retain({ k => k != key })
+    let id = c.fetch(req.with_header("X-Lorebook", if again { "again" } else { "1" }))
     s.waiting.push((id, move why))
 }
 
@@ -114,7 +117,15 @@ priv fn State.push_saves(mut s: State, mut c: web.Cmds<Msg>) {
     if s.demo { s.keep_here(); return }
     let .Some(key) = s.saves.next() else { return }
     let .Some(i) = s.shelf.index_of(key) else { return }
-    let req = web.Request.put_json("/api/entries/$key", s.shelf.entries[i])
+    let e = s.shelf.entries[i].clone()
+    s.resent = false
+    if s.unsure.find({ u => u.id == key }) is .Some(u) {
+        e = u.clone()
+        s.resent = true
+        s.unsure.retain({ u => u.id != key })
+    }
+    let req = web.Request.put_json("/api/entries/$key", e)
+    s.sent = .Some(move e)
     let id = c.fetch(req.with_header("X-Lorebook", "1"))
     s.saves.sent(key, id)
 }
@@ -145,6 +156,34 @@ priv fn State.show(mut s: State, panel: Panel) {
     s.prep_note = Note {}
 }
 
+/// Goes to another campaign. What was rolled, asked or being typed for the old one stays behind, so that none of it
+/// ends up in this one.
+priv fn State.move_to(mut s: State, id: str) {
+    if id != s.here { s.leave_behind() }
+    s.here = id.clone()
+}
+
+priv fn State.leave_behind(mut s: State) {
+    s.place = ""
+    s.encounter = .None
+    s.person = .None
+    s.made = .None
+    s.levels = .None
+    s.foes = []
+    s.loot = .None
+    s.rolled = .None
+    s.map_for = ""
+    s.held = []
+    s.story = .None
+    s.extra = ""
+    s.found = .None
+    s.forge_note = Note {}
+    if s.asking is .None { s.ask_note = Note {} }
+    s.jot = ""
+    s.jot_note = Note {}
+    s.drawn = .None
+}
+
 priv fn State.open(mut s: State, id: str) {
     if id != s.current {
         s.saves.hurry()
@@ -158,7 +197,8 @@ priv fn State.open(mut s: State, id: str) {
     }
     s.current = id.clone()
     if s.open_at() is .Some(i) {
-        s.here = s.room_of(s.shelf.entries[i])
+        let room = s.room_of(s.shelf.entries[i])
+        s.move_to(room)
     }
     s.home = false
     s.timeline = false
@@ -177,26 +217,11 @@ priv fn State.enter(mut s: State, id: str, mut c: web.Cmds<Msg>) {
     s.saves.hurry()
     s.home = false
     s.timeline = false
+    s.leave_behind()
     s.here = id.clone()
     s.search = ""
-    s.place = ""
-    s.encounter = .None
-    s.person = .None
-    s.made = .None
-    s.levels = .None
-    s.foes = []
-    s.loot = .None
-    s.rolled = .None
-    s.map_for = ""
     s.portion = ""
     s.calendar = false
-    s.held = []
-    s.story = .None
-    s.found = .None
-    s.forge_note = Note {}
-    s.jot = ""
-    s.jot_note = Note {}
-    s.drawn = .None
     s.current = ""
     s.reread()
     let latest: u64 = 0
@@ -241,13 +266,20 @@ priv fn State.page_title(s: State) -> str {
 }
 
 /// Leaves whatever isn't saved yet with the browser, in case the page goes away first.
-priv fn State.keep_copy(s: State, mut c: web.Cmds<Msg>) {
+priv fn State.keep_copy(mut s: State, mut c: web.Cmds<Msg>) {
     if s.demo { return }
     let loose: Vec<book.Entry> = []
     for e in s.shelf.entries {
         if s.saves.holds(e.id) { loose.push(e.clone()) }
     }
-    if loose.is_empty() { c.storage_remove(UNSAVED) } else { c.storage_set(UNSAVED, std.json.encode(loose)) }
+    for a in s.answers { if !a.kept { if a.stray is .Some(e) { loose.push(e.clone()) } } }
+    if !loose.is_empty() {
+        c.storage_set(UNSAVED, std.json.encode(loose))
+    } else if s.copied {
+        // Only what this tab has put there. Another one may have left its own.
+        c.storage_remove(UNSAVED)
+    }
+    s.copied = !loose.is_empty()
 }
 
 /// The boxes for a name and a summary grow, so that all of it can be read, but hold one line.
@@ -273,7 +305,8 @@ priv fn State.edit(mut s: State, field: Field, move text: str) {
 
 /// Goes along when the open entry leaves the open campaign.
 priv fn State.follow(mut s: State, i: u64) {
-    s.here = s.room_of(s.shelf.entries[i])
+    let room = s.room_of(s.shelf.entries[i])
+    s.move_to(room)
     s.reread()
 }
 
@@ -292,6 +325,8 @@ priv fn State.receive(mut s: State, move n: book.Notebook, mut c: web.Cmds<Msg>)
     s.claude = n.claude
     s.phase = .Open
     s.saves = drafts.Queue.new()
+    s.sent = .None
+    s.unsure = []
     s.saved = Note {}
     s.ask_note = Note {}
     s.home = true
@@ -315,6 +350,7 @@ priv fn State.receive(mut s: State, move n: book.Notebook, mut c: web.Cmds<Msg>)
 priv fn State.recover(mut s: State, mut c: web.Cmds<Msg>) {
     let found = std.mem.take(mut s.rescued)
     if found.is_empty() { return }
+    s.copied = true
     for e in found { s.put_back(e) }
     s.keep_copy(mut c)
 }
@@ -328,7 +364,8 @@ priv fn State.put_back(mut s: State, e: book.Entry) {
         if now.rev == e.rev {
             s.current = e.id.clone()
             s.shelf.entries[i] = e.clone()
-            s.here = s.room_of(e)
+            let room = s.room_of(e)
+            s.move_to(room)
             s.home = false
             s.timeline = false
             s.show(.Write)
@@ -337,7 +374,10 @@ priv fn State.put_back(mut s: State, e: book.Entry) {
             return
         }
     }
-    s.add_answer("Unsaved text from ${e.name}", "${e.summary}\n\n${e.body}".trim())
+    let now: Option<book.Entry> = if s.shelf.index_of(e.id) is .Some(i) { .Some(s.shelf.entries[i].clone()) } else { .None }
+    let room = s.room_of(e)
+    s.add_answer("Unsaved text from ${e.name}", book.unsaved_words(e, now), room)
+    s.answers[0].stray = .Some(e.clone())
     s.saved = wrong("Some unsaved text didn't match the newer notes. It's under Ask.")
 }
 
@@ -412,7 +452,7 @@ priv fn State.ask_claude(mut s: State, move errand: Errand, ask: book.Ask, mut c
         .Err(why) => s.note_for(errand, wrong(why)),
         .Ok(prompt) => {
             s.note_for(errand, said("Claude is thinking…"))
-            s.asking = .Some(Asking { errand: move errand, job: "", seconds: 0 })
+            s.asking = .Some(Asking { errand: move errand, job: "", seconds: 0, campaign: s.here.clone() })
             s.send(.Ask, web.Request.post_json("/api/ask", book.Prompt { prompt }), mut c)
         },
     }
@@ -423,8 +463,10 @@ priv fn State.stop_asking(mut s: State, why: str) {
     s.note_for(a.errand, if why.is_empty() { Note {} } else { wrong(why) })
 }
 
-priv fn State.add_answer(mut s: State, title: str, text: str) {
-    let all: Vec<Answered> = [Answered { id: s.answers.len(), title: title.clone(), text: text.clone(), kept: false }]
+priv fn State.add_answer(mut s: State, title: str, text: str, campaign: str) {
+    let id: u64 = 0
+    for a in s.answers { id = std.num.max(id, a.id + 1) }
+    let all: Vec<Answered> = [Answered { id, title: title.clone(), text: text.clone(), kept: false, campaign: campaign.clone() }]
     for a in s.answers { all.push(a.clone()) }
     s.answers = move all
 }
@@ -432,20 +474,21 @@ priv fn State.add_answer(mut s: State, title: str, text: str) {
 priv fn State.take_answer(mut s: State, move text: str) {
     let .Some(a) = s.asking.take() else { return }
     s.note_for(a.errand, Note {})
+    let about = a.campaign.clone()
     match move a.errand {
         .Story(enc) => {
             if s.encounter == .Some(enc.clone()) {
                 s.story = .Some(move text)
             } else {
-                s.forge_note = said("You rolled again, so that write-up was set aside. It's under Ask.")
-                s.add_answer(enc.title, text)
+                if s.here == about { s.forge_note = said("You rolled again, so that write-up was set aside. It's under Ask.") }
+                s.add_answer(enc.title, text, about)
             }
         },
         .Question(q) => {
             if s.question.trim() == q { s.question = "" }
-            s.add_answer(q, text)
+            s.add_answer(q, text, about)
         },
-        .Check(name) => s.add_answer("Checking $name", text),
+        .Check(name) => s.add_answer("Checking $name", text, about),
     }
 }
 
@@ -533,6 +576,7 @@ pub fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web.
             for a in mut s.answers {
                 if a.id == i { a.kept = true }
             }
+            s.keep_copy(mut c)
         },
         .SaveTitle => {
             let t = res.json<book.Title>()?
@@ -617,13 +661,23 @@ priv fn State.save_step(mut s: State, move ev: drafts.Event, mut c: web.Cmds<Msg
         .Saved { key, reply } => {
             if s.shelf.index_of(key) is .Some(i) {
                 if reply.json<book.Entry>() is .Ok(e) { s.shelf.entries[i].rev = e.rev }
+                // What was typed after the save that had to be sent twice.
+                if s.resent && s.sent is .Some(was) {
+                    if s.shelf.entries[i] != (book.Entry { rev: s.shelf.entries[i].rev, ..was.clone() }) { s.saves.touch(key); s.saves.hurry() }
+                }
             }
+            s.sent = .None
             if !s.saves.unsaved() { s.saved = said("Saved") }
             s.keep_copy(mut c)
             s.reread()
         },
-        .Refused { status, body, .. } => s.saved = wrong(explain_status(status, body)),
-        .Failed { why, .. } => s.saved = wrong("${explain(why)} Your text is safe in this browser, and is sent again by itself."),
+        .Refused { status, body, .. } => { s.sent = .None; s.saved = wrong(explain_status(status, body)) },
+        .Failed { why, .. } => {
+            if s.sent.take() is .Some(e) { s.unsure.push(move e) }
+            s.saved = wrong("${explain(why)} Your text is safe in this browser, and is sent again by itself.")
+            // Another tab may have put its own there since.
+            s.keep_copy(mut c)
+        },
     }
 }
 
@@ -679,6 +733,14 @@ priv fn State.make(mut s: State, what: Making, mut c: web.Cmds<Msg>) {
     if what == Making.Fight { s.fetch_rules(mut c) }
 }
 
+/// One more of `f` in the fight.
+priv fn State.add_foe(mut s: State, f: book.Foe) {
+    for i in 0..s.foes.len() {
+        if s.foes[i].name == f.name && s.foes[i].id == f.id { s.foes[i].count = std.num.min(s.foes[i].count + 1, book.MOST_FOES); return }
+    }
+    s.foes.push(f.clone())
+}
+
 priv fn State.beast(s: State, name: str) -> Option<book.Beast> {
     let .Some(r) = s.rules else { return .None }
     for b in r.beasts { if b.name == name { return .Some(b.clone()) } }
@@ -710,7 +772,7 @@ priv fn State.land(mut s: State, a: Address, mut c: web.Cmds<Msg>) {
     let at = a.get("at")
     let known = s.shelf.title_at(id) is .Some(_)
     if s.shelf.index_of(at) is .Some(_) {
-        if known { s.here = id }
+        if known { s.move_to(id) }
         s.open(at)
         s.remember(mut c)
         return
@@ -719,7 +781,7 @@ priv fn State.land(mut s: State, a: Address, mut c: web.Cmds<Msg>) {
     if at.starts_with("show-") {
         let shown = at[5..at.len()].clone()
         if s.shelf.index_of(shown) is .Some(i) && s.shelf.entries[i].kind == "handout" {
-            s.here = id
+            s.move_to(id)
             s.open(shown)
             s.show(.Show)
             return
@@ -815,7 +877,12 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
                     let whole = why.clone()
                     if s.replied(move why, res, mut c) is .Err(e) { s.failed(whole, explain(e)) }
                 },
-                .Err(e) => s.failed(why, explain(e)),
+                .Err(e) => {
+                    let key = once(why)
+                    let answered = e is .Status(code, _) && code < 500
+                    if !key.is_empty() && !answered { s.doubts.push(key) }
+                    s.failed(why, explain(e))
+                },
             }
         },
         .Saving(ev) => s.save_step(move ev, mut c),
@@ -842,7 +909,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             if s.side == Side.Forge { s.forge_note = note } else { s.ask_note = note }
         },
         .PrepCopied(ok) => s.prep_note = if ok { said("Copied. It has your secrets in it.") } else { wrong("The browser didn't allow copying.") },
-        .Visible(on) => if !on { s.saves.hurry() },
+        .Visible(on) => if !on { s.saves.hurry(); s.keep_copy(mut c) },
         .Second => {
             let .Some(a) = s.asking.take() else { return }
             let seconds = a.seconds + 1
@@ -900,9 +967,10 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             s.change(mut c) { mut e: book.Entry => e.tick(session) }
         },
         .Untick => s.change(mut c) { mut e: book.Entry => e.untick() },
-        .PickPicture => c.read_files("picture", .Select("#$PICTURE"), max_bytes: 20_000_000, max_files: 1),
+        .PickPicture => { s.picture_for = s.current.clone(); c.read_files("picture", .Select("#$PICTURE"), max_bytes: 20_000_000, max_files: 1) },
         .PictureRead(r) => {
-            let .Some(i) = s.open_at() else { return }
+            let meant = std.mem.take(mut s.picture_for)
+            let .Some(i) = s.shelf.index_of(if meant.is_empty() { s.current.clone() } else { meant }) else { return }
             let bytes: Vec<u8> = []
             if r is .Ok(files) { if !files.is_empty() { bytes = files[0].bytes.clone() } }
             if bytes.is_empty() { s.saved = wrong("That picture couldn't be read. It can be up to 20 MB."); return }
@@ -1241,18 +1309,18 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         },
         .AddFoe(name) => {
             let .Some(r) = s.rules else { return }
-            let .Some(found) = book.Hunt {}.find(r, s.campaign.beasts()).find({ f => f.name == name }) else { return }
-            for i in 0..s.foes.len() {
-                if s.foes[i].name == name { s.foes[i].count = std.num.min(s.foes[i].count + 1, book.MOST_FOES); return }
-            }
-            s.foes.push(found.clone())
+            let all = book.Hunt {}.find(r, s.campaign.beasts())
+            let free = all.find({ f => f.name == name && f.id.is_empty() })
+            let any = all.find({ f => f.name == name })
+            if free is .Some(f) { s.add_foe(f) } else if any is .Some(f) { s.add_foe(f) }
         },
+        .AddOwn(id) => if s.campaign.beasts().find({ f => f.id == id }) is .Some(f) { s.add_foe(f) },
         .Foes(i, more) => {
             if i >= s.foes.len() { return }
             if more { s.foes[i].count = std.num.min(s.foes[i].count + 1, book.MOST_FOES); return }
             if s.foes[i].count > 1 { s.foes[i].count -= 1; return }
-            let gone = s.foes[i].name.clone()
-            s.foes.retain({ f => f.name != gone })
+            let gone = s.foes[i].clone()
+            s.foes.retain({ f => f.name != gone.name || f.id != gone.id })
         },
         .KeepFight => {
             if s.foes.is_empty() { return }
@@ -1312,7 +1380,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
                 s.map_for = ""
                 s.open(id)
                 s.touch(mut c)
-                            } else {
+            } else {
                 e.campaign = s.here.clone()
                 s.rolled = .Some(move d)
                 s.send(.KeepMade, web.Request.post_json("/api/entries", e), mut c)
@@ -1343,9 +1411,13 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         .KeepAnswer(i) => {
             let entry: Option<book.Entry> = .None
             for a in s.answers {
-                if a.id == i { entry = .Some(book.Entry { kind: "lore", name: book.clip(a.title, 120), body: a.text.clone(), campaign: s.here.clone() }) }
+                if a.id == i { entry = .Some(book.Entry { kind: "lore", name: book.clip(a.title, 120), body: a.text.clone(), campaign: if s.shelf.title_at(a.campaign) is .Some(_) { a.campaign.clone() } else { s.here.clone() } }) }
             }
             if entry is .Some(e) { s.send(.KeepAnswer(i), web.Request.post_json("/api/entries", e), mut c) }
+        },
+        .DropAnswer(i) => {
+            s.answers.retain({ a => a.id != i })
+            s.keep_copy(mut c)
         },
     }
     s.note_address(mut c)

@@ -66,3 +66,14 @@ test "where a box is, whichever corner the file starts from" {
     assert fields[0].left == 20.0 && fields[0].bottom == 50.5
     assert fields[1].left == 0.0
 }
+
+test "pages that share their boxes don't make it read for ever" {
+    let kids = ""
+    let boxes = ""
+    for i in 0..300 { kids.push(" ${i + 5} 0 R") }
+    for _i in 0..2000 { boxes.push(" 4 0 R") }
+    let all: Vec<str> = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [$kids] /Count 300 >>", "[$boxes]", "<< /Type /Annot /Parent 4 0 R >>"]
+    for _i in 0..300 { all.push("<< /Type /Page /Parent 2 0 R /Annots 3 0 R >>") }
+    let why = try { let _ = read(std.bytes.of_str(file_of(all)).view_of())?; "read" } catch { Trouble.TooBig => "too big", _ => "other" }
+    assert why == "too big"
+}

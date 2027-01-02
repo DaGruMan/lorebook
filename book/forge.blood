@@ -85,7 +85,7 @@ priv fn relevance(c: Campaign, links: Vec<Link>, place: Option<u64>) -> Relevanc
         if steps[k] == 2 { s += 5 }
         if fresh[k] { s += 6 }
         let when = c.entries[k].session
-        if when > 0 && latest - when < 3 { s += 6 - 2 * (latest - when) }
+        if when > 0 && when <= latest && latest - when < 3 { s += 6 - 2 * (latest - when) }
         if used[k] { s = (s + 3) / 4 }
         score.push(s)
     }

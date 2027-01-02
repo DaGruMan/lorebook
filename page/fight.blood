@@ -105,21 +105,23 @@ priv fn draw_ratings(at: tabletop.Cr, mut v: web.View<Msg>) {
 priv fn draw_rating(c: tabletop.Cr, at: tabletop.Cr, mut v: web.View<Msg>) { v.option(c.text(), c.text(), c == at) }
 
 /// The creatures that fit. Each can be looked at, and `verb` says what choosing one does.
-priv fn draw_beasts(s: State, rules: book.Rules, mine: Vec<book.Foe>, verb: str, choose: str -> Msg, mut v: web.View<Msg>) {
+priv fn draw_beasts(s: State, rules: book.Rules, mine: Vec<book.Foe>, verb: str, choose: book.Foe -> Msg, mut v: web.View<Msg>) {
     let all = s.hunt.find(rules, mine)
     v.p(key: "how-many", class: "note", role: "status") { v => v.text(if all.is_empty() { "No creature fits that." } else { counted(all.len(), "creature", "creatures") }) }
     v.ul(key: "beasts", class: "beasts") { v =>
         for i in 0..std.num.min(all.len(), s.beasts_shown) {
             let f = all[i]
-            let open = s.beast_open == f.name
-            v.li(key: f.name) { v =>
-                v.button_with("look", .ShowBeast(if open { "" } else { f.name.clone() }), class: "ref") { v =>
+            // Somebody's own monster may have the name of a free one.
+            let key = "${f.id} ${f.name}"
+            let open = s.beast_open == key
+            v.li(key: key) { v =>
+                v.button_with("look", .ShowBeast(if open { "" } else { key.clone() }), class: "ref") { v =>
                     v.aria(.Expanded(open))
                     v.text(f.name)
                     v.small { v => v.text("CR ${f.cr.text()}, ${f.cr.xp()} XP${if f.id.is_empty() { "" } else { ", yours" }}") }
                 }
                 let which = "$verb ${f.name}"
-                v.button("choose", verb, choose(f.name), class: "btn", label: which)
+                v.button("choose", verb, choose(f), class: "btn", label: which)
                 if open { if s.creature_of(f) is .Some(x) { draw_creature(x, mut v) } }
             }
         }
@@ -156,7 +158,7 @@ pub fn draw_stats(s: State, e: book.Entry, mut v: web.View<Msg>) {
         v.details(key: "stats-find") { v =>
             v.summary { v => v.text("Start from a creature in the free rules") }
             match s.rules {
-                .Some(r) => { draw_hunt(s, false, mut v); draw_beasts(s, r, [], "Use", { name => .UseBeast(name.clone()) }, mut v) },
+                .Some(r) => { draw_hunt(s, false, mut v); draw_beasts(s, r, [], "Use", { f => .UseBeast(f.name.clone()) }, mut v) },
                 .None => draw_wait(s, "Open the list of creatures", mut v),
             }
         }
@@ -228,7 +230,7 @@ pub fn draw_fight(s: State, mut v: web.View<Msg>) {
             }
             v.button("suggest", if s.foes.is_empty() { "Choose for me" } else { "Choose others for me" }, .Suggest, class: "btn", disabled: levels.is_empty())
         }
-        draw_beasts(s, r, s.campaign.beasts(), "Add", { name => .AddFoe(name.clone()) }, mut v)
+        draw_beasts(s, r, s.campaign.beasts(), "Add", { f => if f.id.is_empty() { .AddFoe(f.name.clone()) } else { .AddOwn(f.id.clone()) } }, mut v)
     }
 }
 
@@ -241,7 +243,7 @@ priv fn draw_foes(s: State, levels: Vec<u64>, mut v: web.View<Msg>) {
         v.ul { v =>
             for i in 0..s.foes.len() {
                 let f = s.foes[i]
-                let key = "foe-${f.name}"
+                let key = "foe-${f.id}-${f.name}"
                 let more = "One more ${f.name}"
                 let less = "One fewer ${f.name}"
                 v.li(key: key) { v =>

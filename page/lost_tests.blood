@@ -1,0 +1,143 @@
+/// What may not get lost when answers don't come, and what may not cross from one campaign to another.
+namespace page
+
+/// The notes as the server would have them after taking what was sent.
+priv fn taken(r: web.Request) -> book.Entry {
+    let e = std.json.decode<book.Entry>(body_of(r)) ?? book.Entry { kind: "", name: "unread" }
+    e.rev += 1
+    e
+}
+
+test "a save whose answer got lost is sent again as it was, and then what was typed since" {
+    let t = opened(sample())?
+    t.send(.Open("e2"))
+    t.send(.Edit(.Body, "One"))
+    t.send(.Visible(false))
+    let first = only(t)
+    t.reply_error(first.0, .Offline)
+    t.send(.Edit(.Body, "One two"))
+    t.send(.Visible(false))
+    let again = only(t)
+    assert body_of(again.1) == body_of(first.1)
+    t.reply_json(again.0, 200, taken(again.1))
+    let rest = only(t)
+    assert body_of(rest.1).contains("One two") && body_of(rest.1).contains("\"rev\":2")
+    t.reply_json(rest.0, 200, taken(rest.1))
+    assert t.pending_fetches().is_empty() && !t.state().saves.unsaved() && t.state().shelf.entries[1].rev == 3
+}
+
+test "a save that is sent again and changes nothing more is enough" {
+    let t = opened(sample())?
+    t.send(.Open("e2"))
+    t.send(.Edit(.Body, "One"))
+    t.send(.Visible(false))
+    t.reply_error(only(t).0, .Offline)
+    t.send(.Visible(false))
+    let again = only(t)
+    t.reply_json(again.0, 200, taken(again.1))
+    assert t.pending_fetches().is_empty() && !t.state().saves.unsaved()
+}
+
+test "text that no longer fits is shown in full, and kept until somebody has dealt with it" {
+    let shelf = sample()
+    shelf.entries[1].rev = 5
+    shelf.entries[1].kind = "quest"
+    let t = web.TestApp.new(app(), ())?
+    let lost = book.Entry { kind: "quest", aka: "The Heron", body: "typed", ..sample().entries[1].clone() }
+    lost.set_detail("reward", "Her boat back")
+    let kept: Vec<book.Entry> = [move lost]
+    t.send(.Rescued(.Some(std.json.encode(kept))))
+    t.reply_json(only(t).0, 200, book.Notebook { shelf, claude: false })
+    let a = t.state().answers[0].clone()
+    assert a.text.contains("typed") && a.text.contains("The Heron") && a.text.contains("Her boat back")
+    assert t.state().copied
+    t.send(.Go(.Tools(.Ask)))
+    assert t.render_html().contains("Dismiss")
+    t.send(.DropAnswer(a.id))
+    assert t.state().answers.is_empty() && !t.state().copied
+}
+
+test "a tab with nothing unsaved leaves alone what another one has put with the browser" {
+    let t = opened(sample())?
+    t.send(.Visible(false))
+    assert !t.state().copied
+    t.send(.Open("e2"))
+    t.send(.Edit(.Body, "One"))
+    assert t.state().copied
+}
+
+test "adding again after an answer got lost says so" {
+    let t = opened(sample())?
+    t.send(.AskNew("npc", "Osk"))
+    t.send(.Create)
+    let first = only(t)
+    assert (first.1.headers[0].1) == "1"
+    t.reply_error(first.0, .Offline)
+    t.send(.Create)
+    let second = only(t)
+    assert (second.1.headers[0].1) == "again"
+    t.reply_json(second.0, 400, book.Problem { message: "No." })
+    t.send(.Create)
+    assert (only(t).1.headers[0].1) == "1"
+}
+
+test "what was rolled in one campaign isn't kept in another" {
+    let both = two_campaigns()?
+    both.add(book.Entry { kind: "npc", name: "Somebody else", campaign: "c2" })?
+    let t = opened(both)?
+    t.send(.Enter("c1"))
+    t.send(.Go(.Tools(.Forge)))
+    t.send(.Roll)
+    assert t.state().encounter is .Some(_)
+    let .Some(e) = t.state().shelf.entries.find({ e => e.campaign == "c2" }) else { assert false; return }
+    t.emit_route("/?c=c2&at=${e.id}")
+    assert t.state().here == "c2"
+    assert t.state().encounter is .None
+    t.send(.KeepStory)
+    assert t.pending_fetches().is_empty()
+}
+
+test "an answer stays with the campaign it is about" {
+    let t = opened(two_campaigns()?)?
+    t.send(.Enter("c1"))
+    t.send(.Question("Who?"))
+    t.send(.AskQuestion)
+    t.reply_json(only(t).0, 202, book.Job { job: "7" })
+    t.send(.Enter("c2"))
+    t.send(.Poll)
+    t.reply_json(only(t).0, 200, book.Answer { state: "done", text: "The heron did it." })
+    t.send(.Go(.Tools(.Ask)))
+    assert !t.render_html().contains("The heron did it.")
+    t.send(.Enter("c1"))
+    t.send(.Go(.Tools(.Ask)))
+    assert t.render_html().contains("The heron did it.")
+    t.send(.KeepAnswer(0))
+    assert sent(t).campaign == "c1"
+}
+
+test "a monster with the name of a free one is added as itself" {
+    let all = sample()
+    let own = book.Entry { id: "e8", kind: "monster", name: "Salt Ghast", campaign: "c1", rev: 1 }
+    own.set_detail("stats", "Salt Ghast\nMedium Undead, Chaotic Evil\nAC 13\nHP 36 (8d8)\nCR 9 (XP 5,000; PB +4)")
+    all.entries.push(move own)
+    all.next_id = 9
+    let t = opened(all)?
+    t.send(.Go(.Tools(.Forge)))
+    t.send(.NeedRules)
+    t.reply_json(only(t).0, 200, book.Rules { beasts: [book.Beast { name: "Salt Ghast", kind: "Undead", cr: .of(2), text: "" }] })
+    t.send(.AddOwn("e8"))
+    t.send(.AddFoe("Salt Ghast"))
+    assert t.state().foes.len() == 2 && t.state().foes[0].cr == .of(9) && t.state().foes[1].cr == .of(2)
+    t.send(.Foes(0, false))
+    assert t.state().foes.len() == 1 && t.state().foes[0].id.is_empty()
+}
+
+test "a picture goes where it was picked, however long the choosing takes" {
+    let t = opened(full()?)?
+    t.send(.Open("e14"))
+    t.send(.PickPicture)
+    t.send(.Open("e2"))
+    t.send(.PictureRead(.Ok([web.FileData { name: "a.png", mime: "image/png", size: 3, last_modified_ms: 0, bytes: [1, 2, 3] }])))
+    t.reply_json(only(t).0, 200, book.Saved { name: "0123456789abcdef0123456789abcdef.png" })
+    assert sent(t).id == "e14"
+}

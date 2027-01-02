@@ -22,7 +22,8 @@ pub fn layout(n: u64, ties: Vec<(u64, u64)>, width: u64, height: u64, margin: u6
         y.push(out * std.f64.sin(turn))
     }
     let near = 1.6 / std.f64.sqrt(count)
-    let rounds: u64 = 220
+    // Every round looks at every pair, so a crowd gets fewer of them. Nobody can read a web that big anyway.
+    let rounds: u64 = if n <= 100 { 220 } else { std.num.max(220 * 10_000 / (n * n), 12) }
     for r in 0..rounds {
         let dx: Vec<f64> = Vec.filled(n, 0.0)
         let dy: Vec<f64> = Vec.filled(n, 0.0)

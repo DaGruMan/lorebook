@@ -45,3 +45,8 @@ test "maps come out as they always have" {
     }
     assert marks == [436707981, 19074756, 762323694]
 }
+
+test "any title gives a picture that can be read" {
+    let out = draw("town", 1).to_svg("a]]>b\u{1}c\u{fffe}<&\"")
+    assert out.contains("<title>a]]&gt;bc&lt;&amp;&quot;</title>")
+}

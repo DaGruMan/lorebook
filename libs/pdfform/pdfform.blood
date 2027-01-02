@@ -27,12 +27,14 @@ pub enum Trouble {
 pub const MAX_BYTES: u64 = 20_000_000
 pub const MAX_FIELDS: u64 = 10_000
 pub const MAX_TEXT: u64 = 2_000_000
+/// Boxes that are looked at, with a name or without. Pages may share theirs, so a small file can have very many.
+pub const MAX_BOXES: u64 = 100_000
 
 /// Every field with a name, in the order of the pages. A form without any, or one that was printed to a new PDF, gives [].
 pub fn read(data: [u8]) -> Vec<Field> fails { Trouble } {
     if data.len() > MAX_BYTES { fail .TooBig }
     gather(data) catch {
-        pdf.Error.Unsupported { .. } => fail .Locked,
+        pdf.Error.Unsupported { what } => { if what.contains("ncrypt") { fail .Locked }; fail .Unreadable },
         pdf.Error.LimitExceeded { .. } => fail .TooBig,
         _ => fail .Unreadable,
     }
@@ -43,10 +45,13 @@ priv fn gather(data: [u8]) -> Vec<Field> fails { pdf.Error } {
     let pages = pdf.collect_pages(data, mut doc)?
     let out: Vec<Field> = []
     let left = MAX_TEXT
+    let seen: u64 = 0
     for n in 0..pages.len() {
         let page = pdf.get_obj(data, mut doc, pages[n].obj_num)?
         let .Some(boxes) = entry(data, mut doc, page, "Annots")? else { continue }
         let pdf.Obj.Array { start, len } = pdf.arena_get(doc.arena, boxes) else { continue }
+        seen += len.to_u64()
+        if seen > MAX_BOXES { fail .LimitExceeded { what: "form boxes" } }
         for i in 0..len.to_u64() {
             let item = doc.arena.items()[start.to_u64() + i]
             let box = pdf.resolve_obj(data, mut doc, item)?
