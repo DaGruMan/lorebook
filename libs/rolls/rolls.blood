@@ -112,21 +112,22 @@ priv fn roll_at(mut rng: std.rand.Rng, all: Vec<(str, str)>, name: str, depth: u
 /// Puts a roll in place of each name in braces. What isn't a table stays as it was written.
 priv fn fill(mut rng: std.rand.Rng, all: Vec<(str, str)>, text: str, depth: u64, mut room: Room) -> str {
     let out = ""
-    let rest = text.clone()
-    while true {
-        let spot_a: Option<u64> = try rest.find("{")
+    let at: u64 = 0
+    // Once nothing more may be filled in, the rest stays as it was written.
+    while depth < DEEPEST && room.braces > 0 {
+        let spot_a: Option<u64> = try text.find_from("{", at)
         let .Some(a) = spot_a else { break }
-        let tail = rest[a + 1..rest.len()].clone()
-        let spot_b: Option<u64> = try tail.find("}")
+        let spot_b: Option<u64> = try text.find_from("}", a + 1)
         let .Some(b) = spot_b else { break }
-        out.push(rest[0..a])
-        let got: Option<Result> = if depth < DEEPEST && room.braces > 0 { room.braces -= 1; roll_at(mut rng, all, tail[0..b], depth + 1, mut room) } else { .None }
-        match got {
+        out.push(text[at..a])
+        at = b + 1
+        let inside = text[a + 1..b].clone()
+        room.braces -= 1
+        match roll_at(mut rng, all, inside, depth + 1, mut room) {
             .Some(r) => out.push(r.text),
-            .None => out.push("{${tail[0..b]}}"),
+            .None => out.push("{$inside}"),
         }
-        rest = tail[b + 1..tail.len()].clone()
     }
-    out.push(rest)
+    out.push(text[at..text.len()])
     out
 }
