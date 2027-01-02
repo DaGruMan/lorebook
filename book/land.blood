@@ -1,0 +1,181 @@
+/// Takes what somebody likes of a grown world into the notes. The world itself is never stored: the region's page has
+/// the recipe of its map, and the rest grows again from that.
+namespace book
+
+/// One thing in a grown world.
+@derive(Copy, Eq, Show)
+pub enum Bit { Land, Town(u64), Power(u64), Event(u64), Omen(u64), Person(u64, u64) }
+
+/// The detail of a region's page that holds the year its world was grown for.
+priv const YEAR: str = "year"
+
+/// The world behind a region's map, as it was when it was kept.
+pub fn Campaign.land_of(c: Campaign, e: Entry) -> Option<world.World> {
+    let .Some(seed) = world.seed_of(e.map) else { return .None }
+    let year = std.num.parse_i64(e.detail(YEAR)) catch { _ => c.year_now() }
+    .Some(world.grow(seed, year))
+}
+
+/// The year on the campaign's own calendar, or 0 if nobody has said.
+pub fn Campaign.year_now(c: Campaign) -> i64 {
+    if c.today() is .Some(d) { if d.year > world.SPAN && d.year < 100_000 { return d.year } }
+    0
+}
+
+/// What `b` is called, and its kind here.
+pub fn bit_name(w: world.World, b: Bit) -> (str, str) {
+    let (kind, name) = match b {
+        .Land => ("place", w.name.clone()),
+        .Town(i) => ("place", w.towns[i].name.clone()),
+        .Power(i) => ("faction", w.powers[i].name.clone()),
+        .Event(i) => ("event", w.events[i].title.clone()),
+        .Omen(i) => ("thread", clip(w.omens[i].text, 90)),
+        .Person(t, n) => ("npc", w.person(t, n).name),
+    }
+    (kind, clip(name, 190))
+}
+
+/// The page that already holds `b`, if there is one.
+pub fn Campaign.holds(c: Campaign, w: world.World, b: Bit) -> Option<u64> {
+    let (kind, name) = bit_name(w, b)
+    let map = world.recipe(w.seed)
+    for i in 0..c.entries.len() {
+        let e = c.entries[i]
+        if e.trashed { continue }
+        if b == Bit.Land { if e.map == map { return .Some(i) }; continue }
+        if e.kind == kind && e.name == name { return .Some(i) }
+    }
+    .None
+}
+
+/// Everything that makes the land: its towns, its powers and who leads them, its history and what is coming. Other
+/// people are kept one at a time.
+pub fn whole_land(w: world.World) -> Vec<Bit> {
+    let out: Vec<Bit> = [.Land]
+    for i in 0..w.towns.len() { out.push(.Town(i)) }
+    for i in 0..w.powers.len() { out.push(.Power(i)) }
+    for i in 0..w.powers.len() { if leader(w, i) is .Some(b) { out.push(b) } }
+    for i in 0..w.events.len() { out.push(.Event(i)) }
+    for i in 0..w.omens.len() { out.push(.Omen(i)) }
+    out
+}
+
+/// Whoever leads a power, as somebody who can be met.
+pub fn leader(w: world.World, power: u64) -> Option<Bit> {
+    let seat = w.powers[power].seat
+    for n in 0..4 { if w.leads(seat, n) is .Some(p) { if p == power { return .Some(.Person(seat, n)) } } }
+    .None
+}
+
+/// The ones of `bits` that the notes don't have yet.
+pub fn Campaign.missing(c: Campaign, w: world.World, bits: Vec<Bit>) -> Vec<Bit> {
+    let out: Vec<Bit> = []
+    for b in bits { if c.holds(w, b) is .None { out.push(b) } }
+    out
+}
+
+priv fn after(w: world.World, because: Option<u64>) -> str {
+    if because is .Some(i) { "\n\nIt goes back to “${w.events[i].title}” in ${w.events[i].year}." } else { "" }
+}
+
+/// `b` as a page, without its ties. See [[Campaign.ties_for]].
+pub fn bit_entry(w: world.World, b: Bit) -> Entry {
+    let (kind, name) = bit_name(w, b)
+    let e = Entry { kind, name }
+    match b {
+        .Land => {
+            e.map = world.recipe(w.seed)
+            e.set_detail(YEAR, "${w.now}")
+            e.summary = w.about.clone()
+            let towns: Vec<str> = []
+            for t in w.towns { towns.push("${t.name}, known for ${t.living.goods}, is run by ${world.mid(w.powers[t.ruler].name)}.") }
+            e.body = "It is the year ${w.now}.\n\n${std.text.join(towns, "\n")}"
+        },
+        .Town(i) => {
+            let t = w.towns[i]
+            e.summary = clip(w.mood(i), 300)
+            e.body = "Known for ${t.living.goods}. ${t.living.line}\n\nRun by ${world.mid(w.powers[t.ruler].name)}."
+            let past: Vec<str> = []
+            for k in w.past_of(i) { past.push("${w.events[k].year}: ${w.events[k].title}") }
+            if !past.is_empty() { e.body.push("\n\nWhat happened here:\n${std.text.join(past, "\n")}") }
+        },
+        .Power(i) => {
+            let p = w.powers[i]
+            e.status = "neutral"
+            e.summary = "Based in ${w.towns[p.seat].name}, and led by ${p.head}."
+            e.body = "What they want: ${w.aim(i)}\n\nAround since ${p.since}."
+            if p.from is .Some(k) { e.body.push(" It began with “${w.events[k].title}”.") }
+            let held: Vec<str> = []
+            for t in w.towns { if t.ruler == i { held.push(t.name.clone()) } }
+            if !held.is_empty() { e.body.push("\n\nRuns ${std.text.join(held, ", ")}.") }
+        },
+        .Event(i) => {
+            e.date = "Year ${w.events[i].year}"
+            e.body = "${w.events[i].text}${after(w, w.events[i].because)}"
+        },
+        .Omen(i) => {
+            e.status = "open"
+            e.body = "${w.omens[i].text}${after(w, w.omens[i].because)}"
+        },
+        .Person(t, n) => {
+            let p = w.person(t, n)
+            e.status = "alive"
+            e.summary = "${p.role} in ${w.towns[t].name}, ${p.age} years old."
+            let lines: Vec<str> = []
+            for x in person_lines(w, p) { lines.push("${slot_title(x.0)}: ${x.1}") }
+            if p.event is .Some(k) { lines.push("It goes back to “${w.events[k].title}” in ${w.events[k].year}.") }
+            e.body = std.text.join(lines, "\n\n")
+        },
+    }
+    e
+}
+
+/// What there is to know of somebody, as [[slot_title]]s and texts.
+pub fn person_lines(w: world.World, p: world.Person) -> Vec<(str, str)> {
+    [
+        ("look", p.look.clone()), ("voice", p.voice.clone()), ("manner", p.manner.clone()), ("trait", p.temper.clone()), ("here", p.here.clone()),
+        ("want", p.want.clone()), ("story", p.story.clone()), ("fear", p.fear.clone()), ("secret", p.secret.clone()), ("pressed", p.pressed.clone()),
+        ("pockets", p.pockets.clone()),
+    ]
+}
+
+/// What `b` feels about others in its world: whom, which of [[BONDS]], and a line on it.
+priv fn ties_of(w: world.World, b: Bit) -> Vec<(Bit, str, str)> {
+    let out: Vec<(Bit, str, str)> = []
+    match b {
+        .Power(i) => for s in w.stances(i) { out.push((.Power(s.to), s.how.clone(), "Since “${w.events[s.event].title}”.")) },
+        .Person(t, n) => {
+            let p = w.person(t, n)
+            if p.leads is .Some(i) { out.push((.Power(i), "serves", "Leads it.")) }
+            for x in p.bonds { out.push((.Person(t, x.to), x.how.clone(), x.line.clone())) }
+        },
+        _ => (),
+    }
+    out
+}
+
+/// The ties to add once `fresh` are in the notes: theirs, and those of pages that were there already to them. Each is
+/// the position of the page that has it, and the tie.
+pub fn Campaign.ties_for(c: Campaign, w: world.World, fresh: Vec<Bit>) -> Vec<(u64, Tie)> {
+    let from = fresh.clone()
+    for b in fresh {
+        for x in ties_of(w, b) { if !from.contains(x.0) { from.push(x.0) } }
+        if b is .Power(i) { if leader(w, i) is .Some(l) { if !from.contains(l) { from.push(l) } } }
+    }
+    let out: Vec<(u64, Tie)> = []
+    for b in from {
+        let .Some(i) = c.holds(w, b) else { continue }
+        let had: Vec<str> = []
+        for t in c.entries[i].ties { had.push(t.to.clone()) }
+        for x in ties_of(w, b) {
+            // Two that were both there may have been told apart by hand.
+            if !fresh.contains(b) && !fresh.contains(x.0) { continue }
+            let .Some(k) = c.holds(w, x.0) else { continue }
+            let to = c.entries[k].id.clone()
+            if had.contains(to) { continue }
+            had.push(to.clone())
+            out.push((i, Tie { to, how: x.1.clone(), note: x.2.clone() }))
+        }
+    }
+    out
+}

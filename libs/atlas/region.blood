@@ -356,6 +356,17 @@ priv fn land_map(mut rng: std.rand.Rng, seed: u64) -> Map {
         }
         let harbor = false
         for w in WAYS { if h[node(towns[i].0 + w.0, towns[i].1 + w.1)] <= sea { harbor = true } }
+        let site = Site { x: p.0, y: p.1, harbor, river: false, hills: false, wood: false }
+        for dy in -3i64..4 {
+            for dx in -3i64..4 {
+                let q = (std.num.clamp(towns[i].0 + dx, 1, GW - 2), std.num.clamp(towns[i].1 + dy, 1, GH - 2))
+                let n = node(q.0, q.1)
+                if wet[n] && abs(dx) < 3 && abs(dy) < 3 { site.river = true }
+                if h[n] > foot { site.hills = true }
+                if h[n] > sea + 12 && h[n] <= foot + 20 && noise(seed ^ 77, q.0, q.1, 11) > 590 { site.wood = true }
+            }
+        }
+        m.sites.push(site)
         m.spots.push(Spot { name, note: if i == 0 { "The largest town. ${folk.one_of(mut rng, TOWN_NOTES)}" } else if harbor { "A harbor. ${folk.one_of(mut rng, TOWN_NOTES)}" } else { folk.one_of(mut rng, TOWN_NOTES) } })
     }
 

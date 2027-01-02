@@ -22,6 +22,9 @@ pub fn layout(n: u64, ties: Vec<(u64, u64)>, width: u64, height: u64, margin: u6
         y.push(out * std.f64.sin(turn))
     }
     let near = 1.6 / std.f64.sqrt(count)
+    // Somebody tied to everyone would pull them all into one heap, so each of many ties pulls less.
+    let busy: Vec<f64> = Vec.filled(n, 0.0)
+    for t in ties { if t.0 < n && t.1 < n && t.0 != t.1 { busy[t.0] += 1.0; busy[t.1] += 1.0 } }
     // Every round looks at every pair, so a crowd gets fewer of them. Nobody can read a web that big anyway.
     let rounds: u64 = if n <= 100 { 220 } else { std.num.max(220 * 10_000 / (n * n), 12) }
     for r in 0..rounds {
@@ -43,7 +46,7 @@ pub fn layout(n: u64, ties: Vec<(u64, u64)>, width: u64, height: u64, margin: u6
             if t.0 >= n || t.1 >= n || t.0 == t.1 { continue }
             let ex = x[t.0] - x[t.1]
             let ey = y[t.0] - y[t.1]
-            let pull = std.f64.sqrt(ex * ex + ey * ey) / near
+            let pull = std.f64.sqrt(ex * ex + ey * ey) / near / std.num.max(std.num.min(busy[t.0], busy[t.1]) / 2.0, 1.0)
             dx[t.0] -= ex * pull
             dy[t.0] -= ey * pull
             dx[t.1] += ex * pull
@@ -79,4 +82,29 @@ priv fn fit(at: Vec<f64>, size: u64, margin: u64) -> Vec<i64> {
         out.push((margin.to_f64() + part * room).to_i64())
     }
     out
+}
+
+/// Moves points up or down until their labels, which are `half[i]` wide to either side and `tall` high, don't cover each
+/// other, as far as there is room between `margin` and `height` less that.
+pub fn settle(mut at: Vec<Spot>, half: Vec<i64>, tall: i64, height: u64, margin: u64) {
+    let low = margin.to_i64()
+    let high = std.num.max(height.to_i64() - low, low)
+    for _ in 0..(if at.len() <= 100 { 120u64 } else { 2u64 }) {
+        let moved = false
+        for a in 0..at.len() {
+            for b in a + 1..at.len() {
+                let p = at[a]
+                let q = at[b]
+                let wide = half[a] + half[b]
+                if p.x - q.x >= wide || q.x - p.x >= wide || p.y - q.y >= tall || q.y - p.y >= tall { continue }
+                moved = true
+                let gap = tall - (if p.y > q.y { p.y - q.y } else { q.y - p.y })
+                let by = gap / 2 + 1
+                let up = p.y < q.y || (p.y == q.y && a < b)
+                at[a] = Spot { x: p.x, y: std.num.clamp(if up { p.y - by } else { p.y + by }, low, high) }
+                at[b] = Spot { x: q.x, y: std.num.clamp(if up { q.y + by } else { q.y - by }, low, high) }
+            }
+        }
+        if !moved { break }
+    }
 }

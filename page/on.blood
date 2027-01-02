@@ -68,6 +68,7 @@ priv fn once(why: Why) -> str {
         .KeepAnswer(i) => "answer $i",
         .WrapIn => "wrap",
         .MovesIn => "moves",
+        .LandIn => "land",
         .Sample | .TakeIn => "sample",
         .Restore => "restore",
         _ => "",
@@ -183,6 +184,7 @@ priv fn State.move_to(mut s: State, id: str) {
 }
 
 priv fn State.leave_behind(mut s: State) {
+    s.land = .None
     s.place = ""
     s.encounter = .None
     s.person = .None
@@ -593,6 +595,7 @@ pub fn State.failed(mut s: State, why: Why, text: str) {
         .BringIn => s.bring_note = text.clone(),
         .WrapIn => { s.wrapping = .None; s.wrap_note = wrong(text) },
         .MovesIn => { s.moving = .None; s.moves_note = wrong(text) },
+        .LandIn => { s.landing = .None; s.forge_note = wrong(text) },
         .Picture(_) => s.saved = wrong(text),
         .SheetIn => s.sheet_note = text.clone(),
         .Sample => if s.phase == Phase.Loading { s.phase = .Broken; s.trouble = text.clone() } else { s.saved = wrong(text) },
@@ -671,6 +674,7 @@ pub fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web.
         },
         .WrapIn => s.wrapped(res.json<Vec<book.Entry>>()?, mut c),
         .MovesIn => s.moved(res.json<Vec<book.Entry>>()?, mut c),
+        .LandIn => s.landed(res.json<Vec<book.Entry>>()?, mut c),
         .Picture(id) => {
             let name = res.json<book.Saved>()?.name
             s.saved = Note {}
@@ -854,6 +858,7 @@ priv fn State.land(mut s: State, a: Address, mut c: web.Cmds<Msg>) {
         }
     }
     if s.home || s.here != id { s.enter(id, mut c) }
+    if at.starts_with("land-") && s.land_at(at) { return }
     match at {
         "notes" => s.show(.List),
         "timeline" => s.show_timeline(mut c),
@@ -863,7 +868,8 @@ priv fn State.land(mut s: State, a: Address, mut c: web.Cmds<Msg>) {
         "meanwhile" => s.start_moves(),
         "web" => s.show(.Web),
         "ask" => s.show(.Tools(.Ask)),
-        "generate" => s.show(.Tools(.Forge)),
+        // Back from a land to where there was none yet.
+        "generate" => { s.land = .None; s.show(.Tools(.Forge)) },
         _ => s.show(.Overview),
     }
 }
@@ -919,7 +925,7 @@ priv fn State.roll(mut s: State) {
             return
         },
         .Encounter => (),
-        .Fight => return,
+        .Fight | .World => return,
         _ => {
             let what = make_of(s.making)
             let keep = if s.made is .Some(m) && m.what == what { held_of(m.parts, s.held) } else { [] }
@@ -1517,6 +1523,21 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
                 s.send(.KeepMade, web.Request.post_json("/api/entries", e), mut c)
             }
         },
+        .GrowLand => s.another_land(false),
+        .LandNumber(t) => s.land_number = move t,
+        .GoLand => s.another_land(true),
+        .LookAt(town, person) => { s.look_at(town, person); s.to_top(mut c) },
+        .MeetLocal(town) => {
+            s.seed = s.seed.wrapping_add(0x9e37_79b9_7f4a_7c15)
+            s.look_at(.Some(town), .Some(world.CIRCLE + s.seed % 1_000_000))
+            s.to_top(mut c)
+        },
+        .KeepBit(b) => s.keep_bits([b], mut c),
+        .KeepLand => {
+            let all = if s.land is .Some(l) { book.whole_land(l.w) } else { [] }
+            s.keep_bits(all, mut c)
+        },
+        .LookCloser => s.look_closer(mut c),
         .DropMap => {
             let .Some(i) = s.open_at() else { return }
             s.shelf.entries[i].map = ""

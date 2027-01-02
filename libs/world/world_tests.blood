@@ -1,0 +1,98 @@
+namespace world
+
+test "the same number grows the same world" {
+    for seed in 0..6 {
+        let a = grow(seed, 0)
+        let b = grow(seed, 0)
+        assert a.name == b.name && a.events.len() == b.events.len()
+        for i in 0..a.events.len() { assert a.events[i].text == b.events[i].text && a.events[i].title == b.events[i].title }
+    }
+}
+
+test "a history hangs together" {
+    let caused: u64 = 0
+    let all: u64 = 0
+    for seed in 0..40 {
+        let w = grow(seed, 1000)
+        assert w.now == 1000 && w.towns.len() >= 3 && w.powers.len() >= 2 && w.events.len() >= 10 && w.omens.len() >= 1
+        let titles: Vec<str> = []
+        for i in 0..w.events.len() {
+            let e = w.events[i]
+            all += 1
+            assert e.year <= 1000 && e.year >= 1000 - SPAN && !e.text.contains("{") && !e.title.contains("{") && !titles.contains(e.title)
+            titles.push(e.title.clone())
+            if i > 0 { assert w.events[i - 1].year <= e.year }
+            // A cause comes first.
+            if e.because is .Some(k) { caused += 1; assert k < i && w.events[k].year <= e.year }
+            assert can_happen(w.towns[e.town], e.trouble)
+        }
+        for o in w.omens { assert !o.text.contains("{") && !o.text.is_empty() }
+        for p in 0..w.powers.len() {
+            assert !w.aim(p).contains("{")
+            for s in w.stances(p) { assert s.to != p }
+        }
+        // Whoever runs a town now is whoever won it last.
+        for t in 0..w.towns.len() {
+            let last: Option<u64> = .None
+            for e in w.events { if e.town == t && e.lost { last = .Some(e.other) } }
+            if last is .Some(p) { assert w.towns[t].ruler == p }
+        }
+    }
+    assert caused * 3 > all
+}
+
+test "the land and the map agree" {
+    let w = grow(5, 0)
+    let m = atlas.draw("region", 5)
+    for i in 0..w.towns.len() { assert m.spots[i].name == w.towns[i].name }
+    assert seed_of(recipe(77)) is .Some(n) && n == 77
+    assert seed_of("town1:5") is .None && seed_of("region1:") is .None && seed_of("region1:x") is .None
+}
+
+test "people fit their town, and what ties two of them ties both" {
+    for seed in 0..3 {
+        let w = grow(seed, 1000)
+        for t in 0..2 {
+            let all: Vec<Person> = []
+            for n in 0..CIRCLE { all.push(w.person(t, n)) }
+            let names: Vec<str> = []
+            for p in all {
+                assert !names.contains(p.name)
+                names.push(p.name.clone())
+                for line in [p.story.clone(), p.here.clone(), p.want.clone(), p.fear.clone(), p.secret.clone(), p.role.clone(), p.look.clone()] { assert !line.contains("{") && !line.is_empty() }
+                if p.event is .Some(i) {
+                    // They were alive for it, and the story is about that place.
+                    assert w.events[i].year >= 1000 - p.age + 9 && p.story.contains(w.towns[w.events[i].town].name)
+                }
+                for b in p.bonds {
+                    assert b.to != p.n && !b.line.contains("{")
+                    let back = false
+                    for x in all[b.to].bonds { if x.to == p.n { back = true } }
+                    assert back
+                }
+            }
+        }
+    }
+}
+
+test "the year only moves the dates" {
+    let a = grow(8, 500)
+    let b = grow(8, 1503)
+    assert a.events.len() == b.events.len()
+    for i in 0..a.events.len() { assert a.events[i].town == b.events[i].town && a.events[i].trouble == b.events[i].trouble && a.events[i].year + 1003 == b.events[i].year }
+}
+
+/// A kept land grows again from its number, so a change to this library changes what people have seen. If this fails,
+/// either undo that, or let old numbers go on giving the old worlds.
+test "worlds that were kept still grow the same" {
+    let sum: u64 = 7
+    for seed in 0..5 {
+        let w = grow(seed, 1000)
+        let text = w.name.clone()
+        for e in w.events { text.push("${e.year}${e.title}${e.text}") }
+        for p in 0..w.powers.len() { text.push("${w.powers[p].name}${w.powers[p].head}${w.aim(p)}") }
+        for n in 0..15 { let p = w.person(0, n); text.push("${p.name}${p.role}${p.look}${p.voice}${p.story}${p.secret}${p.pockets}"); for b in p.bonds { text.push(b.line) } }
+        for i in 0..text.len() { sum = sum.wrapping_mul(1099511628211).wrapping_add(text.byte(i).to_u64()) }
+    }
+    assert sum == 10583835689231167572
+}

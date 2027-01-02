@@ -1,0 +1,215 @@
+/// The words of a history. In them {town} is where it happened, {ruler} is who ran it, {other} is the other side, {who} is
+/// somebody whose name was remembered, {near} is the next town and {trade} is what the town lives on.
+namespace world
+
+/// How it went, each with what it came to be called. Where there is a winner, the first list is for {other} and the
+/// second for {ruler}.
+priv fn tellings(trouble: str) -> (Vec<(str, str)>, Vec<(str, str)>) {
+    match trouble {
+        "war" => ([
+            ("The {town} War", "{other} marched on {town} and took it in a single wet morning. {ruler} left by the river road with the archives."),
+            ("The Siege of {town}", "{other} starved {town} out. {who} opened the gate on the last day, and nobody agrees on whether to thank them."),
+            ("The Border Stone", "{ruler} lost {town} to {other} over a border stone that neither of them could find afterward."),
+            ("The Battle of {town}", "{ruler} met {other} outside {town} with twice the men and half the sleep. {town} has belonged to {other} ever since."),
+            ("The Quiet Taking of {town}", "{other} bought every mercenary that {ruler} had hired to hold {town}. Nobody was hurt except in the pocket."),
+        ], [
+            ("The Gate of {town}", "{other} came for {town} and broke on its walls. {who} held the gate with forty people and is on the town's seal today."),
+            ("The Siege of {town}", "{other} besieged {town} until the first snow, and went home with half the army they had brought."),
+            ("The Battle of {town}", "{ruler} beat {other} outside {town}, and then spent ten years paying for it."),
+            ("The Fog at {town}", "{other} attacked {town} in a fog, and fought itself until noon. {ruler} sent soup."),
+            ("The Burned Fields of {town}", "{ruler} kept {town} by burning everything around it. {other} found nothing to eat, and neither did anybody else."),
+        ]),
+        "crown" => ([
+            ("The Lunch Wedding of {town}", "{other} produced a marriage paper, a witness and two hundred spears, and {town} changed hands before lunch."),
+            ("The Supper at {town}", "The head of {ruler} died at supper in {town}. {other} had sent the wine, and the soldiers who arrived with dessert."),
+            ("The Card Game", "{ruler} sold {town} to {other} at cards, or that's what was said. Nobody has seen the cards."),
+            ("The {town} Paper", "{other} found a clause in an old charter, and a judge who could read it their way. {ruler} was given until evening to leave {town}."),
+        ], [
+            ("The Loan of {town}", "{who} took the high seat of {ruler} from an older sister, who has never stopped calling it a loan."),
+            ("The {town} Succession", "Two heirs of {ruler} claimed {town}. {who} won, and the other one fell off a horse that was standing still."),
+            ("The Groom's Year", "The old head of {ruler} named {who}, a groom, as heir. The will was good. The family was never the same again."),
+            ("The Lost Heir of {town}", "{who} walked into {town} after twenty years at sea and claimed the seat of {ruler}. The old nurse said yes. She was nearly blind."),
+        ]),
+        "uprising" => ([
+            ("The {town} Rising", "{town} threw out {ruler} and chose a council. To general surprise, it is still there."),
+            ("The Barrel Speech", "{who} read a list of demands from a barrel in {town}. By the end of the week {ruler} was gone, and {who} was in charge of the drains."),
+            ("The Folded Arms of {town}", "Everybody in {town} stopped work on the same morning, and {ruler} found out who really ran the place."),
+        ], [
+            ("The Nine Days of {town}", "{town} rose against {ruler} for nine days. {who} was hanged on the tenth, and the taxes went up on the eleventh."),
+            ("The {town} Rising", "{ruler} put down the rising in {town} with hired soldiers, and has been paying the soldiers ever since."),
+            ("The {town} Bread Riots", "The crowd in {town} got as far as the kitchens of {ruler}, and stopped to eat."),
+            ("The Red Shoe", "It began in {town} with one thrown shoe. {ruler} gave in on everything, and then, one at a time, took it all back."),
+        ]),
+        "flood" => ([
+            ("The Drowning of {town}", "The river took the lower half of {town}. The bells were heard in {near}."),
+            ("High Water at {town}", "{town} flooded to the second floor. {ruler} saved the grain and was asked about the people."),
+            ("The {town} Flood", "After forty days of rain the bank gave way above {town}. {who} had warned them, in writing, twice."),
+            ("The Raft Week", "For a week {town} was eleven rooftops and a great many rafts. {who} ferried people for nothing, and has never had to buy a drink since."),
+            ("The New River", "The river moved in a single night, and {town} woke up on the wrong side of it. {near} has been polite about the maps."),
+        ], []),
+        "plague" => ([
+            ("The {town} Sickness", "A sickness came to {town} in a bale of cloth, and a third of the town went with it."),
+            ("The Shut Gates of {town}", "{town} shut its gates on the plague, with the plague inside. {near} sent bread, and then stopped."),
+            ("The Gray Cough", "The cough took the old people of {town} first, and after them the ones who nursed them. {who} nursed them all and never caught it."),
+            ("The Sleeping Summer", "People in {town} lay down in June and didn't get up until September. Nine of them still haven't."),
+            ("The Red Doors of {town}", "{ruler} had every sick house in {town} painted red. By autumn it was easier to count the others."),
+        ], []),
+        "famine" => ([
+            ("The Hungry Years of {town}", "The harvest failed around {town} two years running. {ruler} opened the granary on the wrong side of the second winter."),
+            ("The {town} Blight", "Blight took the fields around {town}. People walked to {near}, and not all of them were let in."),
+            ("The Belt Winter", "There was a winter in {town} when people boiled their belts. {ruler} dined in, with the shutters closed."),
+            ("The Seed Corn Vote", "{town} voted to eat the seed corn. {who} voted against it, and hid a sack, and is the only reason that anything grows there."),
+            ("The Locust Supper", "Locusts came down on {town} and ate everything. {who} found out that they're not bad fried."),
+        ], []),
+        "fire" => ([
+            ("The Burning of {town}", "Half of {town} burned on a windless night. {who} was blamed, and was in {near} at the time."),
+            ("The Candle Street Fire", "A fire took the storehouses in {town}, and the street behind them, and the one behind that."),
+            ("The Great Fire of {town}", "{town} burned for two days. The record hall went first, which suited somebody."),
+            ("The Cold Fire", "A fire burned through {town} without any heat. It took only paper, and every letter in the place is gone."),
+            ("The Baker's Morning", "The fire in {town} started in a bakery. {who}, the baker, went back in for the cat. They both came out, and {who} won't talk about what else was in the oven."),
+        ], []),
+        "mine" => ([
+            ("The Knocking at {town}", "The workings under {town} came down with the day shift inside. {ruler} closed them with people still knocking."),
+            ("The Day Shift", "They dug too fast at {town}. Thirty-one went down that morning, and {who} came up."),
+            ("The {town} Collapse", "The hill at {town} fell in on itself. The widows got a pension, for a year."),
+            ("The Warm Level", "They broke through into a warm place under {town}, where there was already a ladder. {ruler} had it filled with rubble, and the rubble has been moved twice."),
+            ("The Flooded Shaft", "Water came into the workings at {town} faster than the pumps could lift it. {who} shut the lower door, and has been asked about that every day since."),
+        ], []),
+        "raid" => ([
+            ("The Harvest Raid on {town}", "{other} came down on {town} at harvest and left with the barns empty."),
+            ("The Open Gate of {town}", "Somebody left the gate of {town} open, and {other} walked in and sat down to breakfast."),
+            ("The {town} Ransom", "{other} took twelve people from {town} and sent back eleven. {who} is the one they kept."),
+            ("The Bell Theft", "{other} stole the great bell of {town} and nothing else. It has been heard twice since, from the hills."),
+            ("The Polite Robbery", "{other} came to {town} with a list, took what was on it, and gave receipts."),
+        ], []),
+        "trial" => ([
+            ("The {town} Trials", "{town} tried its neighbors for witchcraft until it ran out of them. {who} was the last, and cursed the lot."),
+            ("The Hanging of {who}", "{who} was hanged in {town} for a murder in {near}, and then the dead man wrote home."),
+            ("The {town} Verdict", "{ruler} needed somebody to blame, and {town} held a vote on it. {who} lost by two."),
+            ("The Trial of the Dog", "{town} tried a dog for murder. It was acquitted, and {who}, its owner, was not."),
+            ("The Silent Witness", "{who} was the only witness in {town}, and said nothing for eleven days in the box. Two judges resigned."),
+        ], []),
+        "cult" => ([
+            ("The Year of Open Doors", "A preacher named {who} came to {town}, and by winter nobody there locked a door. That was the start of {other}."),
+            ("The Cellar Prayers of {town}", "People in {town} began meeting in a cellar and coming up happy. {ruler} sent somebody to look, and they stayed. They call themselves {other} now."),
+            ("The {town} Heresy", "Something under {town} answered a prayer. {who} wrote down what it said, and {other} was founded on the notes."),
+            ("The Shared Dream", "Forty people in {town} had the same dream on the same night, and met in the square before dawn. {other} began that morning, with {who} holding the lamp."),
+            ("The Second Sunrise", "{who} promised {town} two sunrises on one day, and delivered. {other} has been growing ever since."),
+        ], []),
+        "beast" => ([
+            ("The {town} Hunt", "Something came down from the wild onto {town} and learned what sheep were. {who} went up after it, and a bear's head came back."),
+            ("The Goat Winter of {town}", "{town} put out a goat every night for a whole winter. In spring there was a child's shoe on the post."),
+            ("The Beast of {town}", "A beast got into the temple at {town}. {ruler} offered a reward, which has never been claimed."),
+            ("The Bargain on the Hill", "{who} climbed up to talk to whatever was eating {town}'s cattle. It stopped. Nobody has been told what was promised."),
+            ("The Nest at {town}", "Something laid eggs in the bell tower of {town}. {ruler} had them smashed, all but one, which couldn't be found."),
+        ], []),
+        "wreck" => ([
+            ("The Loss of the {ship}", "The {ship} went down within sight of {town} with all its lamps lit. What washed up wasn't on the cargo list."),
+            ("The Wreck of the {ship}", "The {ship} struck near {town}. {who} was the only one to get ashore, and wouldn't say what had been singing."),
+            ("The Night of the {ship}", "{town} watched the {ship} break up, and was very quick with the carts."),
+            ("The Return of the {ship}", "The {ship} came back to {town} nine years late, in good order, with nobody aboard and supper on the table."),
+            ("The {ship} Inquiry", "The {ship} sank at {town} on a calm day. {who} drew a plan for {ruler} that showed how, and the plan was lost the same week."),
+        ], []),
+        "debt" => ([
+            ("{who}'s Ledger", "A lender named {who} bought every debt in {town} on the same day, and sold them all to {other}."),
+            ("The Wall at {town}", "{ruler} borrowed from {other} to build {town} a wall. There's no wall."),
+            ("The Nailed Door of {town}", "The counting house in {town} closed one morning with everybody's money in it. {who} was seen in {near}, in a new hat."),
+            ("The False Coins", "Half of the coins in {town} turned out to be lead. {other} had changed the money, and was very surprised."),
+            ("The Long Loan", "{ruler} put up the town hall of {town} against a loan from {other}. The town council pays rent on its own chairs."),
+        ], []),
+        "feud" => ([
+            ("The Eleven Graves of {town}", "Two families in {town} fell out over a well. {who} was the eleventh to be buried."),
+            ("The Pig Quarrel of {town}", "It began in {town} with a stolen pig. {ruler} took one side, and {other} took the other."),
+            ("The {town} Feud", "{other} and {ruler} each had a cousin in {town}. Then neither of them did."),
+            ("The Hedge War", "A hedge in {town} was moved one foot to the left. By the time it was moved back, {who} had lost three sons."),
+            ("The Two Mayors", "{town} elected two mayors on the same day. {ruler} backed one and {other} the other, and for a year nobody could legally be buried."),
+        ], []),
+        "dig" => ([
+            ("The Door under {town}", "A plow at {town} struck a stone door. {who} went in with a lamp, and the lamp came back."),
+            ("The {town} Dig", "Scholars paid {town} well to dig, and very well to stop. {ruler} kept what they'd found."),
+            ("The Opening at {town}", "The hillside slipped at {town}, and there were stairs behind it. {other} put a guard on them, and it's still there."),
+            ("The Buried Street", "They were digging a cellar in {town} and found a street, with lamps, and oil still in them."),
+            ("The King in the Clay", "{who} dug up a king at {town}, crown and all. He had been buried standing, facing {near}, with one hand out."),
+        ], []),
+        "wedding" => ([
+            ("The Peace Wedding", "{ruler} and {other} married their heirs to each other in {town}, to end a quarrel. It did, for as long as the marriage lasted."),
+            ("The Late Bride of {town}", "{who} of {other} married into {ruler} at {town}. The bride was late, and the bells rang anyway."),
+            ("The {town} Wedding", "There was a wedding at {town} between {ruler} and {other}, and four of the guests were poisoned. They've agreed not to discuss which four."),
+            ("The Wrong Groom", "{ruler} and {other} were joined at {town}. It came out a year later that the groom had sent a friend."),
+            ("The Dowry of {town}", "{ruler} married into {other} and brought {town} half of a bridge as a dowry. The other half is still being discussed."),
+        ], []),
+        "vanished" => ([
+            ("The Seven of {town}", "Seven people went missing from {town} in one week. {who} came back, and hadn't aged."),
+            ("The Long Walk from {town}", "The children of {town} walked out one night toward {near}. Most of them came home."),
+            ("The Empty Street of {town}", "One street in {town} was empty in the morning, with the breakfasts still warm. {ruler} had it bricked up."),
+            ("The Missing Company", "Eighty soldiers marched from {town} to {near}, which is one day's walk. Their boots were found, in step."),
+            ("The Day without {who}", "Everyone in {town} forgot {who} on the same day, apart from the dog. {who} has had to introduce themselves ever since."),
+        ], []),
+        "miracle" => ([
+            ("The Waking of {who}", "{who} sat up in the coffin in {town} and asked for soup. Pilgrims have been coming since."),
+            ("The Good Morning of {town}", "Every sick person in {town} got well on the same morning. In {near}, that same morning, the same number fell ill."),
+            ("The Weeping of {town}", "The statue in {town} wept for a month. {ruler} sells the water."),
+            ("The Winter Roses", "Roses came up through the snow in {town}, in the shape of a name. {ruler} had them dug up before everyone could read it."),
+            ("The Bell of {town}", "The cracked bell of {town} rang true for one day, and everybody who heard it told the truth. It was a terrible day."),
+        ], []),
+        _ => ([
+            ("The {trade} Boom", "There was suddenly money in {town}, and the place doubled in size in three years. {other} was founded to count it."),
+            ("The {town} Road", "A new road made {town} rich. {who} had bought the land on both sides of it the year before. {other} bought {who}."),
+            ("The Good Years of {town}", "Everybody wanted what {town} had. {ruler} built a second palace, and then a third, and {other} held the bills."),
+            ("The {town} Fair", "The great fair moved from {near} to {town}, and the money with it. {other} had arranged it, and has never been forgiven in {near}."),
+            ("The Silver Spoon Years", "For six years even the cats in {town} ate off silver. {other} owned the silver."),
+        ], []),
+    }
+}
+
+/// What people can see of a trouble that hasn't come yet.
+priv fn signs(trouble: str) -> Vec<str> {
+    match trouble {
+        "war" => ["{other} is buying horses, and says it's for a fair.", "The bridges between {town} and {near} are being counted by somebody."],
+        "flood" => ["The bank above {town} is weeping, and the engineer has been told to be less gloomy.", "The river at {town} is a hand higher each week, without rain."],
+        "plague" => ["A house in {town} has had its shutters closed for nine days.", "The rats have left {town}. People are pleased about it."],
+        "famine" => ["The barley around {town} is black at the root.", "{ruler} has quietly stopped selling grain from {town}."],
+        "fire" => ["Somebody in {town} is buying lamp oil by the barrel.", "There have been three small fires in {town} this month, each a little bigger."],
+        "mine" => ["The props under {town} have started to talk. The miners don't like what they say.", "They've found water in the lowest level at {town}, and been told to keep digging."],
+        "raid" => ["{other} has been seen on the hills above {town}, counting chimneys.", "A stranger in {town} has been asking when the harvest money is counted."],
+        "crown" => ["The head of {ruler} is ill, and {town} is full of cousins.", "{other} has found an old paper about {town}, and is having it read by experts."],
+        "trial" => ["A list of names is going around {town}. Everybody has added one.", "{town} has sent for a judge who is known for being quick."],
+        "cult" => ["People in {town} have started to smile at the same moment.", "There's a cellar in {town} where the singing doesn't stop."],
+        "uprising" => ["The price of bread in {town} went up twice this week. So did the number of guards.", "Somebody has been painting a small red shoe on walls in {town}."],
+        "beast" => ["The dogs in {town} won't go out after dark.", "Something has been leaving dead wolves outside {town}, in a row."],
+        "wreck" => ["The lamp on the headland near {town} isn't where it used to be.", "A ship is a week overdue at {town}, and the bell can be heard at night."],
+        "debt" => ["{other} is buying up debts in {town}, and paying too much for them.", "The counting house in {town} has begun to close early."],
+        "feud" => ["Somebody has stolen a pig in {town}.", "Two families in {town} have stopped using the same well."],
+        "dig" => ["The plows around {town} keep hitting the same straight line of stone.", "Scholars have taken all the rooms at the inn in {town}, and won't say why."],
+        "wedding" => ["{ruler} and {other} are to be joined at {town} in the spring. Neither of the couple has been told.", "A wedding dress has been ordered in {town}, and a great deal of black cloth."],
+        "vanished" => ["There's a chalk mark on seven doors in {town}.", "Children in {town} have all learned the same song, and nobody taught it to them."],
+        "miracle" => ["The statue in {town} has turned its head.", "A dying man in {town} has got up, and keeps asking what day it is."],
+        _ => ["Somebody is buying land around {town} under nine different names.", "A cart from {town} broke an axle, and what spilled out wasn't what it said on the crates."],
+    }
+}
+
+/// What tends to follow, and how soon at the earliest and the latest. Trouble breeds trouble.
+priv fn follows(trouble: str) -> Vec<(str, u64, u64)> {
+    match trouble {
+        "war" => [("famine", 1, 3), ("debt", 1, 6), ("crown", 4, 20), ("raid", 1, 4), ("wedding", 3, 15)],
+        "flood" => [("famine", 1, 2), ("plague", 1, 2), ("dig", 1, 4), ("debt", 2, 6)],
+        "plague" => [("trial", 1, 2), ("cult", 1, 5), ("miracle", 1, 3), ("crown", 1, 2)],
+        "famine" => [("uprising", 1, 2), ("raid", 1, 2), ("beast", 1, 2), ("plague", 1, 3)],
+        "fire" => [("trial", 1, 2), ("debt", 1, 3), ("feud", 1, 4), ("dig", 1, 3)],
+        "mine" => [("uprising", 1, 2), ("dig", 2, 9), ("debt", 1, 4), ("vanished", 2, 12)],
+        "raid" => [("war", 1, 3), ("debt", 1, 3), ("famine", 1, 2), ("vanished", 1, 4)],
+        "crown" => [("war", 1, 6), ("uprising", 2, 9), ("wedding", 1, 5), ("feud", 1, 6)],
+        "trial" => [("feud", 1, 5), ("vanished", 1, 3), ("miracle", 3, 20), ("fire", 1, 3)],
+        "cult" => [("vanished", 1, 4), ("trial", 2, 7), ("uprising", 3, 10), ("dig", 2, 8)],
+        "uprising" => [("crown", 2, 9), ("trial", 1, 2), ("fire", 1, 1), ("war", 1, 4)],
+        "beast" => [("vanished", 1, 2), ("trial", 1, 3), ("cult", 3, 12)],
+        "wreck" => [("boom", 1, 3), ("beast", 1, 2), ("feud", 1, 3), ("cult", 1, 6)],
+        "debt" => [("uprising", 1, 4), ("fire", 1, 3), ("crown", 1, 5), ("feud", 1, 5)],
+        "feud" => [("wedding", 2, 9), ("fire", 1, 3), ("war", 2, 8), ("trial", 1, 4)],
+        "dig" => [("cult", 1, 4), ("beast", 1, 2), ("plague", 1, 2), ("vanished", 1, 5)],
+        "wedding" => [("war", 2, 12), ("crown", 8, 25), ("feud", 1, 4)],
+        "vanished" => [("trial", 1, 2), ("dig", 1, 6), ("cult", 1, 5), ("miracle", 5, 30)],
+        "miracle" => [("boom", 1, 3), ("cult", 1, 4), ("feud", 2, 6)],
+        _ => [("mine", 3, 10), ("crown", 2, 9), ("feud", 1, 6), ("raid", 1, 5), ("debt", 4, 12)],
+    }
+}

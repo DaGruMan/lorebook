@@ -1,0 +1,75 @@
+/// What a town lives on, which follows from where it is.
+namespace world
+
+pub struct Living {
+    /// What it makes or sells, as in "famous for its salt".
+    pub goods: str,
+    /// One line on what that is like.
+    pub line: str,
+    /// Who does the work.
+    pub jobs: Vec<str>,
+}
+
+priv fn living(goods: str, line: str, jobs: Vec<str>) -> Living { Living { goods: goods.clone(), line: line.clone(), jobs: jobs.clone() } }
+
+priv fn by_sea() -> Vec<Living> {
+    [
+        living("herring", "Everything smells of smoke and fish, and so does everyone.", ["Net mender", "Fishing captain", "Fish smoker", "Gutter, with a very quick knife"]),
+        living("salt", "White pans as far as you can see, and nobody under forty with good knees.", ["Salt raker", "Pan owner", "Salt smuggler", "Exciseman"]),
+        living("ships", "There is always a hull on the slip, and always a quarrel about who pays for it.", ["Shipwright", "Caulker", "Rope maker", "Sail cutter"]),
+        living("lamp oil", "The whalers are away for half of the year, and the town has got used to that.", ["Harpooner", "Cooper", "Oil merchant", "Whaler's wife who runs everything"]),
+        living("pearls", "The divers are rich by twenty and deaf by thirty.", ["Pearl diver", "Pearl grader", "Jeweler", "Boat guard"]),
+        living("other people's cargo", "Everything passes through, and a little of it stays.", ["Dock boss", "Customs clerk", "Warehouse keeper", "Ship's chandler"]),
+    ]
+}
+
+priv fn by_river() -> Vec<Living> {
+    [
+        living("flour", "Eleven waterwheels, and a law about who may open which sluice.", ["Miller", "Sluice keeper", "Millwright", "Grain factor"]),
+        living("dyed cloth", "The river runs red on Mondays and blue on Wednesdays.", ["Dyer, blue to the elbows", "Weaver", "Cloth merchant", "Fuller"]),
+        living("its ferry", "There isn't another crossing for two days in either direction, and the price shows it.", ["Ferry master", "Toll keeper", "Raft driver", "Innkeeper at the landing"]),
+        living("paper", "Every rag in the country ends up here sooner or later.", ["Paper maker", "Rag picker", "Printer", "Bookbinder"]),
+        living("eels", "They're better than they sound, and the town is tired of saying so.", ["Eel catcher", "Basket weaver", "Pie seller", "Weir keeper"]),
+    ]
+}
+
+priv fn in_hills() -> Vec<Living> {
+    [
+        living("silver", "The seam is getting thinner, and nobody will say so aloud.", ["Miner", "Assayer", "Shift foreman", "Claim clerk"]),
+        living("iron", "The hammers go all night. Strangers can't sleep, and locals can't sleep anywhere else.", ["Smelter", "Nail maker", "Charcoal carrier", "Ore buyer"]),
+        living("cut stone", "Half of the country's temples came out of one hole here.", ["Quarry master", "Mason", "Ox driver", "Carver of saints"]),
+        living("goats", "There are four goats to every person, and the goats have the better houses.", ["Goatherd", "Cheese maker", "Tanner", "Wool buyer"]),
+        living("its hot springs", "People come to be cured, and some of them are.", ["Bath keeper", "Doctor of some kind", "Towel boy who hears everything", "Water seller"]),
+    ]
+}
+
+priv fn in_woods() -> Vec<Living> {
+    [
+        living("charcoal", "Smoke over the trees all day, and black hands at every table.", ["Charcoal burner", "Woodcutter", "Cart owner", "Forest warden"]),
+        living("timber", "The trees are older than the crown that claims them.", ["Sawyer", "Log driver", "Carpenter", "Keeper of the king's trees"]),
+        living("furs", "Trappers come in at the thaw with a year's money, and leave in a week with none of it.", ["Trapper", "Furrier", "Trading post keeper", "Trapper's guide"]),
+        living("honey and mead", "The bees are told all the news, and first.", ["Beekeeper", "Mead brewer", "Candle maker", "Hive inspector"]),
+    ]
+}
+
+priv fn on_plains() -> Vec<Living> {
+    [
+        living("barley", "Flat, yellow and quiet, until somebody mentions water rights.", ["Farmer", "Brewer", "Thresher", "Tithe collector"]),
+        living("horses", "A child here can ride before it can lie.", ["Horse breeder", "Farrier", "Saddler", "Horse thief, reformed"]),
+        living("wool", "More sheep than anyone can count, which makes for some lively counting.", ["Shepherd", "Shearer", "Spinner", "Wool factor"]),
+        living("cider", "The harvest is a festival, and the festival is a court case.", ["Orchard keeper", "Cider maker", "Cooper", "Apple picker who never left"]),
+        living("blue flax", "For one week in summer the land looks like the sea.", ["Flax grower", "Linen weaver", "Oil presser", "Linen merchant"]),
+        living("its market", "Four roads meet here, and so does everybody's business.", ["Market reeve", "Auctioneer", "Moneychanger", "Stall keeper"]),
+    ]
+}
+
+/// The livings that suit the land.
+priv fn livings(s: atlas.Site) -> Vec<Living> {
+    let out: Vec<Living> = []
+    if s.harbor { for x in by_sea() { out.push(x.clone()) } }
+    if s.river { for x in by_river() { out.push(x.clone()) } }
+    if s.hills { for x in in_hills() { out.push(x.clone()) } }
+    if s.wood { for x in in_woods() { out.push(x.clone()) } }
+    if out.len() < 5 { for x in on_plains() { out.push(x.clone()) } }
+    out
+}

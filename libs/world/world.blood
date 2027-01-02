@@ -1,0 +1,455 @@
+/// A region grown from one number. The land comes first, then towns that live on what the land gives, then a hundred and
+/// twenty years in which one thing leads to another, and then the people who are left. Nothing is stored: the same
+/// number always gives the same world, and [[World.person]] works out anybody in it when somebody looks.
+namespace world
+
+/// How many years of history a world has.
+pub const SPAN: i64 = 120
+
+/// The kinds of power that can take a town over.
+priv const RULING: Vec<str> = ["house", "council", "guild"]
+
+/// The troubles that change how two powers stand.
+priv const BETWEEN: Vec<str> = ["war", "crown", "raid", "debt", "wedding", "feud", "uprising", "boom", "cult"]
+
+pub struct Town {
+    pub name: str,
+    pub site: atlas.Site,
+    pub living: Living,
+    /// The position of the [[Power]] that runs it.
+    pub ruler: u64,
+    /// The other towns, nearest first.
+    pub near: Vec<u64>,
+    /// From 0 to 10: what is in the barns, how far the law reaches, what is in the coffers, and how many live there.
+    pub grain: i64,
+    pub order: i64,
+    pub silver: i64,
+    pub people: i64,
+}
+
+pub struct Power {
+    pub name: str,
+    /// "house", "guild", "faith", "band" or "council".
+    pub kind: str,
+    /// The town it calls home.
+    pub seat: u64,
+    /// Who leads it now.
+    pub head: str,
+    /// The event that began it, if that is remembered.
+    pub from: Option<u64>,
+    pub since: i64,
+    pub strength: i64,
+}
+
+pub struct Event {
+    pub year: i64,
+    /// One of [[folk.TROUBLES]].
+    pub trouble: str,
+    pub town: u64,
+    pub title: str,
+    pub text: str,
+    /// The event that led to it.
+    pub because: Option<u64>,
+    /// Who was in charge, and who was on the other side.
+    pub ruler: u64,
+    pub other: u64,
+    /// Whether the other side won, where that can be said.
+    pub lost: bool,
+    /// Somebody whose name was remembered, or "".
+    pub who: str,
+}
+
+/// Something that is about to happen, and why.
+pub struct Omen { pub trouble: str, pub town: u64, pub text: str, pub because: Option<u64> }
+
+pub struct World {
+    pub seed: u64,
+    pub name: str,
+    pub about: str,
+    /// The year it is.
+    pub now: i64,
+    pub towns: Vec<Town>,
+    pub powers: Vec<Power>,
+    /// Oldest first.
+    pub events: Vec<Event>,
+    pub omens: Vec<Omen>,
+    /// The tellings that have been used.
+    priv told: Vec<str>,
+}
+
+/// The map a world stands on, as an [[atlas]] recipe.
+pub fn recipe(seed: u64) -> str { atlas.recipe("region", seed) }
+
+/// The seed in the recipe of a region's map, if it is one.
+pub fn seed_of(map: str) -> Option<u64> {
+    let front = atlas.recipe("region", 0)
+    let stem = front[0..front.len() - 1]
+    if !map.starts_with(stem) { return .None }
+    let n = try { std.num.parse_u64(map[stem.len()..map.len()])? } catch { _ => return .None }
+    .Some(n)
+}
+
+/// `text` with `name` for `key`. "The" is only capital where a sentence starts.
+priv fn put(text: str, key: str, name: str) -> str {
+    let low = if name.starts_with("The ") { "the ${name[4..name.len()]}" } else { name.clone() }
+    let parts = std.text.split(text, key)
+    let out = parts[0].clone()
+    for i in 1..parts.len() {
+        out.push(if out.is_empty() || out.ends_with(". ") { name } else { low })
+        out.push(parts[i])
+    }
+    out
+}
+
+priv fn rng_of(seed: u64, a: u64, b: u64) -> std.rand.Rng {
+    std.rand.seeded(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(a.wrapping_mul(0xbf58_476d_1ce4_e5b9)).wrapping_add(b.wrapping_mul(0x94d0_49bb_1331_11eb)))
+}
+
+priv fn big(goods: str) -> str { if goods.is_empty() { "" } else { "${std.text.upper(goods[0..1])}${goods[1..goods.len()]}" } }
+
+/// What a guild of it would be called: "salt" for "salt", and something else for "other people's cargo".
+priv fn trade_word(goods: str) -> str {
+    match goods {
+        "other people's cargo" => "Dock", "its ferry" => "Ferry", "its hot springs" => "Bath", "its market" => "Market", "honey and mead" => "Mead", "dyed cloth" => "Dyers'", "blue flax" => "Linen", "cut stone" => "Masons'", "lamp oil" => "Lamp", _ => big(goods),
+    }
+}
+
+/// A new power, with a name that nobody has yet.
+priv fn World.found(mut w: World, mut rng: std.rand.Rng, kind: str, seat: u64, from: Option<u64>, since: i64) -> u64 {
+    let name = ""
+    for _ in 0..40 {
+        name = match kind {
+            "house" => "House ${folk.surname(mut rng)}",
+            "guild" => "The ${trade_word(w.towns[seat].living.goods)} ${folk.one_of(mut rng, ["Company", "Guild", "Table", "Exchange", "Brotherhood"])}",
+            "faith" => "The ${folk.one_of(mut rng, ["Listening", "Open", "Quiet", "Ninth", "Unlocked", "Smiling", "Lower", "Patient"])} ${folk.one_of(mut rng, ["Door", "Cellar", "Lamp", "Choir", "Hand", "Well", "Hour", "Flock"])}",
+            "band" => "The ${folk.one_of(mut rng, ["Crooked", "Red", "Hungry", "Laughing", "Barefoot", "Gray", "Last", "Unpaid"])} ${folk.one_of(mut rng, ["Riders", "Company", "Crows", "Cousins", "Ribbons", "Dogs", "Sons", "Saints"])}",
+            _ => "The ${folk.one_of(mut rng, ["Free Council", "Nine", "Common Table", "Assembly", "Street Council"])} of ${w.towns[seat].name}",
+        }
+        let used = false
+        for p in w.powers { if p.name == name { used = true } }
+        if !used { break }
+    }
+    let p = Power { name, kind: kind.clone(), seat, head: "", from, since, strength: 4 + rng.below(4).to_i64() }
+    p.head = head_for(mut rng, p)
+    w.powers.push(move p)
+    w.powers.len() - 1
+}
+
+/// Somebody to lead it. The head of a house has its name.
+priv fn head_for(mut rng: std.rand.Rng, p: Power) -> str {
+    let first = folk.first_name(mut rng, folk.one_of(mut rng, folk.STYLES))
+    if p.kind == "house" { "$first ${p.name[6..p.name.len()]}" } else { "$first ${folk.surname(mut rng)}" }
+}
+
+/// Another power than the one that runs `town`, those nearby first. Kinds in `kinds` are wanted most.
+priv fn World.rival(w: World, mut rng: std.rand.Rng, town: u64, kinds: Vec<str>) -> u64 {
+    let best = w.towns[town].ruler
+    let most: u64 = 0
+    for i in 0..w.powers.len() {
+        if i == w.towns[town].ruler { continue }
+        let score = 1 + rng.below(40)
+        if kinds.contains(w.powers[i].kind) { score += 50 }
+        if w.powers[i].seat == town { score += 10 }
+        for k in 0..std.num.min(w.towns[town].near.len(), 2) { if w.powers[i].seat == w.towns[town].near[k] { score += 15 } }
+        if score > most { most = score; best = i }
+    }
+    best
+}
+
+/// Whether the land allows it.
+priv fn can_happen(t: Town, trouble: str) -> bool {
+    match trouble {
+        "flood" => t.site.river || t.site.harbor,
+        "wreck" => t.site.harbor || t.site.river,
+        "mine" => t.site.hills,
+        _ => true,
+    }
+}
+
+/// How likely a trouble is in a town as it is now, when nothing in particular has led to it.
+priv fn odds(t: Town, trouble: str) -> u64 {
+    if !can_happen(t, trouble) { return 0 }
+    let n: i64 = match trouble {
+        "famine" => 2 + (5 - t.grain) * 3,
+        "uprising" => 1 + (5 - t.order) * 2 + (5 - t.grain),
+        "raid" => t.silver + t.grain - t.order,
+        "boom" => 8 - t.silver,
+        "mine" => 2 + t.silver,
+        "debt" => 2 + (4 - t.silver) * 2,
+        "cult" => 3 + (5 - t.order),
+        "trial" => 2 + (5 - t.order),
+        "feud" => 4,
+        "fire" => 2 + t.people / 2,
+        "plague" => 1 + t.people / 2,
+        _ => 4,
+    }
+    std.num.max(n, 1).to_u64()
+}
+
+/// Whether there has been enough of it.
+priv fn World.worn(w: World, trouble: str) -> bool {
+    let n: u64 = 0
+    for e in w.events { if e.trouble == trouble { n += 1 } }
+    n >= 4
+}
+
+/// What it does to the town.
+priv fn World.suffer(mut w: World, town: u64, trouble: str) {
+    let change: (i64, i64, i64, i64) = match trouble {
+        "war" => (-3, 1, -3, -2), "flood" => (-3, 0, -2, -1), "plague" => (-1, -2, -1, -3), "famine" => (-4, -2, -1, -2), "fire" => (-2, -1, -3, -1),
+        "mine" => (0, -2, -3, -1), "raid" => (-3, -1, -3, -1), "crown" => (0, -2, -1, 0), "trial" => (0, -2, 0, -1), "cult" => (0, -1, -1, 0),
+        "uprising" => (-1, -3, -1, 0), "beast" => (-2, -1, 0, -1), "wreck" => (0, 0, 2, 0), "debt" => (0, -1, -4, 0), "feud" => (0, -2, 0, -1),
+        "dig" => (0, 0, 2, 0), "wedding" => (-1, 2, 1, 0), "vanished" => (0, -1, 0, -1), "miracle" => (0, 1, 2, 1), _ => (1, 0, 4, 3),
+    }
+    let t = w.towns[town].clone()
+    t.grain = std.num.clamp(t.grain + change.0, 0, 10)
+    t.order = std.num.clamp(t.order + change.1, 0, 10)
+    t.silver = std.num.clamp(t.silver + change.2, 0, 10)
+    t.people = std.num.clamp(t.people + change.3, 1, 10)
+    w.towns[town] = move t
+}
+
+priv fn World.worded(w: World, text: str, town: u64, ruler: u64, other: u64, who: str, ship: str) -> str {
+    let t = w.towns[town]
+    let out = put(put(text, "{ruler}", w.powers[ruler].name), "{other}", w.powers[other].name)
+    out.replace("{town}", t.name).replace("{who}", who).replace("{ship}", ship).replace("{trade}", trade_word(t.living.goods))
+        .replace("{near}", if t.near.is_empty() { "the next valley" } else { w.towns[t.near[0]].name })
+}
+
+/// Makes it happen: the words, and what changes.
+priv fn World.happen(mut w: World, mut rng: std.rand.Rng, year: i64, trouble: str, town: u64, because: Option<u64>) {
+    let at = w.events.len()
+    let ruler = w.towns[town].ruler
+    let other = match trouble {
+        "cult" => w.found(mut rng, "faith", town, .Some(at), year),
+        "boom" => {
+            let old: Option<u64> = .None
+            for i in 0..w.powers.len() { if w.powers[i].kind == "guild" && w.powers[i].seat == town { old = .Some(i) } }
+            match old { .Some(i) => i, .None => w.found(mut rng, "guild", town, .Some(at), year) }
+        },
+        "raid" => {
+            let old = w.rival(mut rng, town, ["band"])
+            if w.powers[old].kind == "band" { old } else { w.found(mut rng, "band", town, .Some(at), year) }
+        },
+        "debt" => w.rival(mut rng, town, ["guild"]),
+        "crown" | "wedding" => w.rival(mut rng, town, ["house"]),
+        "war" => w.rival(mut rng, town, ["house", "council"]),
+        _ => w.rival(mut rng, town, []),
+    }
+    let lost = match trouble { "war" | "crown" => rng.below(2) == 0 && RULING.contains(w.powers[other].kind), "uprising" => rng.below(5) < 2 && w.powers[ruler].kind != "council", _ => false }
+    if trouble == "uprising" && lost { other = w.found(mut rng, "council", town, .Some(at), year) }
+    let who = folk.full_name(mut rng, folk.one_of(mut rng, folk.STYLES))
+    // In a fight for the seat of a house, whoever wins it is of that house.
+    if trouble == "crown" && !lost { who = head_for(mut rng, w.powers[ruler]) }
+    let ship = "${folk.one_of(mut rng, ["Patient", "Merry", "Gray", "Second", "Good", "Early", "Honest", "Lucky"])} ${folk.one_of(mut rng, ["Widow", "Margit", "Heron", "Promise", "Return", "Thursday", "Daughter", "Bargain"])}"
+    let told = tellings(trouble)
+    let ways = if lost || told.1.is_empty() { told.0.clone() } else { told.1.clone() }
+    // A land tells each story once.
+    let fresh: Vec<(str, str)> = []
+    for x in ways { if !w.told.contains(x.1) { fresh.push(x.clone()) } }
+    if fresh.is_empty() { fresh = move ways }
+    let pick = fresh[rng.below(fresh.len())].clone()
+    w.told.push(pick.1.clone())
+    let text = w.worded(pick.1, town, ruler, other, who, ship)
+    let title = w.worded(pick.0, town, ruler, other, who, ship)
+    for e in w.events { if e.title == title { title = "$title of $year"; break } }
+    w.events.push(Event { year, trouble: trouble.clone(), town, title, text: text.clone(), because, ruler, other, lost, who: if text.contains(who) { who.clone() } else { "" } })
+    if lost {
+        w.towns[town].ruler = other
+        w.powers[ruler].strength -= 2
+        w.powers[other].strength += 2
+        if trouble == "uprising" && text.contains(who) { w.powers[other].head = who.clone() }
+    } else if trouble == "crown" && text.contains(who) { w.powers[ruler].head = who.clone() }
+    if trouble == "cult" && text.contains(who) { w.powers[other].head = who.clone() }
+    w.suffer(town, trouble)
+}
+
+/// Grows world `seed`. `now` is the year it is there, or 0 to let the world choose.
+pub fn grow(seed: u64, now: i64) -> World {
+    let m = atlas.draw("region", seed)
+    let rng = rng_of(seed, 1, 0)
+    let chosen = 400 + rng.below(1100).to_i64()
+    let today = if now > 0 { now } else { chosen }
+    let w = World { seed, name: m.name.clone(), about: m.about.clone(), now: today, towns: [], powers: [], events: [], omens: [], told: [] }
+    let used: Vec<str> = []
+    for i in 0..m.sites.len() {
+        let s = m.sites[i]
+        let ways = livings(s)
+        let living = ways[rng.below(ways.len())].clone()
+        // Two towns on the same trade is fine. Three is dull.
+        for _ in 0..12 { if !used.contains(living.goods) { break }; living = ways[rng.below(ways.len())].clone() }
+        used.push(living.goods.clone())
+        let near: Vec<u64> = []
+        for k in 0..m.sites.len() { if k != i { near.push(k) } }
+        near.sort_by { (a: u64, b: u64) -> Ordering => apart(m.sites[a], s).cmp(apart(m.sites[b], s)) }
+        w.towns.push(Town { name: m.spots[i].name.clone(), site: s, living, ruler: 0, near, grain: 4 + rng.below(4).to_i64(), order: 4 + rng.below(4).to_i64(), silver: 3 + rng.below(4).to_i64(), people: if i == 0 { 7 } else { 2 + rng.below(4).to_i64() } })
+    }
+    if w.towns.is_empty() { return w }
+    let start = today - SPAN
+    // Two or three old houses have it all to begin with.
+    let houses = 2 + rng.below(2)
+    for h in 0..houses {
+        let seat = if h == 0 { 0 } else { rng.below(w.towns.len()) }
+        let age = 20 + rng.below(200).to_i64()
+        let _ = w.found(mut rng, "house", seat, .None, start - age)
+    }
+    for i in 0..w.towns.len() {
+        let best: u64 = 0
+        for h in 0..houses { if apart(w.towns[w.powers[h].seat].site, w.towns[i].site) < apart(w.towns[w.powers[best].seat].site, w.towns[i].site) { best = h } }
+        w.towns[i].ruler = best
+    }
+
+    // What is on its way: the year, the trouble, the town and what led to it.
+    let due: Vec<(i64, str, u64, u64)> = []
+    let year = start + rng.below(4).to_i64()
+    while year <= today {
+        let next: Option<u64> = .None
+        for i in 0..due.len() { if due[i].0 <= year { next = .Some(i); break } }
+        if next is .Some(i) {
+            let d = due[i].clone()
+            let _ = due.remove(i) catch { _ => d.clone() }
+            if can_happen(w.towns[d.2], d.1) && !w.worn(d.1) { w.happen(mut rng, year, d.1, d.2, .Some(d.3)) }
+        } else if rng.below(100) < 16 {
+            let town = rng.below(w.towns.len())
+            let total: u64 = 0
+            for t in folk.TROUBLES { if !w.worn(t) { total += odds(w.towns[town], t) } }
+            let roll = rng.below(std.num.max(total, 1))
+            for t in folk.TROUBLES {
+                if w.worn(t) { continue }
+                let n = odds(w.towns[town], t)
+                if roll < n { w.happen(mut rng, year, t, town, .None); break }
+                roll -= n
+            }
+        }
+        // Whatever was just added may lead to something, here or next door.
+        if w.events.len() > 0 && w.events[w.events.len() - 1].year == year {
+            let at = w.events.len() - 1
+            let e = (w.events[at].trouble.clone(), w.events[at].town)
+            if rng.below(100) < 62 && due.len() < 5 {
+                let ways = follows(e.0)
+                let f = ways[rng.below(ways.len())].clone()
+                let where_ = if rng.below(4) == 0 && !w.towns[e.1].near.is_empty() { w.towns[e.1].near[0] } else { e.1 }
+                due.push((year + (f.1 + rng.below(f.2 - f.1 + 1)).to_i64(), f.0, where_, at))
+            }
+        }
+        // Quiet years mend things.
+        if (year - start) % 7 == 0 {
+            for i in 0..w.towns.len() {
+                let t = w.towns[i].clone()
+                if t.grain < 6 { t.grain += 1 }
+                if t.order < 5 { t.order += 1 }
+                if t.silver < 4 { t.silver += 1 }
+                if t.people < 4 { t.people += 1 }
+                w.towns[i] = move t
+            }
+        }
+        // Heads of things grow old.
+        for i in 0..w.powers.len() {
+            if rng.below(28) == 0 { let h = head_for(mut rng, w.powers[i]); w.powers[i].head = h }
+        }
+        year += 1
+    }
+    for d in due { if can_happen(w.towns[d.2], d.1) && w.omens.len() < 4 { w.foresee(mut rng, d.1, d.2, .Some(d.3)) } }
+    for _ in 0..40 {
+        if w.omens.len() >= 3 { break }
+        let town = rng.below(w.towns.len())
+        let taken = false
+        for o in w.omens { if o.town == town { taken = true } }
+        if taken { continue }
+        // The worst that has happened there lately is what people are waiting for.
+        let last: Option<u64> = .None
+        for i in 0..w.events.len() { if w.events[i].town == town { last = .Some(i) } }
+        if last is .Some(i) {
+            let ways = follows(w.events[i].trouble)
+            let f = ways[rng.below(ways.len())].0.clone()
+            if can_happen(w.towns[town], f) { w.foresee(mut rng, f, town, .Some(i)) }
+        }
+    }
+    w
+}
+
+priv fn World.foresee(mut w: World, mut rng: std.rand.Rng, trouble: str, town: u64, because: Option<u64>) {
+    let other = w.rival(mut rng, town, match trouble { "raid" => ["band"], "debt" => ["guild"], "wedding" | "crown" => ["house"], _ => [] })
+    let text = w.worded(folk.one_of(mut rng, signs(trouble)), town, w.towns[town].ruler, other, "", "")
+    w.omens.push(Omen { trouble: trouble.clone(), town, text, because })
+}
+
+priv fn apart(a: atlas.Site, b: atlas.Site) -> i64 { (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) }
+
+/// One line on how a town is doing.
+pub fn World.mood(w: World, town: u64) -> str {
+    let t = w.towns[town]
+    let rng = rng_of(w.seed, 9, town)
+    let size = if t.people >= 8 { "A crowded city" } else if t.people >= 5 { "A busy town" } else if t.people >= 3 { "A small town" } else { "A village that used to be bigger" }
+    let food = if t.grain <= 1 { "where people are hungry" } else if t.silver >= 7 { "where there is money about" } else if t.silver <= 1 { "where nobody has been paid lately" } else if t.grain <= 3 { "where bread is dear" } else if t.grain >= 7 { "with full barns" } else { folk.one_of(mut rng, ["that gets by", "with opinions about its neighbors", "that closes early", "that has seen worse", "with one good inn and one bad one", "where everyone is related"]) }
+    let law = if t.order <= 1 { "Nobody is really in charge" } else if t.order <= 3 { "The law stops at the first corner" } else if t.order >= 7 { "The law sees everything" } else { folk.one_of(mut rng, ["The law is mostly left alone", "The guards know everyone by name", "Quarrels are settled at the well", "The judge comes twice a year", "There are more rules than people who know them"]) }
+    let past = w.past_of(town)
+    if !past.is_empty() && w.now - w.events[past[0]].year <= 12 { return "$size $food. $law, and people still talk about ${put("x {title}", "{title}", w.events[past[0]].title)[2..]}." }
+    "$size $food. $law, and strangers are news."
+}
+
+/// Everything that has happened in a town, newest first, as positions in [[World.events]].
+pub fn World.past_of(w: World, town: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in 0..w.events.len() { let i = w.events.len() - 1 - k; if w.events[i].town == town { out.push(i) } }
+    out
+}
+
+/// How one power stands with another, the event that made it so, and a line on it.
+pub struct Stance { pub to: u64, pub how: str, pub event: u64 }
+
+/// What `power` thinks of the others, by the last thing that happened between them.
+pub fn World.stances(w: World, power: u64) -> Vec<Stance> {
+    let out: Vec<Stance> = []
+    for k in 0..w.events.len() {
+        let i = w.events.len() - 1 - k
+        let e = w.events[i]
+        if e.ruler == e.other || (e.ruler != power && e.other != power) { continue }
+        if !BETWEEN.contains(e.trouble) { continue }
+        let to = if e.ruler == power { e.other } else { e.ruler }
+        let known = false
+        for s in out { if s.to == to { known = true } }
+        if known { continue }
+        // Whoever was in charge was on the receiving end, unless they won.
+        let hurt = e.ruler == power
+        let how = match e.trouble {
+            "war" => if hurt == e.lost { "hates" } else { "distrusts" },
+            "crown" => if !e.lost { continue } else if hurt { "hates" } else { "fears" },
+            "raid" => if hurt { "hates" } else { "wants something from" },
+            "debt" => if hurt { "owes" } else { "wants something from" },
+            "wedding" => "is family of",
+            "uprising" => if !e.lost { continue } else if hurt { "hates" } else { "fears" },
+            _ => if e.text.contains(w.powers[e.other].name) || e.text.contains(w.powers[e.other].name.replace("The ", "the ")) { if hurt { "distrusts" } else { "wants something from" } } else { continue },
+        }
+        out.push(Stance { to, how, event: i })
+    }
+    out
+}
+
+/// What a power is after, and why, from its own past.
+pub fn World.aim(w: World, power: u64) -> str {
+    let p = w.powers[power]
+    let rng = rng_of(w.seed, 7, power)
+    let holds: Vec<u64> = []
+    for i in 0..w.towns.len() { if w.towns[i].ruler == power { holds.push(i) } }
+    // A lost town comes before everything else.
+    for k in 0..w.events.len() {
+        let e = w.events[w.events.len() - 1 - k]
+        if e.lost && e.ruler == power && !holds.contains(e.town) {
+            return put(folk.one_of(mut rng, ["To take back ${w.towns[e.town].name}, lost in {title}.", "To see ${w.towns[e.town].name} ruined, if it can't be theirs again.", "To prove that {title} was a crime, and be handed ${w.towns[e.town].name} by the law."]), "{title}", e.title)
+        }
+    }
+    let home = w.towns[p.seat].name
+    let goods = w.towns[p.seat].living.goods.replace("its ", "the ")
+    let first = if p.from is .Some(i) { w.events[i].title.clone() } else { "" }
+    let choices: Vec<str> = match p.kind {
+        "house" => ["To marry into every seat in the land, one cousin at a time.", "To hold $home until somebody in the family turns out to be good at it.", "To be forgiven for how they got $home, without mentioning it.", "To find an heir before anyone notices that there isn't one.", "To own the roads, and let others have the towns."],
+        "guild" => ["To be the only ones who sell $goods, and then to double the price.", "To buy a law, and after that a judge.", "To hide how little is left.", "To get the town to owe them so much that it can't say no.", "To find out who has been selling $goods behind their back."],
+        "faith" => ["To open the last door, whatever is behind it.", "To be in every town by the next new year.", "To find whoever can still remember how it really began.", "To keep a promise that was made on behalf of everyone in $home.", "To be left alone long enough to finish."],
+        "band" => ["To be paid what they were promised, years ago, with interest.", "One last winter, and then land of their own.", "To free somebody from a cell in $home.", "To be hired by somebody respectable.", "To find the one who sold them out."],
+        _ => ["To last another year without a lord.", "To see every town do what $home did.", "To agree on anything at all.", "To find the paper that says $home was never theirs to take, and burn it.", "To pay off the soldiers before the soldiers ask again."],
+    }
+    let pick = folk.one_of(mut rng, choices)
+    if !first.is_empty() && rng.below(3) == 0 { return put("To keep what they won in {title}, now that the ones who remember it are dying.", "{title}", first) }
+    pick
+}

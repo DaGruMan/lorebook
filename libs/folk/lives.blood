@@ -16,6 +16,10 @@ pub struct Life {
     pub secret: str,
     /// What they do when somebody leans on them.
     pub pressed: str,
+    /// For one made from parts, who else is in it: "f" for a friend who lives, "F" for one who didn't, "k" and "K" for family.
+    pub with: str = "",
+    /// For one made from parts: it happened to them as a child.
+    pub child: bool = false,
 }
 
 /// How many lives were written whole. They turn up now and then, like a shooting star.
@@ -325,6 +329,14 @@ pub fn ages_of(role: str) -> (u64, u64) {
 /// What somebody looks like: what anyone sees first, and then what stays with them.
 pub fn face(mut rng: std.rand.Rng, age: u64) -> str {
     let kin = one_of(mut rng, KINDS_OF_FOLK)
+    face_of(mut rng, kin, AGES[std.num.min(age, AGES.len() - 1)])
+}
+
+/// One of the peoples, the common ones more often.
+pub fn kind_of_folk(mut rng: std.rand.Rng) -> str { one_of(mut rng, KINDS_OF_FOLK) }
+
+/// The same as [[face]] for somebody of a known people, with words for their age.
+pub fn face_of(mut rng: std.rand.Rng, kin: str, age: str) -> str {
     let hair = match kin {
         "elf" => one_of(mut rng, ["Hair like pale straw, in one long braid", "Ears pierced all the way up, and every ring different"]),
         "dwarf" => one_of(mut rng, ["A beard tucked into the belt", "A beard cut off short, which in a dwarf means something"]),
@@ -336,7 +348,7 @@ pub fn face(mut rng: std.rand.Rng, age: u64) -> str {
         "goliath" => one_of(mut rng, ["Gray skin with markings they have tried to scrub off", "Ducks under doorways that are tall enough"]),
         _ => one_of(mut rng, HAIR),
     }
-    "${one_of(mut rng, BUILDS)} $kin, ${AGES[std.num.min(age, AGES.len() - 1)]}. $hair. ${one_of(mut rng, CLOTHES)}. ${one_of(mut rng, FEATURES)}."
+    "${one_of(mut rng, BUILDS)} $kin, $age. $hair. ${one_of(mut rng, CLOTHES)}. ${one_of(mut rng, FEATURES)}."
 }
 
 pub fn temper(mut rng: std.rand.Rng) -> str { "${one_of(mut rng, VIRTUES)}, but ${one_of(mut rng, FAULTS)}." }
@@ -395,7 +407,7 @@ priv const BUILDS: Vec<str> = [
     "Very tall",
     "Small and upright",
     "Rake-thin",
-    "Heavy, and light on their feet",
+    "Heavy but light-footed",
     "Lanky",
     "Solid",
 ]

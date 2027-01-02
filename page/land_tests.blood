@@ -1,0 +1,85 @@
+namespace page
+
+fn land_page() -> web.TestApp<State, Msg> fails { std.NotFound } {
+    let t = moving_page()?
+    t.send(.Go(.Tools(.Forge)))
+    t.send(.Make(.World))
+    t.send(.LandNumber("42"))
+    t.send(.GoLand)
+    t
+}
+
+/// What the page sent off, with the ids the server would give.
+fn with_ids(mut t: web.TestApp<State, Msg>) -> Vec<book.Entry> fails { std.NotFound } {
+    let sent: Option<(web.RequestId, str)> = .None
+    for f in t.pending_fetches() { if f.1.url == "/api/bring-in" { sent = .Some((f.0, text_of(f.1))) } }
+    let .Some(x) = sent else { return [] }
+    let all = std.json.decode<Vec<book.Entry>>(x.1) catch { _ => return [] }
+    let shelf = t.state().shelf.clone()
+    shelf.next_id = 1000 + shelf.entries.len()
+    let made = shelf.add_all(all) catch { _ => return [] }
+    t.reply_json(x.0, 200, made)
+    made
+}
+
+test "a land can be looked around in, and nothing of it is kept by itself" {
+    let t = land_page()?
+    let name = world.grow(42, 0).name
+    assert t.render_html().contains(name) && t.pending_fetches().is_empty() && t.state().shelf.entries.len() == 4
+    t.send(.LookAt(.Some(1), .None))
+    let first = world.grow(42, 0).person(1, 5)
+    assert t.render_html().contains(first.name)
+    t.send(.LookAt(.Some(1), .Some(5)))
+    assert t.render_html().contains("How they talk") && t.state().address.ends_with("-1-5")
+    t.send(.MeetLocal(1))
+    assert t.render_html().contains("How they talk") && t.state().shelf.entries.len() == 4
+    t.send(.LandNumber("x"))
+    t.send(.GoLand)
+    assert t.state().forge_note.bad
+}
+
+test "one person is kept, then another they know, and then they are tied" {
+    let t = land_page()?
+    let w = world.grow(42, 0)
+    let p = w.person(0, 6)
+    assert !p.bonds.is_empty()
+    let k = p.bonds[0].to
+    t.send(.LookAt(.Some(0), .Some(6)))
+    t.send(.KeepBit(.Person(0, 6)))
+    t.send(.KeepBit(.Person(0, 6)))
+    assert with_ids(mut t)?.len() == 1
+    t.send(.KeepBit(.Person(0, 6)))
+    assert with_ids(mut t)?.is_empty()
+    t.send(.KeepBit(.Person(0, k)))
+    assert with_ids(mut t)?.len() == 1
+    let s = t.state()
+    let n = s.shelf.entries.len()
+    assert n == 6 && s.shelf.entries[4].name == p.name && s.shelf.entries[5].name == w.person(0, k).name
+    assert s.shelf.entries[4].ties[0].to == s.shelf.entries[5].id && s.shelf.entries[5].ties[0].to == s.shelf.entries[4].id
+}
+
+test "a whole land is kept once, and its page leads back into it" {
+    let t = land_page()?
+    t.send(.KeepLand)
+    let made = with_ids(mut t)?
+    assert made.len() == book.whole_land(world.grow(42, 0)).len() && made[0].map == "region1:42"
+    t.send(.KeepLand)
+    assert with_ids(mut t)?.is_empty()
+    assert t.render_html().contains("This land is in your notes")
+    let tied: u64 = 0
+    for e in t.state().shelf.entries { if !e.ties.is_empty() { tied += 1 } }
+    assert tied >= 2
+    t.send(.GrowLand)
+    t.send(.Open(made[0].id.clone()))
+    assert t.render_html().contains("Look closer")
+    t.send(.LookCloser)
+    assert t.state().land is .Some(l) && l.w.seed == 42
+    assert t.state().address.contains("at=land-42-")
+}
+
+test "a refusal leaves the land as it was" {
+    let t = land_page()?
+    t.send(.KeepBit(.Town(0)))
+    for f in t.pending_fetches() { if f.1.url == "/api/bring-in" { t.reply_json(f.0, 400, book.Problem { message: "No room." }) } }
+    assert t.state().forge_note.bad && t.state().landing is .None && t.state().shelf.entries.len() == 4
+}

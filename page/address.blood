@@ -31,7 +31,7 @@ pub fn State.whereabouts(s: State) -> Address {
         .Overview => if s.panel == Panel.Prep { "prep" } else if s.panel == Panel.Wrap { "wrap" } else if s.panel == Panel.Moves { "meanwhile" } else if s.panel == Panel.Web { "web" } else { "overview" },
         .Timeline => if s.calendar { "calendar" } else { "timeline" },
         .Ask => "ask",
-        .Generate => "generate",
+        .Generate => if s.making == Making.World && s.land is .Some(l) { l.address() } else { "generate" },
         .Notes => if s.panel == Panel.Show { "show-${s.current}" } else if s.panel == Panel.Write && !s.current.is_empty() { s.current.clone() } else { "notes" },
     }
     Address { text: "${s.root()}?c=${s.here}&at=$at" }

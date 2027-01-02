@@ -1,0 +1,23 @@
+namespace book
+
+test "every page of a land can be added, and belongs to its year" {
+    for seed in 0..4 {
+        let w = world.grow(seed, 1200)
+        let s = Shelf { campaigns: [Title { id: "c1", name: "Test" }] }
+        let all: Vec<Entry> = []
+        for b in whole_land(w) { all.push(Entry { campaign: "c1", ..bit_entry(w, b) }) }
+        let made = s.add_all(all) catch { _ => [] }
+        assert made.len() == all.len() && made.len() > 20
+        let c = s.campaign("c1")
+        assert c.missing(w, whole_land(w)).is_empty()
+        for t in c.ties_for(w, whole_land(w)) { assert BONDS.contains(t.1.how) && t.1.to != c.entries[t.0].id }
+        // The same world again from the page alone, with the calendar elsewhere.
+        let .Some(again) = c.land_of(c.entries[0]) else { assert false; return }
+        assert again.now == 1200 && again.events.len() == w.events.len()
+        for i in 0..w.events.len() { assert again.events[i].title == w.events[i].title }
+        // History comes first, oldest at the top.
+        let line = c.timeline()
+        assert line[0].session == 0 && line[0].moments.len() == w.events.len()
+        for i in 1..line[0].moments.len() { assert year_of(c.entries[line[0].moments[i - 1]].date) <= year_of(c.entries[line[0].moments[i]].date) }
+    }
+}
