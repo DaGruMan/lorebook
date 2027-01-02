@@ -440,6 +440,7 @@ priv fn draw_editor(s: State, e: book.Entry, mut v: web.View<Msg>) {
             ) { move t => .Edit(.Body, t) }
         }
         if after { draw_details(e, mut v) }
+        if e.kind == "secret" { draw_clues(s, e, mut v) }
     }
 }
 

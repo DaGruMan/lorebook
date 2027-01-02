@@ -22,7 +22,9 @@ by reading the text, and rolls encounters, items and plots out of them. Initiati
 - **The timeline** puts history, sessions, events and the characters' notes in order, and each opens its page. Give the
   world its own months, weeks, holidays and moons, and it can be read as a calendar too.
 - **Overview** is where a campaign opens: the latest session, its characters and what is still open. From there,
-  **Prepare session** puts on one page what happened last, what is still moving and who is likely to come up. While you
+  **Prepare session** puts on one page what happened last, what is still moving and who is likely to come up. It also lists the clues the
+  players have found and may have forgotten, and writes a "Previously on" recap for them that keeps back what sounds like a
+  secret. A secret's page is where clues are ticked off. While you
   play, one line there adds to the latest session.
 - **Wrap up a session** reads the rough notes you type after a game and suggests what to update: new people and places,
   who died or turned up, quests and secrets, and who has what now. Each suggestion shows the line it came from. You check

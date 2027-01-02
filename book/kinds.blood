@@ -82,10 +82,10 @@ pub fn is_picture(name: str) -> bool {
     ["png", "jpg", "gif", "webp"].to_vec().contains(halves[1])
 }
 
-/// Everything written in an entry, for searching and for finding names. A stat block isn't notes: its words would match anything.
+/// Everything written in an entry, for searching and for finding names. A stat block isn't notes: its words would match anything. The found clues are in [[Campaign.facts]].
 pub fn Entry.words(e: Entry) -> str {
     let out = "${e.summary}\n${e.body}"
-    for d in e.details { if d.key != "stats" { out.push("\n${d.text}") } }
+    for d in e.details { if d.key != "stats" && d.key != FOUND { out.push("\n${d.text}") } }
     for t in e.ties { if !t.note.is_empty() { out.push("\n${t.note}") } }
     out
 }
@@ -166,6 +166,10 @@ pub fn Campaign.facts(c: Campaign, e: Entry) -> Vec<str> {
         if to.is_empty() { continue }
         let note = t.note.trim()
         out.push("${e.name} ${t.how} $to${if note.is_empty() { "." } else { ": $note${if note.ends_with(".") { "" } else { "." }}" }}")
+    }
+    for x in e.clues() {
+        let .Some(n) = x.found else { continue }
+        out.push("${if n > 0 { "In session $n the party" } else { "The party" }} found out: ${x.text}${if x.text.ends_with(".") { "" } else { "." }}")
     }
     if e.kind == "faction" && !e.status.is_empty() { out.push("How ${e.name} feel about the party: ${e.status}.") }
     if e.kind == "clock" {

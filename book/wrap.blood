@@ -14,7 +14,7 @@ pub struct Hint {
     /// What that is called, or what the new one will be called.
     pub name: str,
     pub kind: str,
-    /// The new status, or who gets the item: an entry's id, or "#2" for the new one that hint 2 adds.
+    /// For a step, the clock's step or the secret's clue. Else the new status, or who gets the item: an entry's id, or "#2" for the new one that hint 2 adds.
     pub to: str = "",
     /// For a new quest: who gave it, written the same way.
     pub who: str = "",
@@ -30,6 +30,7 @@ priv const TITLES: str = " brother sister captain lady lord old young king queen
 priv const HEDGES: str = " no not never didn don doesn wasn isn couldn can won wouldn hasn haven nobody almost nearly tried try trying tries want wants wanted would will shall should if might may could must plan plans planned hope hopes hoped unless until before pretended thought threatened threatens to failed refused wondered whether whoever "
 priv const KILLS: str = " killed slew slain murdered executed assassinated beheaded kill "
 priv const LEARNS: str = " learned learnt discovered realized realised revealed confessed admitted proved proven explained figured worked know knows uncovered deduced "
+priv const SEES: str = " saw seen found noticed spotted read heard recognized recognised told showed shown overheard "
 priv const ENDS: str = " finished completed complete done solved fulfilled accomplished resolved settled answered ended paid "
 priv const GIVES: str = " gave give gives given handed hands returned sold traded lent passed delivered entrusted offered "
 priv const TAKES: str = " took takes taken stole steals grabbed has have got gets kept keeps carries carried wears picked found pocketed bought received won claimed holds pockets "
@@ -475,7 +476,18 @@ priv fn read_ends(c: Campaign, l: Line, mut out: Vec<Hint>) {
                 else if l.does(e.name) || (l.about(i, e.name) && l.any(ENDS) is .Some(_)) { fate(c, l, x, "done", mut out) }
             },
             "thread" => if e.status != "resolved" && l.about(i, e.name) && (l.any(ENDS) is .Some(_) || (e.name.trim().ends_with("?") && l.any(LEARNS) is .Some(_))) { fate(c, l, x, "resolved", mut out) },
-            "secret" => if e.status != "revealed" && (l.about(i, e.name) || l.about(i, e.summary)) && (l.any(LEARNS) is .Some(_) || l.found_out() || l.any(" told ") is .Some(_)) { fate(c, l, x, "revealed", mut out) },
+            "secret" => {
+                if e.status == "revealed" { continue }
+                if l.any(LEARNS) is .Some(_) || l.any(SEES) is .Some(_) {
+                    for x in e.clues() {
+                        if x.found is .Some(_) || !l.about(c.entries.len() + MOST_HINTS, x.text) || out.len() >= MOST_HINTS { continue }
+                        let told = false
+                        for o in out { if o.act == Act.Tick && o.id == e.id && o.to == x.text { told = true } }
+                        if !told { out.push(Hint { act: .Tick, id: e.id.clone(), name: e.name.clone(), kind: "secret", to: x.text.clone(), why: l.text.clone() }) }
+                    }
+                }
+                if (l.about(i, e.name) || l.about(i, e.summary)) && (l.any(LEARNS) is .Some(_) || l.found_out() || l.any(" told ") is .Some(_)) { fate(c, l, x, "revealed", mut out) }
+            },
             "encounter" => if e.status == "planned" && l.named(i) { fate(c, l, x, "played", mut out) },
             "handout" => if e.status != "shown" && l.named(i) && l.any(" read gave showed shown found handed saw got ") is .Some(_) { fate(c, l, x, "shown", mut out) },
             "clock" => {
@@ -521,7 +533,7 @@ pub fn Entry.take_hint(mut e: Entry, h: Hint, to: str, session: u64) {
     match h.act {
         .Status => if statuses(e.kind).contains(h.to) { e.status = h.to.clone() },
         .Hand => if !to.is_empty() { e.hand_to(to.clone()) },
-        .Tick => if e.next_step() == h.to { e.tick(session) },
+        .Tick => if e.kind == "secret" { e.find_clue(h.to, .Some(session)) } else if e.next_step() == h.to { e.tick(session) },
         .Add => (),
     }
 }

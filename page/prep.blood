@@ -11,6 +11,7 @@ pub fn draw_prep(s: State, mut v: web.View<Msg>) {
             v.button("copy-prep", "Copy as text", .CopyPrep, class: "btn")
         }
         draw_note("prep-note", s.prep_note, mut v)
+        draw_recap(s, mut v)
         v.section(key: "last", label: "Last time") { v =>
             v.h3 { v => v.text("Last time") }
             if p.last is .Some(i) {
@@ -25,6 +26,20 @@ pub fn draw_prep(s: State, mut v: web.View<Msg>) {
                 v.p(class: "note") { v => v.text(if c.latest_session() == 0 { "No session written up yet. This page gets better with each one." } else { "Session ${c.latest_session()} isn't written up yet." }) }
             }
             for i in p.since { draw_line(c.entries[i], "", mut v) }
+        }
+        let known = c.known_clues()
+        if !known.is_empty() {
+            v.section(key: "known", label: "What they know, and may have forgotten") { v =>
+                v.h3 { v => v.text("What they know, and may have forgotten") }
+                for i in 0..known.len() {
+                    let x = known[i]
+                    let key = "known-$i"
+                    v.button_with(key, .Open(c.entries[x.at].id.clone()), class: "ref") { v =>
+                        v.text(x.text)
+                        v.small { v => v.text("${if x.session > 0 { "Session ${x.session}, a" } else { "A" }} clue to “${c.entries[x.at].name}”") }
+                    }
+                }
+            }
         }
         draw_lines(c, "Open quests", p.quests, mut v)
         draw_lines(c, "Ticking clocks", p.clocks, mut v)
@@ -42,6 +57,37 @@ pub fn draw_prep(s: State, mut v: web.View<Msg>) {
                             v.el("b") { v => v.text("${c.almanac.write(x.0)} ") }
                             v.text(x.1)
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A recap to read out or send. It starts as Lorebook's draft, and is the game master's from then on.
+priv fn draw_recap(s: State, mut v: web.View<Msg>) {
+    let open = s.recap_of == s.here && !s.here.is_empty()
+    v.section(key: "recap", label: "Previously on") { v =>
+        v.h3 { v => v.text("Previously on…") }
+        if !open {
+            v.p(class: "note") { v => v.text("A short recap to read out or send to your players: what happened last, the clues they have and what they set out to do.") }
+            v.button("recap", "Write a recap", .Recap, class: "btn")
+            return
+        }
+        v.field("recap-text", "Your recap", s.recap.text, kind: .Area, class: "detail", attrs: [("rows", "12"), ("spellcheck", "true")]) { move t => .RecapText(t) }
+        v.p(class: "note") { v => v.text("Read it over before you share it. Lorebook leaves out what sounds like a secret, but it only goes by the words. Changes here aren't saved in the notebook.") }
+        v.div(class: "row") { v =>
+            v.button("copy-recap", "Copy the recap", .CopyRecap, class: "btn gold")
+            v.button("recap-again", "Write it again", .Recap, class: "btn quiet")
+        }
+        if !s.recap.left.is_empty() {
+            v.p { v => v.text("Left out, because it's close to a secret:") }
+            v.ul(class: "found") { v =>
+                for i in 0..s.recap.left.len() {
+                    let key = "left-$i"
+                    v.li(key: key) { v =>
+                        v.p { v => v.text(s.recap.left[i]) }
+                        v.button("keep", "Put it in", .RecapKeep(i), class: "link")
                     }
                 }
             }

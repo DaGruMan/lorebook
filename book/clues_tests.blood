@@ -1,0 +1,82 @@
+namespace book
+
+fn secret() -> Entry {
+    Entry { id: "e1", kind: "secret", name: "Mara's brother is the twelfth", status: "hidden", summary: "Joss Vell rowed the twelfth boat home.", details: [Detail { key: "known", text: "Mara lost somebody." }, Detail { key: "clues", text: "The wet letter is in his handwriting. Osk has seen him at the skerry.\nThe cellar is bolted from inside" }] }
+}
+
+fn story() -> Campaign {
+    Campaign { name: "The Drowned Bell", entries: [
+        secret(),
+        Entry { id: "e2", kind: "session", name: "Session 1", session: 1, body: "They came to the harbor." },
+        Entry { id: "e3", kind: "session", name: "Session 2", session: 2, summary: "A fire and a lie.", body: "A wet letter was waiting. In truth Joss Vell rowed the twelfth boat." },
+        Entry { id: "e4", kind: "npc", name: "Mara Vell" },
+        Entry { id: "e5", kind: "quest", name: "Bring back the Captain", status: "open", who: "e4" },
+        Entry { id: "e6", kind: "quest", name: "Burn the ledger", status: "done" },
+    ] }
+}
+
+test "a clue is found in a session, and can be taken back" {
+    let e = secret()
+    assert e.clues().len() == 3
+    e.find_clue("Osk has seen him at the skerry.", .Some(2))
+    assert e.status == "hinted at"
+    assert e.clues()[1].found == .Some(2) && e.clues()[0].found is .None
+    e.find_clue("No such clue", .Some(2))
+    assert e.clues().len() == 3
+    e.find_clue("Osk has seen him at the skerry.", .None)
+    assert e.clues()[1].found is .None && e.detail("found").is_empty()
+}
+
+test "putting a found clue in other words keeps it found, and so does dropping it" {
+    let e = secret()
+    e.find_clue("Osk has seen him at the skerry.", .Some(2))
+    e.write_clues("The wet letter is in his handwriting. Osk saw him at the skerry.\nThe cellar is bolted from inside")
+    assert e.clues()[1] == Clue { text: "Osk saw him at the skerry.", found: .Some(2) }
+    e.write_clues("The cellar is bolted from inside")
+    assert e.clues() == [Clue { text: "The cellar is bolted from inside" }, Clue { text: "Osk saw him at the skerry.", found: .Some(2) }]
+}
+
+test "odd clues do no harm" {
+    for t in ["", " ", "\n\n", "x", "7", "倀倀. İ", "a\na\na"] {
+        let e = secret()
+        e.write_clues(t.clone())
+        for c in e.clues() { e.find_clue(c.text, .Some(0)) }
+        e.write_clues("")
+        let _ = e.clues()
+    }
+}
+
+test "the recap tells what the players know, and keeps the secret" {
+    let c = story()
+    c.entries[0].find_clue("The cellar is bolted from inside", .Some(1))
+    let r = c.recap()
+    assert r.text == "Previously on The Drowned Bell\n\nA fire and a lie. A wet letter was waiting.\n\nWhat you know so far\n- Mara lost somebody.\n- The cellar is bolted from inside (session 1)\n\nWhat you set out to do\n- Bring back the Captain, for Mara Vell\n"
+    assert r.left == ["In truth Joss Vell rowed the twelfth boat."]
+    // Once it's out, it can be told.
+    c.entries[0].status = "revealed"
+    assert c.recap().left.is_empty()
+    assert Campaign {}.recap().text == "Previously on our campaign\n"
+}
+
+test "getting ready shows what was found, and what is still to find" {
+    let c = story()
+    c.entries[0].find_clue("The cellar is bolted from inside", .Some(1))
+    assert c.known_clues() == [Known { at: 0, text: "The cellar is bolted from inside", session: 1 }]
+    assert c.entries[0].gist() == "Still to find: The wet letter is in his handwriting. Osk has seen him at the skerry."
+    assert c.prep_text().contains("What they know, and may have forgotten\n- The cellar is bolted from inside (session 1)")
+    assert c.facts(c.entries[0]) == ["In session 1 the party found out: The cellar is bolted from inside."]
+    assert !c.entries[0].words().contains("1 The cellar")
+    c.entries[0].trashed = true
+    assert c.known_clues().is_empty()
+}
+
+test "rough notes find clues" {
+    let c = story()
+    let hints = c.wrap_up("They saw that the cellar door was bolted from inside.")
+    assert hints.len() == 1 && hints[0].act == Act.Tick && hints[0].to == "The cellar is bolted from inside"
+    c.entries[0].take_hint(hints[0], "", 3)
+    assert c.known_clues()[0].session == 3
+    // It isn't found twice, and what they didn't see isn't found.
+    assert c.wrap_up("They saw that the cellar door was bolted from inside.").is_empty()
+    assert story().wrap_up("They never saw that the cellar was bolted from inside.").is_empty()
+}

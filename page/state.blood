@@ -168,6 +168,9 @@ pub struct State {
     pub dates_note: str
     pub tie: NewTie
     pub prep_note: Note
+    /// The recap being put right for the players of campaign `recap_of`.
+    pub recap: book.Recap
+    pub recap_of: str
 
     /// The line being added to the latest session, and what came of the last one.
     pub jot: str
@@ -251,7 +254,7 @@ pub fn blank(move _p: ()) -> State {
         demo: false, stand_in: book.Shelf {}, phase: .Loading, trouble: "", shelf: book.Shelf {}, here: "", home: true, address: "", titled: "", arrived: "", before: "", campaign: book.Campaign {}, links: [], strangers: [], claude: false,
         current: "", panel: .Overview, side: .Ask, search: "", folded: [], timeline: false, calendar: false, day: almanac.Day {}, portion: "",
         saves: drafts.Queue.new(), saved: Note {}, sent: .None, resent: false, unsure: [], copied: false, rescued: [], restoring: false, again: .No, tries: 0, title_sent: .None, title_queue: [], title_unsure: [], turn: 0, waiting: [], doubts: [], picture_for: "",
-        new_kind: "npc", new_name: "", new_owner: "", new_place: "", new_session: 0, new_date: "", new_note: "", about: book.Title {}, about_note: "", files_note: "", dates: CalendarText {}, dates_note: "", tie: NewTie {}, prep_note: Note {},
+        new_kind: "npc", new_name: "", new_owner: "", new_place: "", new_session: 0, new_date: "", new_note: "", about: book.Title {}, about_note: "", files_note: "", dates: CalendarText {}, dates_note: "", tie: NewTie {}, prep_note: Note {}, recap: book.Recap { text: "", left: [] }, recap_of: "",
         jot: "", jot_note: Note {}, bring: "", drafts: [], left_out: [], bring_note: "", wraps: [], hints: [], wrap_read: false, wrap_note: Note {}, wrapping: .None, table: "", drawn: .None,
         sheet_found: .None, sheet_for: "", sheet_note: "", sheet_open: false, amount: "", sheet_before: .None,
         rules: .None, rules_asked: false, rules_note: "", hunt: book.Hunt {}, beasts_shown: FEW, beast_open: "", levels: .None, hard: .Moderate, foes: [], hoard: true, owner: 1, loot: .None,
@@ -281,6 +284,7 @@ pub enum Msg {
     FileRead(Result<Vec<web.FileData>, web.FileError>)
     PictureRead(Result<Vec<web.FileData>, web.FileError>)
     PrepCopied(bool)
+    RecapCopied(bool)
     Second
     TryAgain
     Poll
@@ -300,6 +304,13 @@ pub enum Msg {
     PickDay(u64)
     Region(str)
     CopyPrep
+    /// A clue of the open secret, and the session it was found in.
+    FindClue(str, Option<u64>)
+    Recap
+    RecapText(str)
+    /// Puts back a sentence that was kept out of the recap.
+    RecapKeep(u64)
+    CopyRecap
     Close(Box)
     // Writing
     Edit(Field, str)
