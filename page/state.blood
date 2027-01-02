@@ -41,6 +41,9 @@ pub struct Finding { pub question: str, pub reply: book.Reply }
 pub struct Answered { pub id: u64, pub title: str, pub text: str, pub kept: bool, pub campaign: str = "", pub stray: Option<book.Entry> = .None }
 
 /// Why a request was sent, so that its reply finds its way.
+@derive(Copy, Eq)
+pub enum Again { No, Load }
+
 /// Unsaved text, as the browser keeps it. What is `set_aside` didn't fit the newer notes, and is only ever shown.
 @derive(std.Json, Eq)
 pub struct Kept { pub entry: book.Entry, pub set_aside: bool = false }
@@ -123,6 +126,9 @@ pub struct State {
     pub rescued: Vec<Kept>
     /// A copy is being put back in the place of all notes, so nothing of these may be saved over it.
     pub restoring: bool
+    /// Something to ask for again in a while, and how often that has happened.
+    pub again: Again
+    pub tries: u64
     /// The change to a campaign's title that is on its way, those after it, and those whose answer never came.
     pub title_sent: Option<TitleSave>
     pub title_queue: Vec<TitleSave>
@@ -227,7 +233,7 @@ pub fn blank(move _p: ()) -> State {
     State {
         demo: false, stand_in: book.Shelf {}, phase: .Loading, trouble: "", shelf: book.Shelf {}, here: "", home: true, address: "", titled: "", arrived: "", before: "", campaign: book.Campaign {}, links: [], strangers: [], claude: false,
         current: "", panel: .Overview, side: .Ask, search: "", folded: [], timeline: false, calendar: false, day: almanac.Day {}, portion: "",
-        saves: drafts.Queue.new(), saved: Note {}, sent: .None, resent: false, unsure: [], copied: false, rescued: [], restoring: false, title_sent: .None, title_queue: [], title_unsure: [], turn: 0, waiting: [], doubts: [], picture_for: "",
+        saves: drafts.Queue.new(), saved: Note {}, sent: .None, resent: false, unsure: [], copied: false, rescued: [], restoring: false, again: .No, tries: 0, title_sent: .None, title_queue: [], title_unsure: [], turn: 0, waiting: [], doubts: [], picture_for: "",
         new_kind: "npc", new_name: "", new_owner: "", new_place: "", new_session: 0, new_date: "", new_note: "", about: book.Title {}, about_note: "", files_note: "", dates: CalendarText {}, dates_note: "", tie: NewTie {}, prep_note: Note {},
         jot: "", jot_note: Note {}, bring: "", drafts: [], left_out: [], bring_note: "", table: "", drawn: .None,
         sheet_found: .None, sheet_for: "", sheet_note: "", sheet_open: false, amount: "", sheet_before: .None,
@@ -259,6 +265,7 @@ pub enum Msg {
     PictureRead(Result<Vec<web.FileData>, web.FileError>)
     PrepCopied(bool)
     Second
+    TryAgain
     Poll
     // Getting around
     Go(Panel)

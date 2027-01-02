@@ -340,3 +340,58 @@ test "a copy that may have been put back isn't saved over" {
     assert t.pending_fetches().is_empty() && t.state().shelf.entries[1].body.is_empty()
     assert t.state().answers[0].text == "typed over old notes"
 }
+
+test "putting a campaign away twice puts it away" {
+    let t = opened(sample())?
+    t.send(.PutAway("c1"))
+    t.send(.PutAway("c1"))
+    let first = only(t)
+    t.reply_error(first.0, .Offline)
+    t.send(.PutAway("c1"))
+    let again = only(t)
+    assert title_of(again.1).away && body_of(again.1) == body_of(first.1)
+    t.reply_json(again.0, 200, titled(again.1))
+    assert t.pending_fetches().is_empty() && t.state().shelf.campaigns[0].away
+}
+
+test "what waits behind a lost change is sent by itself" {
+    let t = opened(sample())?
+    t.send(.AskTitle("c1"))
+    t.send(.About(.Tone, "Grim"))
+    t.send(.SaveTitle)
+    t.send(.PutAway("c1"))
+    t.reply_error(only(t).0, .Offline)
+    t.tick("again-${t.state().tries}")
+    let again = only(t)
+    t.reply_json(again.0, 200, titled(again.1))
+    let rest = title_of(only(t).1)
+    assert rest.away && rest.tone == "Grim"
+}
+
+test "a new campaign that is started again in a new dialog says so" {
+    let t = opened(sample())?
+    for want in ["1", "again"] {
+        t.send(.AskTitle(""))
+        t.send(.About(.Name, "Ash"))
+        t.send(.SaveTitle)
+        let r = only(t)
+        assert (r.1.headers[0].1) == want
+        if want == "1" { t.reply_error(r.0, .Offline) } else { t.reply_json(r.0, 200, book.Title { id: "c9", name: "Ash", rev: 1 }) }
+    }
+    assert t.state().here == "c9"
+}
+
+test "a copy that was put back just as the connection dropped is fetched once it is back" {
+    let t = opened(sample())?
+    t.send(.Open("e2"))
+    let text = std.json.encode(sample())
+    t.send(.FileRead(.Ok([web.FileData { name: "a.json", mime: "", size: text.len(), last_modified_ms: 0, bytes: std.bytes.of_str(text) }])))
+    t.reply_error(only(t).0, .Offline)
+    for _i in 0..2 {
+        t.reply_error(only(t).0, .Offline)
+        assert t.state().phase == Phase.Open && t.pending_fetches().is_empty()
+        t.tick("again-${t.state().tries}")
+    }
+    t.reply_json(only(t).0, 200, book.Notebook { shelf: sample(), claude: false })
+    assert !t.state().restoring && t.state().phase == Phase.Open
+}

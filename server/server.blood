@@ -153,7 +153,8 @@ priv fn answer(req: http.Request) -> http.Response
             let new = body<book.Shelf>(req)?
             new.check() catch { r => fail of_refusal(r) }
             back_up("before-restore-${stamp()}.json", true) catch {
-                e => fail Trouble { status: 500, message: "Couldn't back up what's here first, so nothing was replaced: $e." },
+                // Not a 500, which would leave open whether anything was replaced.
+                e => fail Trouble { status: 409, message: "Couldn't back up what's here first, so nothing was replaced: $e." },
             }
             store(new)?
             http.Response.no_content()

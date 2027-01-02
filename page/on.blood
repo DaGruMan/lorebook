@@ -39,6 +39,10 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
     sub.files("notes") { move r => .NotesRead(move r) }
     sub.files("sheet") { move r => .SheetRead(move r) }
     sub.files("restore") { move r => .FileRead(move r) }
+    // The count makes each wait a new one.
+    if s.again == Again.Load || (s.title_sent is .None && !s.title_unsure.is_empty() && !s.title_queue.is_empty()) {
+        sub.after("again-${s.tries}", drafts.RETRY, .TryAgain)
+    }
     if s.asking is .Some(a) {
         sub.every("second", std.time.seconds(1), .Second)
         if !a.job.is_empty() { sub.every("poll", std.time.millis(1200), .Poll) }
@@ -534,9 +538,13 @@ priv fn version_of(text: str) -> u64 {
 pub fn State.failed(mut s: State, why: Why, text: str) {
     match why {
         .Load => {
+            if s.restoring {
+                s.again = .Load
+                s.saved = wrong("The notes that were put back can't be fetched yet. What you typed is kept, and this is tried again by itself.")
+                return
+            }
             s.phase = .Broken
             s.trouble = text.clone()
-            if s.restoring { s.saved = wrong("The notes that were put back couldn't be fetched. Reload the page. What you typed is kept.") }
         },
         .Create => s.new_note = text.clone(),
         .Rules => { s.rules_asked = false; s.rules_note = text.clone() },
@@ -934,6 +942,10 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         },
         .PrepCopied(ok) => s.prep_note = if ok { said("Copied. It has your secrets in it.") } else { wrong("The browser didn't allow copying.") },
         .Visible(on) => if !on { s.saves.hurry(); s.keep_copy(mut c) },
+        .TryAgain => {
+            s.tries += 1
+            if s.again == Again.Load { s.again = .No; s.send(.Load, web.Request.get("/api/shelf"), mut c) } else { s.next_title(mut c) }
+        },
         .Second => {
             let .Some(a) = s.asking.take() else { return }
             let seconds = a.seconds + 1
@@ -1110,7 +1122,10 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             c.show_modal(box_id(.About))
             c.focus_target(.Select("#a-name"))
         },
-        .PutAway(id) => { if s.shelf.title_at(id) is .Some(_) { s.save_title(id, .Away(!s.title_now(id).away), mut c) } },
+        .PutAway(id) => {
+            // What the page shows, so that a second press asks for the same.
+            if s.shelf.title_at(id) is .Some(i) { s.save_title(id, .Away(!s.shelf.campaigns[i].away), mut c) }
+        },
         .About(field, text) => match field {
             .Name => s.about.name = move text,
             .Party => s.about.party = move text,

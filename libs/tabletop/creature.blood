@@ -116,7 +116,11 @@ priv fn unmarked(s: str) -> str {
     let from: u64 = 0
     for i in 0..s.len() {
         if s.byte(i) != '_' { continue }
-        if i > 0 && i + 1 < s.len() && is_wordy(s.byte(i - 1)) && is_wordy(s.byte(i + 1)) { continue }
+        if i > 0 && i + 1 < s.len() && is_wordy(s.byte(i - 1)) && is_wordy(s.byte(i + 1)) {
+            // Curly quotes and dashes aren't part of a word.
+            let marked = (i > 2 && s.byte(i - 3) == 0xE2 && s.byte(i - 2) == 0x80) || (i + 2 < s.len() && s.byte(i + 1) == 0xE2 && s.byte(i + 2) == 0x80)
+            if !marked { continue }
+        }
         out.push(s[from..i])
         from = i + 1
     }
@@ -206,7 +210,8 @@ priv fn deed(line: str) -> Option<Deed> {
     for i in 0..std.num.min(line.len(), 90) {
         let c = line.byte(i)
         if c == '(' { depth += 1 }
-        if c == ')' && depth > 0 { depth -= 1 }
+        // The end of a bracket that was opened on the line before.
+        if c == ')' { if depth == 0 { return .None }; depth -= 1 }
         if depth == 0 && (c == ',' || c == ':' || c == ';') { return .None }
         if c == '.' && depth == 0 && (i + 1 == line.len() || line.byte(i + 1) == ' ') {
             let name = line[0..i].clone()
@@ -313,6 +318,38 @@ priv fn read_saves(mut c: Creature, text: str) {
     }
 }
 
+priv fn is_indented(raw: str) -> bool { raw.starts_with("  ") || raw.starts_with("\t") }
+
+/// The lines that hold a list, which may be too long for one line.
+priv const LISTS: Vec<str> = [
+    "Skills", "Vulnerabilities", "Damage Vulnerabilities", "Resistances", "Damage Resistances", "Immunities", "Damage Immunities",
+    "Condition Immunities", "Gear", "Senses", "Languages", "Saving Throws",
+]
+priv const LABELS: Vec<str> = ["AC", "Armor Class", "Initiative", "HP", "Hit Points", "Speed", "CR", "Challenge", "Proficiency Bonus"]
+
+/// The lines of `text`, with a list above the first heading that goes on further down put back together.
+priv fn unwrapped(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let in_list = false
+    let over = false
+    for raw in text.split("\n") {
+        let line = unlisted(plain(raw.trim().clone()).trim().clone())
+        if over || line.is_empty() { in_list = false; out.push(raw.clone()); continue }
+        if TITLES.find({ t => std.text.lower(t) == std.text.lower(line) }) is .Some(_) { over = true }
+        let list = LISTS.find({ l => after(line, l) is .Some(_) }) is .Some(_)
+        let label = list || over || LABELS.find({ l => after(line, l) is .Some(_) }) is .Some(_) || deed(line) is .Some(_)
+        if in_list && !label {
+            let last = out.len() - 1
+            let before = out[last].trim().clone()
+            let small = (line.byte(0) >= 'a' && line.byte(0) <= 'z') || is_digit(line.byte(0))
+            if small || before.ends_with(",") || before.ends_with(";") { out[last] = "$before $line"; continue }
+        }
+        in_list = list
+        out.push(raw.clone())
+    }
+    out
+}
+
 /// Reads one stat block. It knows the layout of the SRD 5.2.1 and the older one with "Armor Class" and "Challenge",
 /// and doesn't mind Markdown. A deed starts a line with its name and a full stop. A line that doesn't, or that is
 /// indented, goes on with the deed before it.
@@ -323,12 +360,12 @@ pub fn read_creature(text: str) -> Creature fails { NotACreature } {
     let has_hp = false
     let has_initiative = false
     let in_parts = false
-    for raw in text.split("\n") {
+    for raw in unwrapped(text) {
         let line = plain(raw.trim().clone()).trim().clone()
         if line.is_empty() || line == "---" { continue }
         // Further down, "+ 3) damage" may go on with the line before, and a list may be part of what is said.
         let item = unlisted(line)
-        if !in_parts || deed(item) is .Some(_) || TITLES.find({ t => std.text.lower(t) == std.text.lower(item) }) is .Some(_) { line = move item }
+        if !in_parts || (!is_indented(raw) && deed(item) is .Some(_)) || TITLES.find({ t => std.text.lower(t) == std.text.lower(item) }) is .Some(_) { line = move item }
         if c.name.is_empty() { c.name = move line; continue }
         if c.size.is_empty() && !has_ac {
             if after(line, "AC") is .None && after(line, "Armor Class") is .None { read_kind(mut c, line); continue }
@@ -383,7 +420,7 @@ pub fn read_creature(text: str) -> Creature fails { NotACreature } {
             if read_abilities(mut c, line, mut waiting) { continue }
         }
         // Older stat blocks have their traits without a heading.
-        let indented = raw.starts_with("  ") || raw.starts_with("\t")
+        let indented = is_indented(raw)
         let found = if indented { Option<Deed>.None } else { deed(line) }
         if c.parts.is_empty() {
             if found is .None { continue }

@@ -70,12 +70,14 @@ pub fn State.next_title(mut s: State, mut c: web.Cmds<Msg>) {
     let q = s.title_queue[0].clone()
     let again = false
     let old: Option<u64> = .None
-    for i in 0..s.title_unsure.len() { if old is .None && s.title_unsure[i].same_target(q) { old = .Some(i) } }
+    for i in 0..s.title_unsure.len() { if old is .None && (s.title_unsure[i].same_target(q) || (q.id.is_empty() && s.title_unsure[i].id.is_empty() && s.title_unsure[i].part == q.part)) { old = .Some(i) } }
     if old is .Some(i) {
         let u = s.title_unsure[i].clone()
         s.title_unsure.retain({ x => x != u })
         if u.part == q.part { s.title_queue = s.title_queue.slice(1, s.title_queue.len()) }
+        let turn = q.turn
         q = move u
+        q.turn = turn
         again = true
     } else {
         s.title_queue = s.title_queue.slice(1, s.title_queue.len())
