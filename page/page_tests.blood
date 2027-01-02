@@ -496,6 +496,14 @@ test "the browser's title says what is open, and nothing of the campaign while a
     assert t.state().titled == "Lorebook"
 }
 
+test "the logo stands beside Lorebook's own name, and not beside a campaign's" {
+    let t = opened(sample())?
+    t.send(.Enter("c1"))
+    assert !t.render_html().contains("class=\"logo\"")
+    t.send(.Home)
+    assert t.render_html().contains("class=\"logo\"") && t.render_html().contains(">Lorebook</h1>")
+}
+
 test "pressing Add twice adds one entry" {
     let t = opened(sample())?
     t.send(.AskNew("npc", ""))

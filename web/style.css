@@ -20,6 +20,7 @@ code{font-size:.9em;color:var(--vellum)}
 
 .mast{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--ink2)}
 .title{background:none;border:0;padding:4px 0;min-width:0;display:flex;gap:10px;align-items:baseline;font:600 26px/1.2 var(--display);color:var(--vellum);text-align:left;flex:1}
+.logo{flex:none;width:51px;height:34px;fill:var(--gilt)}
 .campaign{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .saved{flex:none;max-width:45%;margin:0;font-size:14px;color:var(--dim);text-align:right}
 .saved.bad,.note.bad{color:var(--rust)}

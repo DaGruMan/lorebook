@@ -35,6 +35,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
 priv fn draw_mast(s: State, mut v: web.View<Msg>) {
     v.header(class: "mast") { v =>
         if s.home {
+            draw_logo(mut v)
             v.h1(class: "title") { v => v.text("Lorebook") }
         } else {
             v.button("go-home", "‹ Campaigns", .Home, class: "link all", title: "All campaigns and characters")
