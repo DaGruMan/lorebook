@@ -75,3 +75,17 @@ test "von and de stay with the name, and a long row of openers takes no time" {
     assert unknown("In von Braun Hall we met. The de Vries House is shut.", [], 8) == ["von Braun Hall", "de Vries House"]
     assert unknown("The ".repeat(40_000), [], 8).is_empty()
 }
+
+test "a name next to an emoji, a sign or a quotation mark is found" {
+    let ix = Index.new()
+    ix.add("Mara", 0)
+    for text in ["Mara🔥", "★Mara", "Mara→Osk", "Mara™", "❤️Mara", "'Mara'", "‘Mara’"] { assert ix.scan(text).len() == 1 }
+    assert unknown("Saw Tom Reed👍 there.", ["Tom Reed"], 8).is_empty()
+    assert unknown("It was 'Mara Vell' twice, and ‘Lady Ash’ once. The Reed Sisters' house.", [], 8) == ["Mara Vell", "Lady Ash", "Reed Sisters"]
+}
+
+test "a name with a hyphen stays whole" {
+    assert unknown("I met Anne-Marie Smith and the ex-Captain Renn Ash.", [], 8) == ["Anne-Marie Smith", "Captain Renn Ash"]
+    assert unknown("I met Anne-Marie Smith.", ["Anne-Marie Smith"], 8).is_empty()
+    assert unknown("Lady Ash- and Lord Tam-", [], 8) == ["Lady Ash", "Lord Tam"]
+}

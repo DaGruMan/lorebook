@@ -30,7 +30,7 @@ pub struct Treasure { pub coins: Coins = Coins {}, pub valuables: Vec<Valuable> 
 /// The coins and the valuables together, in gold pieces. Magic items aren't counted.
 pub fn Treasure.gold(t: Treasure) -> u64 {
     let all = t.coins.in_copper() / 100
-    for v in t.valuables { all += v.worth }
+    for v in t.valuables { all = all.saturating_add(v.worth) }
     all
 }
 

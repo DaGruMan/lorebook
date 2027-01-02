@@ -391,7 +391,7 @@ pub fn Creature.to_text(c: Creature) -> str {
     if !c.alignment.is_empty() { out.push(", ${c.alignment}") }
     out.push("\nAC ${c.ac}")
     if !c.ac_note.is_empty() { out.push(" (${c.ac_note})\n") } else { out.push(" ") }
-    out.push("Initiative ${signed(c.initiative)} (${c.initiative + 10})\nHP ${c.hp}")
+    out.push("Initiative ${signed(c.initiative)} (${c.initiative.saturating_add(10)})\nHP ${c.hp}")
     if !c.hp_dice.is_empty() { out.push(" (${c.hp_dice})") }
     out.push("\n")
     add_line(mut out, "Speed", c.speed)

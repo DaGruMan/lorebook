@@ -338,8 +338,16 @@ priv fn State.welcome(mut s: State, move e: book.Entry) {
     s.open(id)
 }
 
+/// Takes along what isn't saved yet, for when other notes come in the place of these.
+priv fn State.hold_back(mut s: State, set_aside: bool) {
+    if s.demo { return }
+    for e in s.shelf.entries { if s.saves.holds(e.id) { s.rescued.push(Kept { entry: e.clone(), set_aside }) } }
+    s.saves = drafts.Queue.new()
+}
+
 /// Starts over from what the server has.
 priv fn State.receive(mut s: State, move n: book.Notebook, mut c: web.Cmds<Msg>) {
+    s.hold_back(false)
     s.shelf = move n.shelf
     s.claude = n.claude
     s.phase = .Open
@@ -612,7 +620,8 @@ pub fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web.
         .SaveTitle => {
             let t = res.json<book.Title>()?
             let id = t.id.clone()
-            s.title_sent = .None
+            // Another campaign's dialog may be open by now.
+            let here = if s.title_sent.take() is .Some(was) { was.id == s.about.id } else { false }
             if s.title_next.take() is .Some(next) {
                 let now = book.Title { id: id.clone(), rev: t.rev, ..next }
                 if s.shelf.title_at(id) is .Some(i) { s.shelf.campaigns[i] = move t } else { s.shelf.campaigns.push(move t) }
@@ -622,7 +631,7 @@ pub fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web.
                 return .Ok(())
             }
             let away = t.away
-            c.close_dialog(box_id(.About))
+            if here { c.close_dialog(box_id(.About)) }
             s.saved = Note {}
             match s.shelf.title_at(id) {
                 .Some(i) => {
@@ -674,6 +683,8 @@ pub fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web.
             s.send(.Load, web.Request.get("/api/shelf"), mut c)
         },
         .Restore => {
+            // These belong to the notes that were just replaced.
+            s.hold_back(true)
             c.close_dialog(box_id(.Files))
             s.send(.Load, web.Request.get("/api/shelf"), mut c)
         },
@@ -1129,6 +1140,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             s.about = if s.shelf.title_at(id) is .Some(i) { s.shelf.campaigns[i].clone() } else { book.Title {} }
             s.about_note = ""
             s.title_sent = .None
+            s.title_next = .None
             c.show_modal(box_id(.About))
             c.focus_target(.Select("#a-name"))
         },
@@ -1137,6 +1149,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             let t = s.shelf.campaigns[i].clone()
             t.away = !t.away
             s.title_sent = .None
+            s.title_next = .None
             s.save_title(t, mut c)
         },
         .About(field, text) => match field {

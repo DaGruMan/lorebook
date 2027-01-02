@@ -132,16 +132,21 @@ pub fn Queue.step(mut q: Queue, move ev: Event) -> Outcome {
         },
         .Err(.Status(status, body)) => {
             if status < 400 || status >= 500 {
-                if q.dropped && !q.dirty.contains(key) { q.fail_with(key); return .Waiting }
                 q.fail_with(key)
+                if !q.dirty.contains(key) { return .Waiting }
                 return .Failed { key, why: .Status(status, move body) }
             }
             // Anything typed since then is still worth sending.
-            if !q.dropped && !q.dirty.contains(key) { q.refused.push(key.clone()) }
+            if !q.dirty.contains(key) {
+                if q.dropped { return .Waiting }
+                q.refused.push(key.clone())
+            }
             .Refused { key, status, body: move body }
         },
         .Err(why) => {
             q.fail_with(key)
+            // It was dropped on the way, so it won't be tried again.
+            if !q.dirty.contains(key) { return .Waiting }
             .Failed { key, why: move why }
         },
     }

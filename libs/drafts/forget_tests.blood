@@ -35,3 +35,19 @@ test "what is typed after a drop is new" {
     t.reply_error(t.pending_fetches()[0].0, .Offline)
     assert t.state().holds("a")
 }
+
+test "a save that was dropped on its way has nothing to report when it fails" {
+    let t = web.TestApp.new(drop_page(), ())?
+    t.send(.Typed)
+    let id = t.pending_fetches()[0].0
+    for status in [0u16, 503, 409] {
+        let q = Queue.new()
+        q.touch("a")
+        q.hurry()
+        let _ = q.next()
+        q.sent("a", id)
+        q.forget("a")
+        let r: Result<web.Response, web.NetError> = if status == 0 { .Err(.Offline) } else { .Err(.Status(status, "")) }
+        assert q.step(.Replied(move r)) is .Waiting
+    }
+}

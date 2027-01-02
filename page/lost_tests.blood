@@ -193,3 +193,34 @@ test "a picture goes where it was picked, however long the choosing takes" {
     t.reply_json(only(t).0, 200, book.Saved { name: "0123456789abcdef0123456789abcdef.png" })
     assert sent(t).id == "e14"
 }
+
+test "what was refused is still there after a campaign was taken in, and after older notes were put back" {
+    for restored in [false, true] {
+        let t = opened(sample())?
+        t.send(.Open("e2"))
+        t.send(.Edit(.Body, "My own words"))
+        t.send(.Visible(false))
+        t.reply_json(only(t).0, 409, book.Problem { message: "Changed elsewhere." })
+        let text = if restored { std.json.encode(sample()) } else { std.json.encode(book.Campaign { name: "Old" }) }
+        t.send(.FileRead(.Ok([web.FileData { name: "a.json", mime: "", size: text.len(), last_modified_ms: 0, bytes: std.bytes.of_str(text) }])))
+        t.reply_json(only(t).0, 200, book.Title { id: "c1" })
+        let shelf = sample()
+        shelf.entries[1].rev = 4
+        t.reply_json(only(t).0, 200, book.Notebook { shelf, claude: false })
+        assert t.state().answers[0].text.contains("My own words") && t.state().copied
+    }
+}
+
+test "the answer about one campaign leaves another one's dialog alone" {
+    let t = opened(two_campaigns()?)?
+    t.send(.AskTitle(""))
+    t.send(.About(.Name, "Ash"))
+    t.send(.SaveTitle)
+    t.reply_error(only(t).0, .Offline)
+    t.send(.About(.Name, "Ashenreach"))
+    t.send(.SaveTitle)
+    t.send(.AskTitle("c1"))
+    let was = t.state().about.clone()
+    t.reply_json(only(t).0, 200, book.Title { id: "c9", name: "Ash", rev: 1 })
+    assert t.state().about == was && t.pending_fetches().is_empty()
+}

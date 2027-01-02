@@ -68,3 +68,10 @@ test "a line of nothing but marks doesn't take long" {
     let c = read_creature("Ox\nLarge beast, unaligned\nAC 10\nHP 15\n$marks")?
     assert c.ac == 10
 }
+
+test "numbers no book would have don't stop the program" {
+    let top = 18446744073709551615u64
+    let hoard = Treasure { valuables: [Valuable { name: "a", worth: top }, Valuable { name: "b", worth: 1 }] }
+    assert hoard.gold() == top
+    assert Creature { name: "Odd", initiative: 9223372036854775807 }.to_text().contains("Odd")
+}

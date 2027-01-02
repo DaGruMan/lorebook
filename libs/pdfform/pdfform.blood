@@ -55,6 +55,8 @@ priv fn gather(data: [u8]) -> Vec<Field> fails { pdf.Error } {
         for i in 0..len.to_u64() {
             let item = doc.arena.items()[start.to_u64() + i]
             let box = pdf.resolve_obj(data, mut doc, item)?
+            // A comment is in the same list, with its writer where a field has its name.
+            if entry(data, mut doc, box, "Subtype")? is .Some(t) { if text_of(data, doc, t) != "Widget" { continue } }
             let name = full_name(data, mut doc, box)?
             if name.is_empty() { continue }
             let value = value_of(data, mut doc, box)?

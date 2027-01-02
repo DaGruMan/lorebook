@@ -39,7 +39,7 @@ pub fn words_of(s: str) -> Vec<str> {
 
 /// Letters, digits and every other letter there is. Spaces and marks outside ASCII separate words, as the plain ones
 /// do: U+00A0 to U+00BF but for letters, small digits, fractions and the soft hyphen, curly quotes, dashes and the like
-/// (U+2000 to U+203F), and the brackets and stops of Chinese and Japanese.
+/// (U+2000 to U+203F), signs, arrows and emoji (U+2100 to U+2BFF, U+1F000 on), and the brackets and stops of Chinese and Japanese.
 priv fn is_word_byte(s: str, i: u64) -> bool {
     let b = s.byte(i)
     if b < 128 { return std.text.is_ascii_alpha(b) || (b >= '0' && b <= '9') }
@@ -52,7 +52,9 @@ priv fn is_word_byte(s: str, i: u64) -> bool {
             0xAA | 0xAD | 0xB2 | 0xB3 | 0xB5 | 0xB9 | 0xBA | 0xBC | 0xBD | 0xBE => true,
             _ => false,
         },
-        0xE2 => second != 0x80,
+        0xE2 => second != 0x80 && (second < 0x84 || second > 0xAF),
+        // Emoji.
+        0xF0 => second != 0x9F,
         0xE3 => {
             if second != 0x80 || lead + 2 >= s.len() { return true }
             let third = s.byte(lead + 2)
@@ -60,6 +62,8 @@ priv fn is_word_byte(s: str, i: u64) -> bool {
         },
         // The wide forms of !, (, comma, : and so on.
         0xEF => {
+            // What may follow an emoji, to say how it is drawn.
+            if second == 0xB8 { return lead + 2 < s.len() && s.byte(lead + 2) > 0x8F }
             if second != 0xBC || lead + 2 >= s.len() { return true }
             let third = s.byte(lead + 2)
             !(third <= 0x8F || (third >= 0x9A && third <= 0xA0))
@@ -126,14 +130,30 @@ pub fn Index.scan(ix: Index, text: str) -> Vec<Hit> {
 priv const JOINERS: Vec<str> = ["of", "the", "de", "von"]
 priv const OPENERS: Vec<str> = ["The", "A", "An", "And", "But", "When", "After", "Before", "In", "At", "If", "Then", "Who", "What"]
 
-/// The next run of letters and apostrophes at or after `from`, as a byte range.
+/// The next word at or after `from`, as a byte range: letters, the apostrophes between them and, in a name such as
+/// "Anne-Marie", the hyphens.
 priv fn next_word(s: str, from: u64) -> Option<(u64, u64)> {
     let start = from
-    while start < s.len() && !is_name_byte(s, start) { start += 1 }
+    while start < s.len() && (s.byte(start) == '\'' || !is_name_byte(s, start) || is_curly(s, start)) { start += 1 }
     if start == s.len() { return .None }
     let end = start
-    while end < s.len() && is_name_byte(s, end) { end += 1 }
+    while end < s.len() {
+        if is_name_byte(s, end) { end += 1; continue }
+        if s.byte(end) != '-' || end + 1 == s.len() || !is_name_byte(s, end + 1) || !starts_big(s[start..end]) { break }
+        end += 1
+    }
+    // A quotation mark after the word looks the same as an apostrophe.
+    while true {
+        if s.byte(end - 1) == '\'' { end -= 1 } else if end >= start + 3 && s.byte(end - 3) == 0xE2 && is_curly(s, end - 3) { end -= 3 } else { break }
+    }
     .Some((start, end))
+}
+
+/// A curly apostrophe starts at byte `i`, or `i` is inside one.
+priv fn is_curly(s: str, i: u64) -> bool {
+    let lead = i
+    while lead > 0 && s.byte(lead) >= 128 && s.byte(lead) < 192 { lead -= 1 }
+    lead + 2 < s.len() && s.byte(lead) == 0xE2 && s.byte(lead + 1) == 0x80 && s.byte(lead + 2) == 0x99
 }
 
 priv fn is_name_byte(s: str, i: u64) -> bool {
@@ -141,10 +161,8 @@ priv fn is_name_byte(s: str, i: u64) -> bool {
     if b == '\'' { return true }
     if b < 128 { return std.text.is_ascii_alpha(b) }
     if is_word_byte(s, i) { return true }
-    // A curly apostrophe, E2 80 99, belongs to the word.
-    let lead = i
-    while lead > 0 && s.byte(lead) >= 128 && s.byte(lead) < 192 { lead -= 1 }
-    lead + 2 < s.len() && s.byte(lead + 1) == 0x80 && s.byte(lead + 2) == 0x99
+    // A curly apostrophe belongs to the word.
+    is_curly(s, i)
 }
 
 priv fn starts_big(w: str) -> bool {
@@ -184,7 +202,7 @@ pub fn unknown(text: str, known: Vec<str>, max: u64) -> Vec<str> {
         if !key.is_empty() { keys.push(" $key ") }
     }
     let out: Vec<str> = []
-    let seen: Vec<str> = []
+    let seen = Set.new<str>()
     let at: u64 = 0
     while out.len() < max {
         let .Some(word) = next_word(text, at) else { break }
@@ -229,7 +247,7 @@ pub fn unknown(text: str, known: Vec<str>, max: u64) -> Vec<str> {
             if key == k || (k.len() >= 5 && key.contains(k)) { old = true }
         }
         if old { continue }
-        seen.push(move key)
+        seen.insert(move key)
         out.push(move whole)
     }
     out

@@ -131,3 +131,15 @@ test "unsaved text says what else was changed" {
     let words = unsaved_words(Entry { summary: "", campaign: "c2", ticks: [1, 2], ..now.clone() }, .Some(now))
     assert words.contains("emptied") && words.contains("campaigns") && words.contains("2")
 }
+
+test "unsaved text has every box of a sheet and every relationship's note" {
+    let now = Entry { id: "e1", kind: "character", name: "Adda", sheet: .Some(tabletop.Sheet { languages: "Common", notes: "Old" }) }
+    let typed = tabletop.Sheet {
+        languages: "Common, Elvish", actions: "Dash", notes: "Old", hp_now: 7,
+        attacks: [tabletop.Attack { name: "Fire Bolt", damage: "1d10", notes: "sets things alight" }],
+        features: [tabletop.Feature { name: "Keen", text: "Hears everything" }],
+    }
+    let words = unsaved_words(Entry { sheet: .Some(typed), ties: [Tie { to: "e2", how: "trusts", note: "since the fire" }], ..now.clone() }, .Some(now))
+    for w in ["Common, Elvish", "Dash", "7", "Fire Bolt", "1d10", "sets things alight", "Hears everything", "trusts", "since the fire"] { assert words.contains(w) }
+    assert !words.contains("Old")
+}
