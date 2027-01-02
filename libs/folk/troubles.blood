@@ -1,0 +1,215 @@
+/// What can happen to a town, and what one person can have done about it. Lives are made from these. See [[composed]].
+namespace folk
+
+/// Everything that can go wrong in a place, or right in a way that costs somebody.
+pub const TROUBLES: Vec<str> = [
+    "war", "flood", "plague", "famine", "fire", "mine", "raid", "crown", "trial", "cult",
+    "uprising", "beast", "wreck", "debt", "feud", "dig", "wedding", "vanished", "miracle", "boom",
+]
+
+/// What somebody did in a trouble.
+priv struct Deed {
+    /// Who else is in it: "f" for a friend who lives, "F" for one who didn't, "k" and "K" for family.
+    with: str,
+    /// Nobody very young can have done it.
+    grown: bool,
+    did: str,
+    secret: str,
+    fear: str,
+}
+
+priv fn deed(with: str, grown: bool, did: str, secret: str, fear: str) -> Deed {
+    Deed { with: with.clone(), grown, did: did.clone(), secret: secret.clone(), fear: fear.clone() }
+}
+
+/// How a trouble came to {home}. Any of them goes with any deed.
+priv fn openings(trouble: str) -> Vec<str> {
+    match trouble {
+        "war" => ["Two armies met outside {home}, and neither had asked the town.", "The war came through {home} on its way to somewhere more important.", "{home} was under siege for four months, and people still remember who stayed fat."],
+        "flood" => ["The river took the lower half of {home} in one night.", "It rained on {home} for forty days, and then the dam went.", "The water came up through the floors of {home} before anyone heard it."],
+        "plague" => ["The sickness reached {home} in a bale of cloth.", "{home} shut its gates against a plague that was already inside.", "One summer in {home} the bells stopped, because there was nobody left to ring them."],
+        "famine" => ["The harvest failed in {home}, and then it failed again.", "There was a winter in {home} when people boiled their belts.", "Blight turned the fields around {home} black in a week."],
+        "fire" => ["Half of {home} burned down on a windless night.", "A fire started in {home} behind a door that had been locked from outside.", "The great fire of {home} began small, and with a witness."],
+        "mine" => ["The mine under {home} came down with the day shift inside.", "They dug too fast at {home}, because somebody had promised silver by spring.", "In {home} you could hear them knocking under the hill for three days."],
+        "raid" => ["Riders came down on {home} at harvest, when the barns were full.", "Raiders took {home} without a fight, because the gate was open.", "One morning {home} woke up to strangers sitting in its kitchens."],
+        "crown" => ["The old ruler of {home} died at dinner, and the wrong person inherited.", "{home} went to bed with one lord and woke up with another.", "Somebody took the high seat in {home} with a good story and a bad paper."],
+        "trial" => ["They held a witch trial in {home}, and it went on until they ran out of neighbors.", "A man was hanged in {home} for something he couldn't have done.", "{home} needed somebody to blame, and held a vote."],
+        "cult" => ["A preacher came to {home} with a gentle voice, and by winter nobody locked their doors.", "People in {home} began to meet in a cellar, and came up smiling.", "Something under {home} started to answer prayers."],
+        "uprising" => ["{home} rose against its taxes, and for nine days it was free.", "The bread riots in {home} began with one thrown shoe.", "The workers of {home} put down their tools on the same morning."],
+        "beast" => ["Something came out of the hills above {home} and learned what sheep were.", "For one whole winter {home} put out a goat every night, and every night it was taken.", "There were claw marks on the church door in {home}, on the inside."],
+        "wreck" => ["A ship broke up on the rocks near {home}, with its lamps all lit.", "A barge went down at {home} with everyone watching and nobody helping.", "What washed up at {home} that autumn wasn't on any cargo list."],
+        "debt" => ["A moneylender bought every debt in {home} on the same day.", "{home} borrowed to build a wall, and the wall was never built.", "The bank in {home} closed one morning, and its door has been nailed shut since."],
+        "feud" => ["Two families in {home} fell out over a well, and neither would stop.", "The feud in {home} was older than anyone who was dying of it.", "It began in {home} with a stolen pig and ended with eleven graves."],
+        "dig" => ["A plow near {home} struck a stone door.", "Scholars paid {home} well to dig, and very well to stop.", "When the hillside slipped at {home}, there were stairs behind it."],
+        "wedding" => ["There was a wedding in {home} that was meant to end a quarrel.", "Two great houses married in {home}, and only one of them came home.", "The bride was late in {home}, and then the bells rang anyway."],
+        "vanished" => ["Seven people went missing from {home} in a single week.", "The children of {home} walked out one night, and most of them came back.", "One whole street in {home} was empty in the morning, with the breakfasts still warm."],
+        "miracle" => ["A dead girl sat up in {home} and asked for soup.", "The statue in {home} wept for a month, and pilgrims came.", "Every sick person in {home} got well on the same morning."],
+        _ => ["They found silver at {home}, and everyone was rich until they weren't.", "A new road made {home} important for about six years.", "{home} grew so fast that nobody knew their neighbors, and that suited some of them."],
+    }
+}
+
+/// The deeds that belong to a trouble. {first} is the one who did it.
+priv fn deeds(trouble: str) -> Vec<Deed> {
+    match trouble {
+        "war" => [
+            deed("f", true, "{first} showed the enemy the goat path over the hill, in return for {friend}'s life.", "{friend} knows what was paid, and can't forgive it.", "Anybody who counts the dead from that night."),
+            deed("", true, "{first} sold boots to both sides, and the soles were paper.", "They kept one pair, to remember.", "Hearing soldiers march in the rain."),
+            deed("", false, "{first} hid a wounded soldier in the hayloft for a month, and didn't ask which side.", "It was the other side's general.", "That the soldier will come back to say thank you."),
+            deed("K", false, "{first} was sent to carry a message to the next town, and stopped to sleep. Their {kin} was on the wall that night.", "They've still got the message, and have never opened it.", "Waking up in daylight."),
+            deed("f", true, "{first} and {friend} walked off the field together and swapped coats with two of the dead.", "They have been answering to a dead soldier's name on paper ever since.", "A roll call."),
+            deed("", true, "{first} was the one who opened the gate to talk terms, and nobody had told them to.", "The terms were good ones, and the council burned them.", "Being called a hero by the wrong people."),
+        ],
+        "flood" => [
+            deed("K", true, "There was room in the boat for one more, and {first} pushed off. Their {kin} was still on the roof.", "It wasn't the current that moved the boat.", "Deep water, and being thanked."),
+            deed("", true, "{first} had been paid to inspect the bank that spring, and had signed without going.", "They still have the fee, in the same purse.", "An honest engineer."),
+            deed("f", false, "{first} and {friend} spent two nights in a tree with a strongbox that belonged to neither of them.", "The box held the town's relief money.", "{friend} getting drunk and telling it as a funny story."),
+            deed("", true, "{first} opened the sluice and saved the town, and drowned the three farms below it.", "They knew there were people at the third farm.", "Meeting somebody from downstream."),
+            deed("k", false, "{first} pulled their {kin} out by the hair, and then a stranger, and then couldn't go back in.", "They heard a fourth voice.", "Being asked how many."),
+            deed("", false, "{first} found a door floating past with a baby on it, and took it to the temple without a word.", "The blanket had a crest on it, and they know whose.", "That the child will come looking."),
+        ],
+        "plague" => [
+            deed("", true, "{first} painted the marks on the doors, and for a coin would paint one on a healthy house.", "One of those houses was nailed shut with people in it.", "Red paint."),
+            deed("F", true, "{first} nursed half the street and never caught it. {friend} did, from {first}'s own hands.", "They had felt ill for a day, and told nobody.", "Somebody coughing and smiling about it."),
+            deed("", true, "{first} climbed the wall at night and got out. Two towns away, people began to cough.", "They've never told anyone which way they walked.", "Being asked when they left home."),
+            deed("K", false, "{first} stole medicine for their {kin}, and it was the wrong bottle.", "They can read perfectly well, and they'd read the label.", "Apothecaries, and the smell of cloves."),
+            deed("", true, "{first} drove the cart, and learned to go through pockets without looking at faces.", "One of them was still breathing.", "A hand closing on theirs."),
+            deed("f", true, "{first} and {friend} sold a cure. It was honey and chalk, and for some reason it worked.", "They have forgotten what else was in the pot.", "The sickness coming back, and people remembering them."),
+        ],
+        "famine" => [
+            deed("", true, "{first} knew where the lord's grain was hidden, and waited nine days to say so.", "They ate well for those nine days.", "Being offered bread by somebody thin."),
+            deed("k", true, "{first} sent their {kin} away with a traveling cook, and called it an apprenticeship.", "They were paid for it.", "That their {kin} had a hard life, or a good one."),
+            deed("", false, "{first} killed the last ox in the village, which belonged to everyone.", "They blamed a tinker, and the tinker hanged.", "Tinkers' bells."),
+            deed("f", true, "{first} and {friend} ran the soup kitchen, and decided who was too far gone to feed.", "They were wrong about two of them.", "Meeting one of the two."),
+            deed("", true, "{first} ground acorns, then bark, and then something they bought cheap from a man at night.", "They know what it was, and everybody thanked them.", "Anyone asking for the recipe."),
+            deed("F", false, "{first} and {friend} shared everything until the last week. Then {first} found an egg, and ate it alone.", "{friend} saw.", "Silence at a table."),
+        ],
+        "fire" => [
+            deed("", true, "{first} had gone to sleep with a pipe in the next room, and has never said so.", "They let the candlemaker take the blame.", "The smell of smoke on somebody else's clothes."),
+            deed("F", true, "{first} heard {friend} behind the door, and had the key, and the handle was too hot.", "The handle wasn't that hot.", "Keys."),
+            deed("", true, "{first} ran back in for the town's records, and came out with only some of them.", "They chose which ones to leave.", "Anyone who wants to check an old deed."),
+            deed("k", false, "{first} and their {kin} set it, as children, for a dare. It was meant to be a haystack.", "Their {kin} has been writing it all down.", "Children with tinder."),
+            deed("", true, "{first} was paid to burn one house, empty, on a still night. Then the wind got up.", "The house wasn't empty either.", "The person who paid."),
+            deed("f", false, "{first} woke the whole street by ringing a bell, and {friend} told everyone how brave it was.", "They rang it an hour late, because they'd been stealing it.", "{friend} finding out what the bell was worth."),
+        ],
+        "mine" => [
+            deed("F", true, "{first} swapped shifts with {friend} that morning, over nothing, a hangover.", "{friend} had asked twice if they were sure.", "Knocking, from anywhere."),
+            deed("", true, "{first} had sold the good timber and propped the east tunnel with pine.", "The foreman has known all along, and sends for money each winter.", "The sound of wood settling."),
+            deed("", true, "{first} was the one who told them to stop digging for survivors.", "They still heard knocking when they said it.", "Silence after a question."),
+            deed("K", false, "{first} was small enough to go in through the crack. Their {kin} was on the other side, and the crack was too small for both.", "Their {kin} told them to lie about it, and what to say.", "Tight places, and being told to go first."),
+            deed("f", true, "{first} and {friend} came out by another way after nine days, and wouldn't say what they'd followed.", "It had a lamp, and it knew their names.", "Following a light."),
+            deed("", false, "{first} found a silver seam the night before, and hoped nobody else would go down.", "They said a prayer that it would close.", "Getting what they pray for."),
+        ],
+        "raid" => [
+            deed("", true, "{first} was on the gate, and had left it for a quarter of an hour, for a girl, and she had been sent.", "They've met her since, and didn't turn her in.", "Anyone who is suddenly interested in them."),
+            deed("k", true, "{first} rode with the raiders. It was their own {kin} who recognized the horse.", "They kept their mask on, and took the silver anyway.", "Having supper with family."),
+            deed("F", true, "{first} hid in the well with {friend}, and kept a hand over {friend}'s mouth for too long.", "Nobody has asked how {friend} died.", "Small, dark, quiet places."),
+            deed("", false, "{first} was taken, and taught to ride and to read, and was given back two years later for a mule.", "They cried when they had to leave.", "Seeing that camp again, and being glad."),
+            deed("", true, "{first} talked the captain into taking the silver and leaving the people, and everyone calls it a betrayal.", "They kept a tenth.", "Somebody doing the sum."),
+            deed("f", true, "{first} and {friend} tracked them for a month and got back everything except what mattered.", "They did find the prisoners, and there were too many guards.", "Being asked if they ever caught up."),
+        ],
+        "crown" => [
+            deed("", true, "{first} poured the wine that evening, as on any evening, from a bottle somebody else had opened.", "They had noticed the seal was broken.", "Being handed a full cup."),
+            deed("", true, "{first} had held the real will in their hands, and was told that it was a draft.", "They made a copy.", "Lawyers who smile."),
+            deed("f", true, "{first} carried the true heir out in a laundry basket, and {friend} told everyone the child was dead.", "{friend} believes it. {first} never corrected them.", "A child with that particular chin."),
+            deed("k", true, "{first}'s {kin} swore loyalty by breakfast. {first} took until noon, and noon was too late.", "Their {kin} is the one who named them.", "Winning the argument at last."),
+            deed("", true, "{first} wrote the speech that made everybody cheer for it.", "They were proud of it, and they still are.", "Hearing it quoted."),
+            deed("F", true, "{first} and {friend} stood guard at the wrong door, by order. {friend} went to look at the right one.", "The order had {first}'s own signature on it.", "Being told to stand somewhere."),
+        ],
+        "trial" => [
+            deed("F", true, "{first} gave evidence. It was true, every word, and it was {friend} who was in the dock.", "They'd been promised that nothing would happen to {friend}.", "Being asked to swear to something."),
+            deed("", false, "{first} was eleven the first time they pointed at somebody, and everyone listened so nicely.", "They did it three more times.", "Children who are good at telling stories."),
+            deed("", true, "{first} was on the jury, and had a cold, and wanted to go home.", "The vote was one short until they changed theirs.", "Being the last to speak."),
+            deed("k", true, "{first} broke their {kin} out the night before, and left the cell looking as if magic had done it.", "So they hanged two more for it.", "The word \"proof\"."),
+            deed("", true, "{first} built the scaffold, and built it well, because it was that or stand on it.", "They left one bolt loose, and nobody noticed in time.", "Being asked what they used to make."),
+            deed("", true, "{first} was found guilty, and is not sure why the rope broke.", "They had prayed, and not to anyone respectable.", "Being recognized, especially by the hangman."),
+        ],
+        "cult" => [
+            deed("K", true, "{first} brought their {kin} along, to cheer them up. Their {kin} went further in than anyone.", "They were given a reward for each person they brought.", "Gentle voices."),
+            deed("f", true, "{first} and {friend} got out together, by a window, and agreed never to say what the last step was.", "{first} had already taken it.", "{friend} remembering more than they do."),
+            deed("", true, "{first} was the one who called the soldiers, and had asked them to be careful.", "There were children in the cellar, and they'd forgotten to say so.", "Cellar doors."),
+            deed("", false, "{first} was born on the day the preacher had named, and was carried about on a cushion until they were nine.", "Some of it worked.", "Somebody kneeling."),
+            deed("", true, "{first} kept the accounts, and thought it was a charity, for rather a long time.", "They moved the money before the end, and it's still where they put it.", "Believers who have learned to count."),
+            deed("F", true, "{first} only joined to get {friend} out. By the time {friend} wanted to leave, {first} didn't.", "{friend} went back in to fetch them.", "Feeling certain."),
+        ],
+        "uprising" => [
+            deed("", true, "{first} threw the first stone, and then hid behind the people it had made brave.", "It was aimed at a dog.", "Crowds that go quiet."),
+            deed("f", true, "{first} wrote the demands, {friend} read them out, and only one of those turned out to be a crime.", "{first} could have owned up any time in the first week.", "{friend}'s release."),
+            deed("", true, "{first} took the lord's money to tell him who the leaders were, and named the worst people they knew.", "One of them really was a leader.", "Anyone who still wears the ribbon."),
+            deed("K", false, "{first} carried powder in a bread basket. Their {kin} found out, and carried it the last time.", "They had cut the fuse too short.", "Bread baskets, and loud noises."),
+            deed("", true, "{first} was in the guard, and was told to clear the square, and did.", "They were the only one who aimed high, and they've never dared to say it.", "Being told they only did their duty."),
+            deed("", true, "{first} was mayor for nine days, and was surprisingly good at it.", "They signed one order that they'd give anything to take back.", "Somebody finding the order."),
+        ],
+        "beast" => [
+            deed("", true, "{first} was paid to kill it, found that it could speak, and came back with a bear's head.", "It has young now, and {first} brings them salt.", "A real hunter taking an interest."),
+            deed("F", true, "{first} and {friend} drew straws to be the bait, and {first} was holding the straws.", "All of the straws were short. {first} drew last, and never showed theirs.", "Games of chance."),
+            deed("", false, "{first} kept it as a cub, in a shed, and let it go when it grew.", "It still comes when they whistle.", "Whistling by accident."),
+            deed("k", true, "{first} killed it, and by morning it had turned back into somebody's {kin}. Their own.", "Only {first} and the gravedigger know what is in that grave.", "The full moon, and family likeness."),
+            deed("", true, "{first} told the town that it was wolves, because the truth would have emptied the market.", "The council paid them to say it.", "Seeing those tracks anywhere else."),
+            deed("f", true, "{first} stood their ground and was bitten. {friend} sewed it up and swore to keep quiet.", "It has never quite healed, and they no longer feel the cold.", "{friend} deciding that somebody ought to know."),
+        ],
+        "wreck" => [
+            deed("", true, "{first} had moved the lamp on the headland, just for one night, and for a share.", "The passengers were supposed to be wine.", "Lights at sea."),
+            deed("F", true, "{first} and {friend} were the last two holding the same plank.", "It would have held both of them.", "Being told that they were lucky."),
+            deed("", true, "{first} was on the crew list and had overslept. Everybody mourned them for a day.", "For that one day they were happy.", "Somebody from that ship turning up alive too."),
+            deed("", false, "{first} found a survivor on the beach, with a chest, and fetched a neighbor instead of a doctor.", "The chest is buried, and the neighbor is dead.", "Low tide."),
+            deed("k", true, "{first}'s {kin} was the pilot, and {first} swore in court that they had been sober.", "They'd been drinking together.", "Being called a loyal sort."),
+            deed("", true, "{first} was the only passenger who got ashore, and couldn't tell anyone what had been singing.", "They know the tune, and hum it when they're tired.", "Somebody humming it back."),
+        ],
+        "debt" => [
+            deed("", true, "{first} signed for the whole street, because they were the only one who could read it.", "They had read the last page too, and said nothing.", "Small print."),
+            deed("k", true, "{first} paid what they owed with seven years of their {kin}'s work.", "It was only supposed to be one, and they've stopped asking.", "Their {kin}, at the end of the seven years."),
+            deed("", true, "{first} did the collecting. They were polite, and always took the cooking pot first.", "They own forty cooking pots, and can't give them back.", "An empty hearth."),
+            deed("f", true, "{first} and {friend} stole the ledger, and everyone was free, and nobody could prove who owned anything.", "{first} tore out their own page first.", "{friend} noticing the gap."),
+            deed("", false, "{first} was left at the counting house as surety when they were six, and nobody came.", "Somebody did come, and {first} hid.", "Being collected."),
+            deed("F", true, "{friend} went to the lender to beg for more time on {first}'s behalf, and was found in the river.", "{first} had the money by then, and had spent it.", "Being vouched for."),
+        ],
+        "feud" => [
+            deed("F", true, "{first} and {friend} were on different sides, and met at the mill on Thursdays. Somebody followed {first}.", "They had noticed, and went anyway.", "Thursdays."),
+            deed("", true, "{first} struck the last blow, after the peace had been signed and before the news arrived.", "The news had arrived.", "Messengers on good horses."),
+            deed("K", false, "{first}'s {kin} was the ninth grave. {first} was given the knife, and a name, and a year to do it.", "The year was up long ago. They found the man, and they like him.", "Going home to be asked."),
+            deed("", true, "{first} sold both families their weapons, at a fair price, and went to all the funerals.", "They stole the pig.", "A rumor of peace."),
+            deed("", true, "{first} was the go-between, and changed one insult into an apology. It held for a year.", "It was the apology that started it again.", "Two people comparing letters."),
+            deed("f", true, "{first} married out of it. {friend} was from the other family, and both of them changed their names.", "They've told {friend} that nobody is looking any more.", "A familiar accent."),
+        ],
+        "dig" => [
+            deed("F", true, "{first} held the rope, and {friend} went down. The rope came back untied, and neatly coiled.", "{friend} answered when they called. It was the wrong voice.", "Somebody calling up from below."),
+            deed("", true, "{first} took one small thing, a spoon, and put it in a pocket.", "It's never in the pocket they left it in.", "Losing it, and finding it again."),
+            deed("", true, "{first} could read the writing on the door. They told the scholars that it was a blessing.", "It was an apology, and a date.", "The date."),
+            deed("k", false, "{first}'s {kin} came up with white hair and an old language, and has been very kind ever since.", "{first} doesn't think that's their {kin}.", "Being alone with them."),
+            deed("", true, "{first} filled it in again by themselves, at night, over eleven nights.", "Each night there was a little less to fill.", "Loose earth."),
+            deed("f", true, "{first} and {friend} sold what they found to three buyers, and it was the same thing each time.", "The real one is in {first}'s mattress.", "The three buyers meeting."),
+        ],
+        "wedding" => [
+            deed("f", true, "It was {first}'s own, and {friend} was waiting at the altar, and the kitchen window was open.", "They watched from the hill until everybody had gone home.", "{friend} being understanding about it."),
+            deed("", true, "{first} carried the cup to the high table, and was told to smile.", "They didn't ask what was in it until afterward.", "Toasts."),
+            deed("k", true, "It was their {kin}'s wedding, and {first} stood up when the priest asked if anybody objected.", "The reason they gave was a lie, and the true one was worse.", "An invitation."),
+            deed("", false, "{first} was the flower child, and is the only one who came out from under the table.", "They saw who barred the door.", "Lilies."),
+            deed("F", true, "{first} was meant to be the witness and sent {friend} instead.", "They'd had a warning, and never passed it on.", "A letter with no name on it."),
+            deed("", true, "{first} played the fiddle, and was told to keep playing, whatever they heard.", "They kept playing.", "Requests."),
+        ],
+        "vanished" => [
+            deed("f", false, "{first} and {friend} both came back, and only one of them remembered being gone.", "{first} remembers, and pretends not to.", "{friend} starting to remember."),
+            deed("K", true, "{first}'s {kin} was one of them. {first} had been told to fetch them in, and finished a card game first.", "They've seen their {kin} since, in a crowd, and not a day older.", "An unfinished game."),
+            deed("", true, "{first} led the search, and steered it away from one particular barn.", "The barn was empty. They had only been afraid that it wasn't.", "Being asked to lead anything."),
+            deed("", true, "{first} was supposed to go too. There was a mark on their door, and they washed it off.", "They'd drawn it again, on the house next door.", "Chalk."),
+            deed("", false, "{first} walked back into town four years later and had no idea that it had been four years.", "They could hear music the whole time, and they miss it.", "Falling asleep outdoors."),
+            deed("f", true, "{first} arranged it. {friend} needed to disappear, and it was easier to hide one among several.", "They never learned what happened to the others.", "Somebody who lost one of the others."),
+        ],
+        "miracle" => [
+            deed("", true, "{first} arranged it, with a pipe and a bucket, and then it went on without the bucket.", "They've tried to stop it, and it spoke to them.", "Somebody saying their name in an empty chapel."),
+            deed("K", true, "{first} prayed for their {kin}, like everybody else. Everybody else's prayers were answered.", "They had asked for something else first.", "Cheerful priests."),
+            deed("", false, "{first} was the one it happened to, and people kept pieces of their clothes.", "They don't think that they're the same person who died.", "Crowds with scissors."),
+            deed("", true, "{first} sold the candles, and then the splinters, and then the bones, and there were a great many bones.", "One of the bones was real, and they know which, because it's warm.", "Selling that one by mistake."),
+            deed("f", true, "{first} was sent by the temple to prove it false, and did. {friend} begged them not to write it down.", "They wrote that it was true.", "The temple sending somebody else."),
+            deed("F", true, "{first} was healed that morning, and {friend}, who had never been ill, was dead by noon.", "They'd dreamed of being offered the exchange, and had said yes.", "Good luck."),
+        ],
+        _ => [
+            deed("f", true, "{first} and {friend} had one claim, one tent and one shovel, and by spring they had a fence down the middle of all three.", "{first} moved the fence, an inch a night.", "{friend} measuring it."),
+            deed("", true, "{first} sold the same plot of land to nine people, all of whom built on it.", "It was never theirs in the first place.", "Anybody from that street."),
+            deed("K", true, "{first} struck it rich and sent for their {kin}, who was robbed and killed on the road there.", "The letter said how much money to bring.", "Good news."),
+            deed("", true, "{first} ran the gambling tent, and the house always won, until it won a boy's life savings.", "They won it with a marked card.", "Young men with nothing left to lose."),
+            deed("", false, "{first} grew up with three nurses and a pony, and was fourteen on the day it all went.", "Some of it is still hidden in the chimney of a house that somebody else lives in.", "Being seen counting coins."),
+            deed("", true, "{first} was the one who knew it was running out, and sold up a week before telling anybody.", "They told one person, who sold up too, and who still writes.", "A former neighbor in rags."),
+        ],
+    }
+}

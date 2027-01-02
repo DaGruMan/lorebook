@@ -54,9 +54,13 @@ pub fn Campaign.stranger(c: Campaign, ask: PersonAsk) -> Person {
         // A held role says what kind of life it was, whatever is asked for now.
         let was = walk.clone()
         for w in folk.WALKS { if folk.roles(w).contains(role.text) { was = w.clone() } }
-        let pool: Vec<u64> = []
-        for n in 0..folk.LIVES { let l = folk.life(n); if l.suits(was) && (years > 0 || !l.grown) { pool.push(n) } }
-        which.0 = pool[lives.below(pool.len())]
+        // Most lives are put together from parts. Now and then it is one that was written whole.
+        let whole = lives.below(48) == 0
+        for _ in 0..200 {
+            which.0 = if whole { lives.below(folk.LIVES) } else { folk.LIVES + lives.below(1_000_000_000_000_000) }
+            let l = folk.life(which.0)
+            if l.suits(was) && (years > 0 || !l.grown) { break }
+        }
     }
     let life = folk.life(which.0)
     let others = std.rand.seeded(which.1)

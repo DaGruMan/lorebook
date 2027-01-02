@@ -18,15 +18,16 @@ pub struct Life {
     pub pressed: str,
 }
 
-/// How many lives there are.
+/// How many lives were written whole. They turn up now and then, like a shooting star.
 pub const LIVES: u64 = 26
 
 priv fn lived(walks: str, grown: bool, story: str, here: str, want: str, fear: str, secret: str, pressed: str) -> Life {
     Life { walks: walks.clone(), grown, story: story.clone(), here: here.clone(), want: want.clone(), fear: fear.clone(), secret: secret.clone(), pressed: pressed.clone() }
 }
 
-/// Life number `n`, counted from 0. Any other number gives the last one.
+/// Life number `n`. The first [[LIVES]] were each written whole. Every number after them is put together from parts.
 pub fn life(n: u64) -> Life {
+    if n >= LIVES { return woven(n - LIVES, "") }
     match n {
         0 => lived("arms common trade", true,
             "{first} carried a shield for a lord whose name they won't say. At the ford near {home} the order came to hold, and {first} ran. {friend}, who shared their tent, held. {first} has worked under other people's roofs ever since, and never stays for a second winter.",
@@ -247,9 +248,12 @@ pub struct Circle { pub first: str, pub friend: str, pub kin: str, pub home: str
 pub fn circle(mut rng: std.rand.Rng, name: str) -> Circle {
     let first = std.text.split(name.trim(), " ")[0].clone()
     let friend = first.clone()
-    for _ in 0..20 { if friend != first { break }; friend = first_name(mut rng, one_of(mut rng, STYLES)) }
+    for _ in 0..40 { if !alike(friend, first) { break }; friend = first_name(mut rng, one_of(mut rng, STYLES)) }
     Circle { first, friend, kin: one_of(mut rng, ["sister", "brother", "twin", "father", "mother", "cousin"]), home: place_name(mut rng) }
 }
+
+/// Names that start the same are easy to mix up at the table.
+priv fn alike(a: str, b: str) -> bool { a == b || (a.len() >= 2 && b.len() >= 2 && a.byte(0) == b.byte(0) && a.byte(1) == b.byte(1)) }
 
 pub fn Circle.fill(c: Circle, line: str) -> str {
     line.replace("{first}", c.first).replace("{friend}", c.friend).replace("{kin}", c.kin).replace("{home}", c.home)
@@ -279,13 +283,33 @@ priv fn voice(n: u64) -> Voice {
         16 => Voice { how: "Bored, and sighs before the important part", says: ["Yes, yes, a curse. Everybody has a curse.", "Is this going to take long? There are wolves at six."] },
         17 => Voice { how: "Overly honest, and then sorry for it", says: ["I was going to lie to you, but you looked tired.", "You smell awful. Sorry. That was meant to be hello."] },
         18 => Voice { how: "Mutters, and then says the last word loudly", says: ["Nobody ever asks about the... GOAT.", "It's not as if I wanted to be out here with... BANDITS."] },
-        _ => Voice { how: "Sells everything, even the weather", says: ["Lovely rain, this. You won't find better rain in the valley.", "For you? An answer. For a coin? A good one."] },
+        19 => Voice { how: "Sells everything, even the weather", says: ["Lovely rain, this. You won't find better rain in the valley.", "For you? An answer. For a coin? A good one."] },
+        20 => Voice { how: "Like a teacher with a slow class", says: ["And what do we do when we see a closed gate? Anyone?", "Good question. Wrong, but good."] },
+        21 => Voice { how: "Half in song, and annoyed when somebody joins in", says: ["Oh, the road goes up and the... yes? What?", "There were three fools came over the hill. Hello, all."] },
+        22 => Voice { how: "With long pauses in the wrong places", says: ["I have seen your... horse. It was fine when I... left it.", "You should know that I am... hungry."] },
+        23 => Voice { how: "As if everybody were a little deaf", says: ["I SAID, IT'S A NICE DAY FOR IT.", "NO NEED TO SHOUT. I HEARD YOU THE FIRST TIME."] },
+        24 => Voice { how: "In the third person, when nervous", says: ["Nobody here wants trouble. Least of all this one.", "This one saw nothing, and would like to go on seeing it."] },
+        25 => Voice { how: "Like an old sailor, though they've never been to sea", says: ["Batten down, there's weather in that man's face.", "Steady as she goes, whatever that means."] },
+        26 => Voice { how: "Cheerfully, about terrible things", says: ["Oh, the bridge? Gone! Took two of them with it! Lovely morning, though.", "You'll be dead by Thursday, but you'll have a lovely view."] },
+        27 => Voice { how: "Precisely, and corrects other people's grammar", says: ["Whom. You're looking for whom. And it's behind you.", "Fewer guards, not less. And there are more."] },
+        28 => Voice { how: "In a whisper that carries further than a shout", says: ["Don't tell anyone, but I'm lost.", "Those men over there are robbers. Yes, you, I'm talking about you."] },
+        29 => Voice { how: "As if telling a story by a fire", says: ["It was a day much like today, and the strangers were much like you.", "And that, they thought, was the end of it. It wasn't. Hello."] },
+        30 => Voice { how: "Curt, like somebody who pays by the word", says: ["No. Maybe. How much?", "Road. Closed. Bears."] },
+        31 => Voice { how: "Gently, as if to a nervous horse", says: ["Easy now. Nobody's going to hurt anybody. Put that down.", "There we are. That's better. Now, who sent you?"] },
+        32 => Voice { how: "With a stammer that vanishes when they're angry", says: ["I d-don't want any trouble.", "S-sorry. Was that your f-foot? Then move it."] },
+        33 => Voice { how: "As if everyone here had met before", says: ["There you are! You've changed. Have you eaten?", "Not you again. Oh. Not you at all. Sorry."] },
+        34 => Voice { how: "Apologizes before every sentence", says: ["Sorry, it's only that you're standing on my supper.", "Forgive me, but is that blood yours?"] },
+        35 => Voice { how: "In a voice much too deep for their size", says: ["Good evening. Yes, it was me. People look for somebody else.", "I can sing, too. People have asked me not to."] },
+        36 => Voice { how: "With every third word a curse, and a blush afterward", says: ["That blasted, flaming, pardon me, that gate is shut.", "Rot and ruin, you made me jump. Beg your pardon."] },
+        37 => Voice { how: "Like somebody reading out a notice", says: ["Attention. The inn is full. The stable is not. That is all.", "Be it known that I was here first."] },
+        38 => Voice { how: "Dreamily, and a little late", says: ["Mm? Oh, hello. Were you speaking, or was that the tree?", "I was going to say something. It'll come back. They do."] },
+        _ => Voice { how: "In questions, even when it's an answer", says: ["It's two days to the city? If the bridge is up?", "My name? It's what I told the guard? I think?"] },
     }
 }
 
 pub fn talk(mut rng: std.rand.Rng) -> str {
-    let v = voice(rng.below(20))
-    "${v.how}. “${one_of(mut rng, v.says)}”"
+    let v = voice(rng.below(40))
+    "${v.how}. ${one_of(mut rng, TICS)}. “${one_of(mut rng, v.says)}”"
 }
 
 pub const AGES: Vec<str> = ["barely grown", "in their thirties", "in middle age", "getting old", "very old"]
@@ -316,8 +340,10 @@ pub fn face(mut rng: std.rand.Rng, age: u64) -> str {
 }
 
 pub fn temper(mut rng: std.rand.Rng) -> str { "${one_of(mut rng, VIRTUES)}, but ${one_of(mut rng, FAULTS)}." }
-pub fn habit(mut rng: std.rand.Rng) -> str { "${one_of(mut rng, HABITS)}." }
-pub fn pockets(mut rng: std.rand.Rng) -> str { "${one_of(mut rng, POCKETS)}." }
+/// What they do all the time, and how to tell when they lie.
+pub fn habit(mut rng: std.rand.Rng) -> str { "${one_of(mut rng, HABITS)}. When lying, ${one_of(mut rng, TELLS)}." }
+/// Money, something useful, and something that raises a question.
+pub fn pockets(mut rng: std.rand.Rng) -> str { "${one_of(mut rng, MONEY)}; ${one_of(mut rng, GEAR)}; and ${one_of(mut rng, KEEPSAKES)}." }
 
 /// The commonest are in here more than once.
 priv const KINDS_OF_FOLK: Vec<str> = [
@@ -426,6 +452,30 @@ priv const HABITS: Vec<str> = [
     "Writes down whatever is said to them",
     "Haggles over things that are free",
     "Checks the sky every few minutes",
+    "Hums one line of a song, and never the next",
+    "Eats as if somebody might take it away",
+    "Straightens anything that's crooked",
+    "Pats every dog, and is ignored by all of them",
+    "Draws maps in the dirt and rubs them out",
+    "Keeps one hand on their purse, and it isn't where the money is",
+    "Laughs a beat late",
+    "Gives directions by where things used to be",
+    "Falls asleep in the middle of other people's sentences",
+    "Names everything they own, including the spoon",
+    "Winks, and it's only a twitch",
+    "Spits whenever a certain lord is mentioned",
+    "Asks for everybody's birthday",
+    "Walks on the outside, between the others and the trees",
+    "Breaks twigs while thinking, and sorts them by length",
+    "Salutes, and then looks annoyed with themselves",
+    "Warms their hands at fires that have gone out",
+    "Collects one stone from every place they sleep",
+    "Ties knots that nobody else can undo",
+    "Smells food, books and strangers before trusting them",
+    "Says good night to somebody who isn't there",
+    "Rubs one spot on their wrist",
+    "Knows the price of whatever anyone is wearing",
+    "Waits for others to drink first",
 ]
 
 priv const VIRTUES: Vec<str> = [
@@ -462,21 +512,130 @@ priv const FAULTS: Vec<str> = [
     "can't keep a secret that isn't their own",
 ]
 
-priv const POCKETS: Vec<str> = [
-    "Seven copper pieces, a fishhook and a key to nothing nearby",
-    "A letter, opened and sealed again many times",
-    "Half a loaf, a good knife and a bad map",
-    "A wedding ring on a string, too small for them",
-    "Three teeth in a matchbox, none of them theirs",
-    "A stub of candle and a list of names, two of them crossed out",
-    "A pressed flower and eleven silver pieces",
-    "Loaded dice, and a holy symbol to go with them",
-    "A tiny painted portrait with the face scratched out",
-    "Dried apple, flint, and a toll receipt from yesterday",
-    "A whistle that makes no sound",
-    "Somebody's spectacles, cracked",
-    "A pawn ticket, a button and four gold pieces sewn into the lining",
-    "A bundle of herbs: two for fever, one that isn't",
-    "A child's drawing of a house",
-    "A seal ring, hidden in a heel of cheese",
+/// Ways of speaking that go with any voice.
+priv const TICS: Vec<str> = [
+    "Calls everybody “captain”",
+    "Never says anyone's name right",
+    "Swears by a saint nobody has heard of",
+    "Says “to be fair” before being unfair",
+    "Repeats the last word of whatever was said",
+    "Refers to the weather as if it were a person",
+    "Won't say the word “dead”",
+    "Uses “we”, and is alone",
+    "Ends most things with “so they say”",
+    "Counts points on their fingers, and loses track",
+    "Lowers their voice for numbers",
+    "Drops into another language for insults",
+    "Starts stories in the middle",
+    "Praises people just before refusing them",
+    "Says “no offense”, and then gives some",
+    "Never asks the same question twice",
+    "Uses long words, one in three correctly",
+    "Calls everyone younger “child”, whatever their age",
+    "Compares everything to cheese",
+    "Thanks people for things they haven't done yet",
+    "Talks about themselves as they were ten years ago",
+    "Interrupts themselves with a better idea",
+    "Answers the question before last",
+    "Won't say where they're from, and mentions it constantly",
+]
+
+/// How to tell, for whoever is watching.
+priv const TELLS: Vec<str> = [
+    "they look you straight in the eye, which they never do otherwise",
+    "they give far too much detail",
+    "they touch their ear",
+    "they smile with only one side",
+    "they use your name",
+    "they start with “honestly”",
+    "they get very polite",
+    "they look at the nearest door",
+    "they answer before you've finished asking",
+    "they stop fidgeting",
+    "their accent slips",
+    "they go pink at the neck",
+    "they tell it in exactly the same words each time",
+    "they laugh at their own answer",
+    "they fold their arms, and then notice and unfold them",
+    "they offer you something to eat",
+    "they speak a little slower",
+    "they swear on somebody's grave, and it's a different one each time",
+    "they blink too much",
+    "they turn the question around",
+    "they look up and to the left, like somebody reading",
+    "they say it twice",
+    "they hold their breath afterward",
+    "they're better at it than at the truth",
+]
+
+/// What they have to live on.
+priv const MONEY: Vec<str> = [
+    "Seven copper pieces",
+    "Eleven silver pieces in a sock",
+    "Four gold pieces sewn into the lining",
+    "A purse with more in it than they'd admit to",
+    "Foreign coins that nobody here will change",
+    "One gold piece, bitten",
+    "A purse full of buttons",
+    "Two purses, one of them not theirs",
+    "A promise of payment, signed and worthless",
+    "Coins with the faces filed off",
+    "Exactly enough for the next toll",
+    "No money at all, and an empty purse that they apologize to",
+    "Half of a silver coin, cut clean",
+    "Winnings from last night, still sticky with ale",
+    "A pawn ticket",
+    "A single very old coin with a hole through it",
+]
+
+/// What they use.
+priv const GEAR: Vec<str> = [
+    "a fishhook and line",
+    "flint and a stub of candle",
+    "a good knife and a bad map",
+    "half a loaf in a clean cloth",
+    "dried apple and a toll receipt from yesterday",
+    "a bundle of herbs: two for fever, one that isn't",
+    "a ball of string with nine knots in it",
+    "loaded dice",
+    "a needle and black thread",
+    "a flask that smells of turpentine",
+    "a small hammer",
+    "a holy symbol that isn't of their own faith",
+    "chalk, and very dusty fingers",
+    "a pack of cards with one missing",
+    "somebody's spectacles, cracked",
+    "a lockpick that they call a toothpick",
+    "a tin of boot polish and a tin that only says so",
+    "a whistle that makes no sound",
+    "a folded knife and a folded shirt",
+    "a pot with no lid",
+]
+
+/// What a game master can hang a story on.
+priv const KEEPSAKES: Vec<str> = [
+    "a key to nothing nearby",
+    "a letter, opened and sealed again many times",
+    "a wedding ring on a string, too small for them",
+    "three teeth in a matchbox, none of them theirs",
+    "a list of names, two of them crossed out",
+    "a pressed flower that doesn't grow in this country",
+    "a tiny painted portrait with the face scratched out",
+    "a child's drawing of a house",
+    "a seal ring, hidden in a heel of cheese",
+    "a wanted poster for somebody who looks a lot like them",
+    "a lock of white hair in a silver tube",
+    "a ticket for a ship that sailed a year ago",
+    "a page torn from a prayer book, with an address on it",
+    "a glass eye, warm to the touch",
+    "a medal with the name scratched off",
+    "a doll with one button eye, and the other button in a separate pocket",
+    "a small bell with its tongue wrapped in cloth",
+    "a map of one of the party's home towns",
+    "half of a broken seal",
+    "a finger bone carved like a flute",
+    "a receipt for a coffin, paid in full",
+    "a stone that is always a little wet",
+    "a letter addressed to whoever finds the body",
+    "a compass that doesn't point north, and doesn't waver",
 ]

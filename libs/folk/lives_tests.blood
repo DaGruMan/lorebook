@@ -27,3 +27,16 @@ test "faces and voices are never half written" {
     }
     assert ages_of("Orphan who runs errands") == (0, 0) && ages_of("Retired sailor") == (3, 4) && ages_of("Judge") == (0, 4)
 }
+
+test "a life made from parts is whole, and its parts agree" {
+    let rng = std.rand.seeded(11)
+    for t in TROUBLES {
+        for _ in 0..120 {
+            let l = woven(rng.below(1_000_000_000_000_000), t)
+            for line in [l.story.clone(), l.here.clone(), l.want.clone(), l.fear.clone(), l.secret.clone(), l.pressed.clone()] { assert line.len() > 4 && (line.ends_with(".") || line.ends_with("?")) && !line.contains("  ") }
+            assert l.story.contains("{first}") && l.story.contains("{home}")
+            // Nobody asks after a friend or a relative who isn't in the story.
+            for who in ["{friend}", "{kin}"] { for line in [l.here.clone(), l.want.clone(), l.fear.clone(), l.secret.clone()] { assert !line.contains(who) || l.story.contains(who) } }
+        }
+    }
+}
