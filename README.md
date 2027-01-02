@@ -1,6 +1,6 @@
 # Lorebook
 
-A private campaign notebook for a game master, written in [Blood](https://github.com/anomalyco/blood) 0.0.30 as a
+A private campaign notebook for a game master, to use alongside D&D Beyond, written in [Blood](https://github.com/anomalyco/blood) 0.0.30 as a
 trial of the language. It keeps people, places, items, quests, secrets, factions, events, lore and session notes, links them
 by reading the text, and rolls encounters, items and plots out of them. Initiative stays in D&D Beyond.
 
@@ -24,6 +24,9 @@ by reading the text, and rolls encounters, items and plots out of them. Initiati
 - **Overview** is where a campaign opens: the latest session, its characters and what is still open. From there,
   **Prepare session** puts on one page what happened last, what is still moving and who is likely to come up. While you
   play, one line there adds to the latest session.
+- **Wrap up a session** reads the rough notes you type after a game and suggests what to update: new people and places,
+  who died or turned up, quests and secrets, and who has what now. Each suggestion shows the line it came from. You check
+  them all on one page, and nothing changes until you save. It goes by patterns of words, in the browser, and isn't an AI.
 - **Handouts** are letters and pictures for the players. Show one on the screen with nothing else around it, or save it as a
   file to send. Players have no login of their own.
 - **Generate** rolls scenes, people, maps, items, treasure, loot by the rules, taverns, rumors and villain plots. People come with a look, a wish, a secret and a tie to something already in

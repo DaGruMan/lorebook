@@ -27,7 +27,7 @@ pub fn region_of(kind: str) -> str {
 
 pub fn State.section(s: State) -> Section {
     match s.panel {
-        .Overview | .Prep | .Web => .Overview,
+        .Overview | .Prep | .Wrap | .Web => .Overview,
         .List => .Notes,
         .Show => .Notes,
         .Write => if s.timeline { .Timeline } else { .Notes },
@@ -90,6 +90,7 @@ pub fn draw_overview(s: State, mut v: web.View<Msg>) {
             }
             v.div(class: "row ways") { v =>
                 v.button("go-prep", "Prepare session ${c.latest_session() + 1}", .Go(.Prep), class: "btn")
+                v.button("go-wrap", "Wrap up a session", .AskWrap, class: "btn")
                 v.button("go-fight", "Build an encounter", .BuildFight, class: "btn")
                 v.button("go-web", "Relationships", .Go(.Web), class: "btn")
             }

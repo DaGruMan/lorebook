@@ -1,0 +1,99 @@
+namespace book
+
+fn world() -> Campaign {
+    let all: Vec<Entry> = [
+        Entry { id: "e1", kind: "npc", name: "Mara Vell", status: "alive" },
+        Entry { id: "e2", kind: "npc", name: "Brother Osk", status: "alive" },
+        Entry { id: "e3", kind: "npc", name: "Captain Ilse Renn", status: "missing" },
+        Entry { id: "e4", kind: "item", name: "The Ringer's Glove", status: "in play", who: "e1" },
+        Entry { id: "e5", kind: "quest", name: "Bring back the Captain", status: "open" },
+        Entry { id: "e6", kind: "secret", name: "Mara's brother is the twelfth", status: "hidden", summary: "Joss Vell rowed the twelfth boat." },
+        Entry { id: "e7", kind: "clock", name: "The Wick collects", status: "running", details: [Detail { key: "steps", text: "The Wick learns who burned the ledger\nNo boat in Cray Harbor will carry the party" }] },
+        Entry { id: "e8", kind: "faction", name: "The Lamplighters", status: "hostile" },
+        Entry { id: "e9", kind: "place", name: "The Salt Crown" },
+        Entry { id: "e10", kind: "thread", name: "Who was in the twelfth boat?", status: "open" },
+        Entry { id: "e13", kind: "thread", name: "The Wick wants the ledger paid for", status: "open" },
+        Entry { id: "e11", kind: "character", name: "Adda Calder", status: "active" },
+        Entry { id: "e12", kind: "place", name: "Cray Harbor" },
+    ]
+    Campaign { name: "The Drowned Bell", entries: all }
+}
+
+fn told(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for h in world().wrap_up(text) {
+        out.push(match h.act {
+            .Add => "add ${h.kind} ${h.name}${if h.to.is_empty() { "" } else { " ${h.to}" }}${if h.who.is_empty() { "" } else { " from ${h.who}" }}",
+            .Status => "${h.name}: ${h.to}",
+            .Hand => "${h.name} > ${h.to}",
+            .Tick => "${h.name} tick",
+        })
+    }
+    out
+}
+
+test "new people and places are told apart, and known ones left out" {
+    assert told("They met Pell Marrow in Dunford. Pell told them about Mara and Captain Renn.") == ["add npc Pell Marrow alive", "add place Dunford"]
+    assert told("At the gate stood a girl called Wren.") == ["add npc Wren alive"]
+    assert told("They slept at the Salt Crown with Osk.").is_empty()
+    assert told("They reached the Grey Tower at dawn.") == ["add place Grey Tower"]
+}
+
+test "deaths are noticed however they are put" {
+    let odd: Vec<str> = []
+    for t in ["Osk died.", "Brother Osk was killed by Adda.", "Adda killed Osk.", "They murdered Brother Osk.", "Adda cornered Osk and killed him.", "Osk is dead."] { if told(t) != ["Brother Osk: dead"] { odd.push("$t ${told(t)}") } }
+    assert odd.is_empty()
+    assert told("They killed Old Garrick.") == ["add npc Old Garrick dead"]
+}
+
+test "what didn't happen isn't suggested" {
+    let odd: Vec<str> = []
+    for t in ["They didn't kill Osk.", "Adda nearly killed Osk.", "Osk's brother died.", "Osk killed a rat.", "They want to kill Osk.", "If Osk died, Mara would leave.", "They killed Osk's dog.", "Osk found the dead guard.", "They planned to bring the Captain back.", "Nobody gave the Ringer's Glove to Osk."] { if !told(t).is_empty() { odd.push("$t ${told(t)}") } }
+    assert odd.is_empty()
+}
+
+test "the missing come back, and that can finish a quest" {
+    assert told("They found Captain Renn alive.") == ["Captain Ilse Renn: alive"]
+    assert told("They brought Captain Renn back to the harbor.") == ["Captain Ilse Renn: alive", "Bring back the Captain: done"]
+    assert told("Mara has vanished. Later Mara returned.").is_empty()
+}
+
+test "items change hands" {
+    assert told("Mara gave the Ringer's Glove to Adda.") == ["The Ringer's Glove > e11"]
+    assert told("They gave Osk the Ringer's Glove.") == ["The Ringer's Glove > e2"]
+    assert told("Adda took the Ringer's Glove.") == ["The Ringer's Glove > e11"]
+    assert told("They left the Ringer's Glove at the Salt Crown.") == ["The Ringer's Glove > e9"]
+    assert told("The Ringer's Glove was destroyed.") == ["The Ringer's Glove: destroyed"]
+    assert told("Mara has the Ringer's Glove.").is_empty()
+    assert told("They gave the Ringer's Glove to Pell Marrow.") == ["add npc Pell Marrow alive", "The Ringer's Glove > #0"]
+}
+
+test "secrets, threads, clocks and factions move on" {
+    assert told("Osk admitted that Mara's brother rowed the twelfth boat.") == ["Mara's brother is the twelfth: revealed", "Who was in the twelfth boat?: resolved"]
+    assert told("The Wick learned who burned the ledger.") == ["The Wick collects tick"]
+    assert told("The party allied with the Lamplighters.") == ["The Lamplighters: allied"]
+}
+
+test "an errand becomes a quest from whoever gave it" {
+    assert told("Mara asked them to find the missing boat, for 50 gold.") == ["add quest Find the missing boat open from e1"]
+    assert told("Pell Marrow hired them to guard the lamp.") == ["add npc Pell Marrow alive", "add quest Guard the lamp open from #0"]
+    assert told("Mara asked them to bring back the Captain.").is_empty()
+}
+
+test "odd notes of a session do no harm" {
+    for t in ["", "\n\n", ".", "'s", "É", "“Ünder” 倀倀 İİ killed him.", "him killed him", "the the the", "gave", "Killed her", "Mara", "Mara's", "to them to ", "Mara asked them to ", "Ringer's Glove was"] { let _ = world().wrap_up(t) }
+    let long = ""
+    for i in 0..300 { long.push("They met Aba$i Bell$i. ") }
+    assert world().wrap_up(long).len() <= 40
+}
+
+test "taking a hint changes only what it says" {
+    let glove = Entry { kind: "item", name: "Glove", who: "e1", status: "in play" }
+    glove.take_hint(Hint { act: .Hand, name: "", kind: "item", to: "e2" }, "e2", 3)
+    assert glove.who == "e2" && glove.past == ["e1"] && glove.status == "in play"
+    let clock = Entry { kind: "clock", name: "C", status: "running", details: [Detail { key: "steps", text: "One\nTwo" }] }
+    clock.take_hint(Hint { act: .Tick, name: "", kind: "clock", to: "One" }, "", 3)
+    // The same again does nothing, because that step has happened.
+    clock.take_hint(Hint { act: .Tick, name: "", kind: "clock", to: "One" }, "", 3)
+    assert clock.ticks == [3]
+}
