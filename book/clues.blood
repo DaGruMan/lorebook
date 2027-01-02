@@ -1,0 +1,154 @@
+/// Which clues to a secret the players have found, and a recap of what they know that keeps the rest quiet.
+namespace book
+
+/// One way to find out a secret. `found` is the session it was found in, or 0 when nobody remembers which.
+@derive(Eq, Show)
+pub struct Clue { pub text: str, pub found: Option<u64> = .None }
+
+/// The found clues are a detail of their own, so that older notebooks stay as they are. Each line is a session and a clue.
+priv const FOUND: str = "found"
+
+priv fn Entry.found_clues(e: Entry) -> Vec<Clue> {
+    let out: Vec<Clue> = []
+    for line in e.detail(FOUND).lines() {
+        let spot: Option<u64> = try line.find(" ")
+        let .Some(at) = spot else { continue }
+        out.push(Clue { text: line[at + 1..line.len()].trim(), found: .Some(std.num.parse_u64(line[0..at]) ?? 0) })
+    }
+    out
+}
+
+priv fn Entry.keep_found(mut e: Entry, all: Vec<Clue>) {
+    let lines: Vec<str> = []
+    for c in all { if c.found is .Some(n) { lines.push("$n ${c.text}") } }
+    if lines.is_empty() { e.details.retain({ d => d.key != FOUND }) } else { e.set_detail(FOUND, std.text.join(lines, "\n")) }
+}
+
+/// A secret's clues, a sentence or a line each. One that was found stays, even when its sentence is gone.
+pub fn Entry.clues(e: Entry) -> Vec<Clue> {
+    let out: Vec<Clue> = []
+    if e.kind != "secret" { return out }
+    for text in recall.sentences(e.detail("clues")) { out.push(Clue { text: text.clone() }) }
+    for f in e.found_clues() {
+        let there = false
+        for c in mut out { if c.text == f.text { c.found = f.found; there = true } }
+        if !there { out.push(f.clone()) }
+    }
+    out
+}
+
+/// Marks a clue as found in `session`, or as not found. Finding the first one hints at the secret.
+pub fn Entry.find_clue(mut e: Entry, text: str, session: Option<u64>) {
+    let all = e.clues()
+    let known = false
+    for c in mut all { if c.text == text { c.found = session; known = true } }
+    if !known { return }
+    e.keep_found(all)
+    if session is .Some(_) && (e.status == "hidden" || e.status.is_empty()) { e.status = "hinted at" }
+}
+
+/// Changes what the clues say. A found clue that is only put in other words stays found.
+pub fn Entry.write_clues(mut e: Entry, move text: str) {
+    let old = recall.sentences(e.detail("clues"))
+    let new = recall.sentences(text)
+    if old.len() == new.len() {
+        let all = e.found_clues()
+        for c in mut all {
+            for i in 0..old.len() { if old[i] == c.text { c.text = new[i].clone(); break } }
+        }
+        e.keep_found(all)
+    }
+    e.set_detail("clues", move text)
+}
+
+/// A clue the players have. `at` is its secret's position in the campaign's entries.
+@derive(Eq, Show)
+pub struct Known { pub at: u64, pub text: str, pub session: u64 }
+
+/// The clues found to secrets that aren't out yet, the oldest first: those are the easiest to forget.
+pub fn Campaign.known_clues(c: Campaign) -> Vec<Known> {
+    let out: Vec<Known> = []
+    for i in 0..c.entries.len() {
+        let e = c.entries[i]
+        if e.trashed || e.status == "revealed" { continue }
+        for x in e.clues() { if x.found is .Some(n) { out.push(Known { at: i, text: x.text.clone(), session: n }) } }
+    }
+    out.sort_by { (a: Known, b: Known) -> Ordering => a.session.cmp(b.session) }
+    out
+}
+
+// ── The recap ────────────────────────────────────────────────────────────────
+
+/// A recap for the players, and the sentences kept out of it because they come close to a secret.
+@derive(Eq, Show)
+pub struct Recap { pub text: str, pub left: Vec<str> }
+
+/// More than this and nobody listens.
+priv const MOST_KNOWN: u64 = 8
+
+/// How many of the telling words of `text` are in `line`, and how many there are.
+priv fn shared(line: str, text: str) -> (u64, u64) {
+    let here = telling(line)
+    let wanted = telling(text)
+    let hits: u64 = 0
+    for w in wanted { if here.contains(w) { hits += 1 } }
+    (hits, wanted.len())
+}
+
+/// Whether `line` says much of what a secret says. It goes by words, so a secret told in other words gets past it.
+priv fn Campaign.gives_away(c: Campaign, line: str) -> bool {
+    for e in c.entries {
+        if e.trashed { continue }
+        let quiet: Vec<str> = []
+        if e.kind == "secret" && e.status != "revealed" {
+            quiet.push(e.name.clone())
+            for s in recall.sentences(e.summary) { quiet.push(s.clone()) }
+            for s in recall.sentences(e.body) { quiet.push(s.clone()) }
+            for x in e.clues() { if x.found is .None { quiet.push(x.text.clone()) } }
+        }
+        if e.kind == "handout" { for s in recall.sentences(e.detail("private")) { quiet.push(s.clone()) } }
+        for q in quiet {
+            let n = shared(line, q)
+            // Two words of three are only a hint, such as the wet letter they have seen.
+            if (n.0 >= 3 && n.0 * 3 >= n.1 * 2) || (n.0 == 2 && n.1 == 2) { return true }
+        }
+    }
+    false
+}
+
+priv fn bullets(title: str, rows: Vec<str>) -> str {
+    if rows.is_empty() { return "" }
+    "\n$title\n- ${std.text.join(rows, "\n- ")}\n"
+}
+
+/// What happened last time, what the players know so far, and what they set out to do.
+pub fn Campaign.recap(c: Campaign) -> Recap {
+    let latest = c.latest_session()
+    let left: Vec<str> = []
+    let told: Vec<str> = []
+    let quests: Vec<str> = []
+    let known: Vec<str> = []
+    for e in c.entries {
+        if e.trashed { continue }
+        if e.kind == "session" && latest > 0 && e.session == latest {
+            for s in recall.sentences("${e.summary}\n${e.body}") { if c.gives_away(s) { left.push(s.clone()) } else { told.push(s.clone()) } }
+        }
+        if e.kind == "quest" && (e.status == "open" || e.status.is_empty()) {
+            let who = c.called(e.who)
+            quests.push("${e.name}${if who.is_empty() { "" } else { ", for $who" }}")
+        }
+        if e.kind == "secret" && e.status != "revealed" { for s in recall.sentences(e.detail("known")) { known.push(s.clone()) } }
+    }
+    // The newest clues, if there are too many, and those in the order they were found.
+    let clues = c.known_clues()
+    let from = if clues.len() > MOST_KNOWN { clues.len() - MOST_KNOWN } else { 0 }
+    for i in from..clues.len() {
+        let x = clues[i]
+        known.push(if x.session > 0 { "${x.text} (session ${x.session})" } else { x.text.clone() })
+    }
+    let out = "Previously on ${if c.name.is_empty() { "our campaign" } else { c.name }}\n"
+    if !told.is_empty() { out.push("\n${std.text.join(told, " ")}\n") }
+    out.push(bullets("What you know so far", known))
+    out.push(bullets("What you set out to do", quests))
+    Recap { text: out, left }
+}

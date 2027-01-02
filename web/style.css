@@ -259,6 +259,12 @@ summary:hover{color:var(--vellum)}
 .handout p{white-space:pre-wrap;overflow-wrap:anywhere}
 .handout .btn{color:#6b5a3c;border-color:#b9a57c;font-size:16px}
 .recap .whole{color:var(--vellum);white-space:pre-wrap}
+.found{list-style:none;margin:0 0 20px;padding:0}
+.found li{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;padding:4px 2px;border-bottom:1px solid var(--line)}
+.found label,.found p{flex:1 1 260px;margin:0;overflow-wrap:anywhere}
+.found label{display:flex;flex-direction:row;align-items:center;gap:12px;min-height:44px;color:var(--vellum);font-size:inherit}
+.found input{flex:none;width:22px;height:22px;min-height:0;margin:0;accent-color:var(--gilt)}
+.found select{width:auto;margin:0}
 .soon{list-style:none;margin:0;padding:0}
 .soon li{padding:6px 2px;border-bottom:1px solid var(--line)}
 .soon b{color:var(--gilt);font-weight:400}

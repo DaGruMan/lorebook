@@ -71,6 +71,36 @@ pub fn draw_clock(e: book.Entry, mut v: web.View<Msg>) {
     }
 }
 
+/// Which clues the players have found.
+pub fn draw_clues(s: State, e: book.Entry, mut v: web.View<Msg>) {
+    let all = e.clues()
+    if all.is_empty() { return }
+    let latest = s.campaign.latest_session()
+    v.section(key: "clues", label: "Clues they have found", class: "clues") { v =>
+        v.h3 { v => v.text("Clues they have found") }
+        v.ul(class: "found") { v =>
+            for i in 0..all.len() {
+                let x = all[i]
+                let key = "clue-$i"
+                v.li(key: key) { v =>
+                    v.label { v =>
+                        v.checkbox("found", "", x.found is .Some(_)) { on => .FindClue(x.text.clone(), if on { .Some(latest) } else { .None }) }
+                        v.span { v => v.text(x.text) }
+                    }
+                    if x.found is .Some(n) {
+                        v.select(key: "when") { v =>
+                            v.aria(.Label("When they found it"))
+                            v.on_change { move t => .FindClue(x.text.clone(), .Some(std.num.parse_u64(t) ?? 0)) }
+                            v.option("0", "Not sure when", n == 0)
+                            for k in 1..=std.num.max(latest, n) { v.option("$k", "Session $k", n == k) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn draw_details(e: book.Entry, mut v: web.View<Msg>) {
     for d in book.details_of(e.kind) {
         // A stat block has a place of its own. See [[draw_stats]].

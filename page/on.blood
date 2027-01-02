@@ -37,6 +37,7 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
     sub.storage(HERE) { move id => .Remembered(move id) }
     sub.clipboard("prompt") { ok => .Copied(ok) }
     sub.clipboard("prep") { ok => .PrepCopied(ok) }
+    sub.clipboard("recap") { ok => .RecapCopied(ok) }
     sub.files("picture") { move r => .PictureRead(move r) }
     sub.route { move a => .Arrive(move a) }
     sub.visible { on => .Visible(on) }
@@ -990,9 +991,15 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             }
             s.touch(mut c)
         },
+        .FindClue(text, session) => s.change(mut c) { mut e: book.Entry => e.find_clue(text, session) },
+        .Recap => { s.recap = s.shelf.campaign(s.here).recap(); s.recap_of = s.here.clone(); s.prep_note = Note {} },
+        .RecapText(t) => s.recap.text = move t,
+        .RecapKeep(i) => if i < s.recap.left.len() { s.recap.text.push("\n${s.recap.left[i]}\n"); let rest: Vec<str> = []; for k in 0..s.recap.left.len() { if k != i { rest.push(s.recap.left[k].clone()) } }; s.recap.left = move rest },
+        .CopyRecap => c.clipboard_write(s.recap.text.clone(), reply_key: "recap"),
+        .RecapCopied(ok) => s.prep_note = if ok { said("The recap is copied.") } else { wrong("The browser didn't allow copying.") },
         .Detail(key, text) => {
             let .Some(i) = s.open_at() else { return }
-            s.shelf.entries[i].set_detail(key, move text)
+            if key == "clues" { s.shelf.entries[i].write_clues(move text) } else { s.shelf.entries[i].set_detail(key, move text) }
             s.touch(mut c)
         },
         .Who(id) => s.change(mut c) { mut e: book.Entry => e.hand_to(id.clone()) },

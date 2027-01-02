@@ -169,7 +169,7 @@ pub fn draw_wrap(s: State, mut v: web.View<Msg>) {
     v.div(key: "wrap", id: "wrap", class: "page scroll") { v =>
         v.button("to-overview", "‹ Overview", .Go(.Overview), class: "link")
         v.h2 { v => v.text("Wrap up a session") }
-        v.p { v => v.text("Write what happened, as roughly as you like. Lorebook then suggests what to update: new people and places, who died, quests and secrets, and who has what now. Nothing changes until you say so.") }
+        v.p { v => v.text("Write what happened, as roughly as you like. Lorebook then suggests what to update: new people and places, who died, quests, secrets and the clues they found, and who has what now. Nothing changes until you say so.") }
         v.el("fieldset", class: "wrap-form") { v =>
             v.aria(.Label("Your notes"))
             if busy { v.attr("disabled", "") }
@@ -225,7 +225,7 @@ priv fn draw_hints(s: State, busy: bool, mut v: web.View<Msg>) {
 priv fn says(h: book.Hint) -> str {
     match h.act {
         .Add => "New",
-        .Tick => "${h.name}: this happens",
+        .Tick => if h.kind == "secret" { "A clue to “${h.name}” is found:" } else { "${h.name}: this happens" },
         .Hand => "${h.name} goes to",
         .Status => if h.kind == "faction" { "${h.name}, toward the party:" } else if h.kind == "npc" || h.kind == "character" || h.kind == "item" { "${h.name} is now" } else { "${book.kind_name(h.kind)} “${h.name}” is now" },
     }
@@ -269,7 +269,7 @@ priv fn draw_hint(s: State, i: u64, mut v: web.View<Msg>) {
                     for e in s.campaign.entries { if !e.trashed && (book.is_somebody(e.kind) || e.kind == "place") { v.option(e.id, e.name, e.id == h.to) } }
                 }
             },
-            .Tick => v.p(class: "what wide") { v => v.text("${h.name}: “${h.to}” happens") },
+            .Tick => v.p(class: "what wide") { v => v.text(if h.kind == "secret" { "${says(h)} “${h.to}”" } else { "${h.name}: “${h.to}” happens" }) },
         }
         v.p(class: "note") { v => v.text("${added_as(h)}“${book.clip(h.why, 220)}”") }
     }

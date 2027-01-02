@@ -1,0 +1,51 @@
+namespace page
+
+fn clue_book() -> book.Shelf {
+    book.Shelf {
+        campaigns: [book.Title { id: "c1", name: "Test" }, book.Title { id: "c2", name: "Other" }],
+        next_id: 4,
+        entries: [
+            book.Entry { id: "e1", kind: "secret", name: "Osk is the thief", campaign: "c1", status: "hidden", rev: 1, details: [book.Detail { key: "clues", text: "Mud on his boots. A receipt in his bible." }] },
+            book.Entry { id: "e2", kind: "session", name: "Session 1", campaign: "c1", session: 1, body: "They dined late. Osk is the thief.", rev: 1 },
+            book.Entry { id: "e3", kind: "session", name: "Session 2", campaign: "c1", session: 2, body: "They slept.", rev: 1 },
+        ],
+    }
+}
+
+fn clue_page() -> web.TestApp<State, Msg> fails { std.NotFound } {
+    let t = web.TestApp.new(app(), ())?
+    t.reply_json(t.pending_fetches()[0].0, 200, book.Notebook { shelf: clue_book(), claude: false })
+    t.send(.Enter("c1"))
+    t
+}
+
+test "ticking a clue keeps when it was found, and typing in it doesn't lose that" {
+    let t = clue_page()?
+    t.send(.Open("e1"))
+    assert t.render_html().contains("Clues they have found")
+    t.send(.FindClue("Mud on his boots.", .Some(2)))
+    assert t.state().shelf.entries[0].clues()[0].found == .Some(2)
+    assert t.state().shelf.entries[0].status == "hinted at"
+    t.send(.Detail("clues", "Red mud on his boots. A receipt in his bible."))
+    assert t.state().shelf.entries[0].clues()[0] == book.Clue { text: "Red mud on his boots.", found: .Some(2) }
+    t.send(.Go(.Prep))
+    let html = t.render_html()
+    assert html.contains("What they know, and may have forgotten") && html.contains("Session 2, a clue to")
+}
+
+test "the recap is a draft to change, and stays with its campaign" {
+    let shelf = clue_book()
+    shelf.entries[2].trashed = true
+    let t = web.TestApp.new(app(), ())?
+    t.reply_json(t.pending_fetches()[0].0, 200, book.Notebook { shelf, claude: false })
+    t.send(.Enter("c1"))
+    t.send(.Recap)
+    assert t.state().recap.left == ["Osk is the thief."] && !t.state().recap.text.contains("thief")
+    t.send(.RecapText("They dined."))
+    t.send(.RecapKeep(0))
+    t.send(.RecapKeep(0))
+    assert t.state().recap.text == "They dined.\nOsk is the thief.\n" && t.state().recap.left.is_empty()
+    t.send(.Enter("c2"))
+    t.send(.Go(.Prep))
+    assert !t.render_html().contains("They dined.")
+}

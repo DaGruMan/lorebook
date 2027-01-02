@@ -86,7 +86,12 @@ priv fn Campaign.lines(c: Campaign, title: str, rows: Vec<u64>) -> str {
 pub fn Entry.gist(e: Entry) -> str {
     match e.kind {
         "clock" => if e.next_step().is_empty() { e.summary.clone() } else { "Next: ${e.next_step()}" },
-        "secret" => if e.detail("clues").trim().is_empty() { e.summary.clone() } else { clip(e.detail("clues").trim(), 200) },
+        "secret" => {
+            let open: Vec<str> = []
+            let some = false
+            for x in e.clues() { if x.found is .None { open.push(x.text.clone()) } else { some = true } }
+            if open.is_empty() { e.summary.clone() } else if some { clip("Still to find: ${std.text.join(open, " ")}", 200) } else { clip(e.detail("clues").trim(), 200) }
+        },
         _ => if e.summary.is_empty() { clip(e.body, 200) } else { e.summary.clone() },
     }
 }
@@ -100,6 +105,9 @@ pub fn Campaign.prep_text(c: Campaign) -> str {
         out.push("\nLast time: ${e.name}\n${e.summary}\n${e.body}\n")
     }
     out.push(c.lines("Also last session", p.since))
+    let known: Vec<str> = []
+    for x in c.known_clues() { known.push("${x.text}${if x.session > 0 { " (session ${x.session})" } else { "" }}") }
+    out.push(bullets("What they know, and may have forgotten", known))
     out.push(c.lines("Open quests", p.quests))
     out.push(c.lines("Ticking clocks", p.clocks))
     out.push(c.lines("Loose threads", p.threads))
