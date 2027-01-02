@@ -1,0 +1,182 @@
+/// Connecting an AI of one's own. Its address and key stay in this browser, and questions go straight from here to it:
+/// the server is never told, so they can't be in the notebook's file, its copies or its backups.
+namespace page
+
+/// Where the browser keeps it, for good or until the tab is closed.
+pub const AI: str = "lorebook-ai"
+pub const AI_HERE: str = "lorebook-ai-tab"
+
+/// One on the person's own computer may take its time.
+priv const PATIENCE: u32 = 600_000
+
+priv const KINDS: Vec<(str, str)> = [
+    ("https://api.anthropic.com", "Claude (Anthropic)"),
+    ("https://api.openai.com/v1", "ChatGPT (OpenAI)"),
+    ("https://generativelanguage.googleapis.com/v1beta/openai", "Gemini (Google)"),
+    ("https://openrouter.ai/api/v1", "OpenRouter"),
+    ("http://localhost:11434", "Ollama, on this computer"),
+    ("http://localhost:1234", "LM Studio, on this computer"),
+]
+
+pub fn State.has_ai(s: State) -> bool { !s.demo && !s.ai.address.is_empty() }
+
+/// Something is there to answer: the person's own AI, or Claude Code beside the server.
+pub fn State.can_ask(s: State) -> bool { s.claude || s.has_ai() }
+
+/// At the start of a sentence, and in the middle of one.
+pub fn State.ai_name(s: State) -> str { if s.has_ai() { "Your AI" } else { "Claude" } }
+pub fn State.ai_short(s: State) -> str { if s.has_ai() { "your AI" } else { "Claude" } }
+
+priv fn State.put(mut s: State, why: Why, ai: book.Ai, door: book.Door, prompt: str, mut c: web.Cmds<Msg>) {
+    // Nothing that is only meant for Lorebook's server goes along.
+    let req = web.Request { method: .Post, url: door.url.clone(), body: .Json(ai.body(door, prompt)), headers: ai.headers(door), timeout_ms: PATIENCE }
+    let id = c.fetch(move req)
+    s.waiting.push((id, why.clone()))
+}
+
+pub fn State.ask_own(mut s: State, move errand: Errand, move ask: book.Ask, mut c: web.Cmds<Msg>) {
+    let door = s.ai.door() catch { _ => { s.note_for(errand, wrong("Connect your AI again: its address can't be read.")); return } }
+    if door.near { ask.room = book.NEAR_BYTES }
+    match s.prompt(ask) {
+        .Err(why) => s.note_for(errand, wrong(why)),
+        .Ok(prompt) => {
+            s.note_for(errand, said("Your AI is thinking…"))
+            s.asking = .Some(Asking { errand: move errand, job: "", seconds: 0, campaign: s.here.clone() })
+            let ai = s.ai.clone()
+            s.put(.OwnAi, ai, door, prompt, mut c)
+        },
+    }
+}
+
+/// Stops waiting for an answer.
+pub fn State.give_up(mut s: State, mut c: web.Cmds<Msg>) {
+    for w in s.waiting { if w.1 is .OwnAi { c.abort(w.0) } }
+    s.waiting.retain({ w => !(w.1 is .OwnAi) })
+    s.stop_asking("")
+}
+
+pub fn State.try_ai(mut s: State, mut c: web.Cmds<Msg>) {
+    if s.ai_tried is .Some(_) { return }
+    let ai = book.Ai { address: s.ai_typed.address.trim(), model: s.ai_typed.model.trim(), key: s.ai_typed.key.trim() }
+    let door = ai.door() catch {
+        book.Refusal.Invalid(why) => { s.ai_note = wrong(why); return },
+        _ => return,
+    }
+    if ai.model.is_empty() { s.ai_note = wrong("Give the name of the model to use."); return }
+    s.ai_note = said("Trying it…")
+    s.ai_tried = .Some(ai.clone())
+    s.put(.TryAi, ai, door, "Answer with the single word: ready", mut c)
+}
+
+pub fn State.drop_ai(mut s: State, mut c: web.Cmds<Msg>) {
+    s.give_up(mut c)
+    s.ai = book.Ai {}
+    s.ai_typed = book.Ai {}
+    s.ai_note = said("Disconnected. This browser has forgotten the address and the key.")
+    c.storage_remove(AI)
+    c.storage_remove(AI_HERE, kind: .Session)
+}
+
+priv fn trouble_of(e: web.NetError, near: bool) -> str {
+    match e {
+        .Status(code, body) => book.read_trouble(code, body),
+        .Timeout => "Your AI took too long.",
+        .TooLarge => "Your AI's answer was too long to take in.",
+        _ => if near {
+            "Nothing on this computer could be reached at that address. Check that the AI is running, that the browser may reach apps on this device, and that the AI allows this website. In Ollama that's the OLLAMA_ORIGINS setting, and in LM Studio it's “Enable CORS”."
+        } else {
+            "Your AI couldn't be reached. Check the address and your connection. Some services also refuse to be asked straight from a browser."
+        },
+    }
+}
+
+/// An answer came, or didn't.
+pub fn State.ai_said(mut s: State, trying: bool, move result: Result<web.Response, web.NetError>, mut c: web.Cmds<Msg>) {
+    let ai = if trying { s.ai_tried.take() ?? book.Ai {} } else { s.ai.clone() }
+    let door = ai.door() ?? book.Door { url: "", anthropic: false, near: false }
+    let answer: Result<str, str> = match result {
+        .Err(e) => .Err(trouble_of(e, door.near)),
+        .Ok(res) => match (try book.read_answer(door, res.text())) {
+            .Ok(text) => .Ok(text),
+            .Err(book.Refusal.Invalid(why)) => .Err(why),
+            .Err(_) => .Err("Your AI's answer couldn't be read."),
+        },
+    }
+    if !trying {
+        match answer { .Ok(text) => s.take_answer(move text), .Err(why) => s.stop_asking(why) }
+        return
+    }
+    let _text = match answer { .Ok(t) => t, .Err(why) => { s.ai_note = wrong(why); return } }
+    s.ai_note = said("It works. You'll find it under Ask and Generate, and beside each page.")
+    let kept = std.json.encode(ai)
+    if s.ai_keep {
+        c.storage_set(AI, kept)
+        c.storage_remove(AI_HERE, kind: .Session)
+    } else {
+        c.storage_set(AI_HERE, kept, kind: .Session)
+        c.storage_remove(AI)
+    }
+    s.ai = move ai
+}
+
+// ── What it looks like ───────────────────────────────────────────────────────
+
+/// A way to connect one, where it would be used.
+pub fn draw_ai_way(s: State, mut v: web.View<Msg>) {
+    if s.demo { return }
+    if s.has_ai() && s.asking is .Some(_) { v.button("ai-stop", "Stop", .StopAsking, class: "btn quiet"); return }
+    if !s.can_ask() { v.button("ai-way", "Connect your own AI", .AskAi, class: "btn quiet") }
+}
+
+pub fn draw_ai(s: State, mut v: web.View<Msg>) {
+    let a = s.ai_typed
+    let door: Option<book.Door> = match (try a.door()) { .Ok(d) => .Some(d), .Err(_) => .None }
+    let near = if door is .Some(d) { d.near } else { false }
+    v.el("dialog", key: box_key(.Ai), label: "Your AI") { v =>
+        v.form("ai", "", { move _f => .TryAi }) { v =>
+            v.h2 { v => v.text("Your AI") }
+            v.p { v => v.text("Lorebook works without one. If you connect your own, it can write people and encounters to fit your world, answer harder questions and look for contradictions.") }
+            v.label { v =>
+                v.text("Which one ")
+                v.select(key: "ai-kind") { v =>
+                    v.on_change { move t => .AiKind(t) }
+                    let known = false
+                    for k in KINDS { if k.0 == a.address { known = true } }
+                    v.option("", "Another one", !known)
+                    for k in KINDS { v.option(k.0, k.1, k.0 == a.address) }
+                }
+            }
+            v.label { v =>
+                v.text("Address ")
+                v.field("ai-address", "", a.address, autocomplete: "off", placeholder: "https://", attrs: [("spellcheck", "false"), ("autocapitalize", "off")]) { move t => .Ai(.Address, t) }
+            }
+            v.label { v =>
+                v.text("Model ")
+                v.field("ai-model", "", a.model, autocomplete: "off", placeholder: if a.address.contains("api.anthropic.com") { "claude-opus-5-6" } else { "Its name, as your AI's own pages write it" }, attrs: [("spellcheck", "false"), ("autocapitalize", "off")]) { move t => .Ai(.Model, t) }
+            }
+            v.label { v =>
+                v.text(if near { "Key, if it asks for one " } else { "Key " })
+                v.field("ai-key", "", a.key, kind: .Password, autocomplete: "off") { move t => .Ai(.Key, t) }
+            }
+            v.label(class: "tick") { v =>
+                v.checkbox("ai-keep", "", s.ai_keep) { on => .AiKeep(on) }
+                v.text("Remember it in this browser. Don't on a computer you share.")
+            }
+            v.p(class: "note") { v => v.text("The key is kept in this browser only. It never goes to Lorebook's server, so it isn't in your notes, copies or backups.") }
+            v.p(class: "note") { v =>
+                v.text(if door is .Some(d) { "When you ask it something, your question and the notes it needs, secrets included, go to ${host_of(d.url)}. Nothing is sent until then, and a paid service may charge you for each answer." } else { "Nothing is sent to an AI until you ask it something." })
+            }
+            draw_note("ai-note", s.ai_note, mut v)
+            v.div(class: "row") { v =>
+                v.submit(if s.ai_tried is .Some(_) { "Trying it…" } else { "Connect and try it" }, class: "btn gold")
+                v.button("close", "Close", .Close(.Ai), class: "btn quiet")
+                if s.has_ai() { v.button("ai-drop", "Disconnect", .DropAi, class: "link") }
+            }
+        }
+    }
+}
+
+priv fn host_of(url: str) -> str {
+    let bits = std.text.split(url, "/")
+    if bits.len() > 2 { bits[2].clone() } else { url.clone() }
+}

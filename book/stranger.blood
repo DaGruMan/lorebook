@@ -84,6 +84,10 @@ pub fn Campaign.stranger(c: Campaign, ask: PersonAsk) -> Person {
         Part { slot: "pressed", text: circle.fill(life.pressed), template: from.clone() },
         line_of(ask, "pockets", folk.pockets(mut bags)),
     ]
+    // What was written rather than rolled is held as it is.
+    for i in 0..parts.len() {
+        if kept(ask.keep, parts[i].slot) is .Some(x) { if x.template == WRITTEN { parts[i] = x } }
+    }
     for x in p.parts {
         if x.slot == "haunt" { parts.push(x.clone()) }
         if x.slot == "tie" {

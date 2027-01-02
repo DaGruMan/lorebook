@@ -419,3 +419,4 @@ summary:hover{color:var(--vellum)}
 .suggest{display:flex;align-items:flex-end;gap:10px;margin:0 0 12px}
 .suggest label{flex:1;margin:0}
 .by-rules .btn.quiet.wide{margin-top:8px}
+label.tick{display:flex;align-items:center;gap:9px;min-height:44px;color:var(--vellum);font-size:16px}

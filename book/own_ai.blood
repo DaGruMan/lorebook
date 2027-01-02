@@ -1,0 +1,122 @@
+/// An AI of the person's own: how to ask it, and how to read what it says. The page talks to it straight from the
+/// browser. The server never learns its address or its key, so neither can end up in the notebook, a copy or a backup.
+namespace book
+
+/// Where it is, which model to use, and the key if it wants one.
+@derive(std.Json, Eq)
+pub struct Ai {
+    pub address: str = "",
+    pub model: str = "",
+    pub key: str = "",
+}
+
+/// A place to send a question, and the way it likes to be asked.
+@derive(Eq, Show)
+pub struct Door {
+    pub url: str,
+    /// Anthropic's own way of asking. Everybody else follows OpenAI's.
+    pub anthropic: bool,
+    /// It runs on this computer.
+    pub near: bool,
+}
+
+@derive(std.Json)
+priv struct Turn { role: str, content: str }
+
+@derive(std.Json)
+priv struct OpenAsk { model: str, messages: Vec<Turn>, stream: bool }
+
+@derive(std.Json)
+priv struct ClaudeAsk { model: str, max_tokens: u64, messages: Vec<Turn> }
+
+/// The most of the notes, in bytes, that goes to an AI on this computer. Those often read only a few thousand words
+/// at once, and drop the rest without a word.
+pub const NEAR_BYTES: u64 = 9_000
+
+/// The address to ask at, from what somebody typed: a site, the start of its API, or the whole address.
+pub fn Ai.door(a: Ai) -> Door fails { Refusal } {
+    let typed = a.address.trim()
+    if typed.is_empty() { fail .Invalid("Give the address of your AI.") }
+    if typed.contains(" ") || typed.contains("?") || typed.contains("#") || typed.contains("@") { fail .Invalid("That doesn't look like a web address.") }
+    let low = std.text.lower(typed)
+    let secure = !low.starts_with("http://")
+    let bare = if low.starts_with("https://") { typed[8..].clone() } else if low.starts_with("http://") { typed[7..].clone() } else { typed.clone() }
+    while bare.ends_with("/") { bare = bare[0..bare.len() - 1].clone() }
+    let pieces = std.text.split(bare, "/")
+    let host = std.text.lower(pieces[0])
+    let name = std.text.split(host, ":")[0].clone()
+    if name.is_empty() { fail .Invalid("That doesn't look like a web address.") }
+    let near = name == "localhost" || name == "127.0.0.1"
+    if !near && !secure { fail .Invalid("An address on the internet has to start with https://, or your key and notes could be read on the way. Without it, only localhost works.") }
+    if !near && !name.contains(".") { fail .Invalid("That doesn't look like a web address.") }
+    let path = bare[pieces[0].len()..].clone()
+    let anthropic = name == "api.anthropic.com" || path.ends_with("/messages")
+    let end = if anthropic { "/messages" } else { "/chat/completions" }
+    if !path.ends_with(end) { path = if path.is_empty() { "/v1$end" } else { "$path$end" } }
+    // Without "https://" in front, this computer is meant to be asked the plain way.
+    let scheme = if near && !low.starts_with("https://") { "http" } else { "https" }
+    Door { url: "$scheme://$host$path", anthropic, near }
+}
+
+/// The question as that address wants it.
+pub fn Ai.body(a: Ai, door: Door, prompt: str) -> str {
+    let messages: Vec<Turn> = [Turn { role: "user", content: prompt.clone() }]
+    let model = a.model.trim()
+    if door.anthropic { std.json.encode(ClaudeAsk { model, max_tokens: 16_000, messages }) } else { std.json.encode(OpenAsk { model, messages, stream: false }) }
+}
+
+pub fn Ai.headers(a: Ai, door: Door) -> Vec<(str, str)> {
+    let key = a.key.trim()
+    if door.anthropic {
+        // The last one is Anthropic's way of asking whether a key belongs in a browser. This one is the person's own.
+        return [("x-api-key", key), ("anthropic-version", "2023-06-01"), ("anthropic-dangerous-direct-browser-access", "true")]
+    }
+    if key.is_empty() { [] } else { [("Authorization", "Bearer $key")] }
+}
+
+priv fn text_at(c: std.json.Cursor, key: str) -> str {
+    let .Some(x) = c.get_field(key) ?? .None else { return "" }
+    x.as_str() ?? ""
+}
+
+priv fn claude_words(c: std.json.Cursor) -> str fails { std.json.Bad } {
+    let out = ""
+    let all = c.field("content")?
+    while all.next_elem()? is .Some(x) { out.push(text_at(x, "text")) }
+    out
+}
+
+priv fn open_words(c: std.json.Cursor) -> str fails { std.json.Bad } { text_at(c.field("choices")?.index(0)?.field("message")?, "content") }
+
+priv fn open_end(c: std.json.Cursor) -> str fails { std.json.Bad } { text_at(c.field("choices")?.index(0)?, "finish_reason") }
+
+/// What it said, or why there is nothing to show.
+pub fn read_answer(door: Door, body: str) -> str fails { Refusal } {
+    let raw = std.bytes.of_str(body)
+    let c = std.json.Cursor.new(raw.view_of())
+    let odd = "Something answered at that address, but not the way an AI does. Check the address."
+    if !((try c.field(if door.anthropic { "content" } else { "choices" })) is .Ok(_)) { fail .Invalid(odd) }
+    let words = (if door.anthropic { claude_words(c) ?? "" } else { open_words(c) ?? "" }).trim()
+    let end = if door.anthropic { text_at(c, "stop_reason") } else { open_end(c) ?? "" }
+    if end == "refusal" || end == "content_filter" { fail .Invalid("Your AI declined to answer that.") }
+    if words.is_empty() { fail .Invalid("Your AI answered with nothing. Check the address and the model.") }
+    if end == "max_tokens" || end == "length" { "$words\n\n(It stopped here because the answer got too long.)" } else { words }
+}
+
+/// Why an AI turned a question down, from the number and the text it sent back.
+pub fn read_trouble(code: u16, body: str) -> str {
+    // Some say which key they got, so that isn't repeated.
+    if code == 401 || code == 403 { return "Your AI didn't accept the key. Check that it's complete and still active." }
+    let why = ""
+    let raw = std.bytes.of_str(body)
+    let c = std.json.Cursor.new(raw.view_of())
+    why = text_at(c, "error")
+    if why.is_empty() { if (c.get_field("error") ?? .None) is .Some(e) { why = text_at(e, "message") } }
+    let said = if why.is_empty() { "" } else { " It said: “${clip(why, 300)}”" }
+    match code {
+        404 => "There's no AI at that address, or it doesn't have that model.$said",
+        429 => "Your AI says you've asked too much for now, or are out of credit.$said",
+        413 => "That was more than your AI can read at once.$said",
+        _ => if code >= 500 { "Your AI is having trouble. Try again in a while.$said" } else { "Your AI didn't accept the question.$said" },
+    }
+}

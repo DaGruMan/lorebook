@@ -1,0 +1,86 @@
+/// Somebody who was rolled, written by an AI: what it is asked for, and how its answer becomes lines again.
+namespace book
+
+/// The template of a line that was written rather than rolled.
+pub const WRITTEN: str = "written"
+
+/// What may be written anew. Who they are, where they are found and what ties them to the campaign stays.
+pub const WRITABLE: Vec<str> = ["look", "voice", "manner", "here", "want", "story", "trait", "fear", "secret", "pressed", "pockets"]
+
+priv fn asked_for(slot: str) -> str {
+    match slot {
+        "look" => "two or three short sentences on what anybody would see",
+        "voice" => "how they speak, then one line of theirs in quotation marks",
+        "manner" => "one habit that can be acted out at the table",
+        "here" => "what they're busy with at this moment",
+        "want" => "one sentence",
+        "story" => "four to six sentences. What happened to them, who it involved, what they did about it, and what it left behind",
+        "trait" => "one sentence, with a good side and a bad one",
+        "fear" => "one sentence",
+        "secret" => "one sentence. Something the party could use",
+        "pressed" => "what they do when the party pushes them",
+        _ => "three small things that say something about them",
+    }
+}
+
+/// What the AI is asked to do with them.
+pub fn Person.brief(p: Person, held: Vec<str>) -> str {
+    let now = ""
+    let form = ""
+    for x in p.parts {
+        now.push("${slot_title(x.slot)}: ${x.text}\n")
+        if WRITABLE.contains(x.slot) && !held.contains(x.slot) { form.push("${slot_title(x.slot)}: (${asked_for(x.slot)})\n") }
+    }
+    "The party just met somebody. Dice came up with this outline:\n\n$now\nMake them a person who could only come from this world. Everything about them should hang together: what happened to them explains what they want, fear and hide, and how they talk and act. Use the people, places and events of the notes where that's natural, and contradict none of them. Don't change their name, who they are, where they are found, or any line that isn't asked for below. Avoid stock backstories.\n\nReply with these lines and nothing else. Start each with its label and a colon, just as it is here, and keep each on one line:\n\n$form"
+}
+
+/// A label as it might come back: with stars, dashes, numbers or curly quotes around it.
+priv fn bare(s: str) -> str {
+    let t = s.replace("*", "").replace("#", "").replace("’", "'").trim()
+    while t.starts_with("-") { t = t[1..].trim() }
+    t
+}
+
+/// The lines of an answer, each with the slot it is for.
+priv fn lines_of(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for raw in std.text.split(text, "\n") {
+        let line = bare(raw)
+        if line.is_empty() { continue }
+        let low = std.text.lower(line)
+        let hit = ""
+        let rest = ""
+        for slot in WRITABLE {
+            let label = "${std.text.lower(slot_title(slot))}:"
+            if low.starts_with(label) { hit = slot.clone(); rest = line[label.len()..].trim() }
+        }
+        if !hit.is_empty() { out.push((hit, rest)); continue }
+        // A line that was broken in two belongs to the one before it.
+        if out.is_empty() { continue }
+        let last = out.len() - 1
+        let so_far = out[last].1.clone()
+        out[last].1 = "$so_far $line".trim()
+    }
+    out
+}
+
+/// This person with what the AI wrote in place of what was rolled, or nothing when it wrote something else.
+pub fn Person.written(p: Person, text: str, held: Vec<str>) -> Option<Person> {
+    let found = lines_of(text)
+    let parts: Vec<Part> = []
+    let fresh: u64 = 0
+    let wanted: u64 = 0
+    for x in p.parts {
+        let new = ""
+        if WRITABLE.contains(x.slot) && !held.contains(x.slot) {
+            wanted += 1
+            for f in found { if f.0 == x.slot && !f.1.is_empty() { new = f.1.clone() } }
+        }
+        if new.is_empty() { parts.push(x.clone()); continue }
+        fresh += 1
+        parts.push(Part { slot: x.slot.clone(), text: clip(new, 2_000), template: WRITTEN })
+    }
+    // Half an answer would leave a life that doesn't fit itself.
+    if fresh == 0 || fresh * 2 < wanted { return .None }
+    .Some(Person { name: p.name.clone(), parts })
+}

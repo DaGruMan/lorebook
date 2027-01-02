@@ -14,8 +14,8 @@ pub const PICKER: str = "restore-file"
 pub const PICTURE: str = "picture-file"
 pub const NOTES: str = "notes-file"
 
-priv fn said(text: str) -> Note { Note { text: text.clone(), bad: false } }
-priv fn wrong(text: str) -> Note { Note { text: text.clone(), bad: true } }
+pub fn said(text: str) -> Note { Note { text: text.clone(), bad: false } }
+pub fn wrong(text: str) -> Note { Note { text: text.clone(), bad: true } }
 
 pub fn on_mount(mut s: State, env: web.Env, mut c: web.Cmds<Msg>) {
     s.seed = env.seed.0 | 1
@@ -25,6 +25,8 @@ pub fn on_mount(mut s: State, env: web.Env, mut c: web.Cmds<Msg>) {
     c.storage_get(UNSAVED)
     c.storage_get(HERE)
     c.storage_get(WRAPS)
+    c.storage_get(AI)
+    c.storage_get(AI_HERE, kind: .Session)
     s.send(.Load, web.Request.get("/api/shelf"), mut c)
 }
 
@@ -34,6 +36,8 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
     sub.storage(UNSAVED) { move text => .Rescued(move text) }
     sub.storage(UNSAVED_HERE) { move text => .Rescued(move text) }
     sub.storage(WRAPS) { move text => .Unsaid(move text) }
+    sub.storage(AI) { move text => .AiRemembered(move text) }
+    sub.storage(AI_HERE) { move text => .AiRemembered(move text) }
     sub.storage(HERE) { move id => .Remembered(move id) }
     sub.clipboard("prompt") { ok => .Copied(ok) }
     sub.clipboard("prep") { ok => .PrepCopied(ok) }
@@ -470,7 +474,7 @@ pub fn box_id(b: Box) -> web.Id {
 }
 
 pub fn box_key(b: Box) -> str {
-    match b { .New => "new-box", .About => "about-box", .Files => "files-box", .Dates => "dates-box", .Bring => "bring-box", .Sheet => "sheet-box" }
+    match b { .New => "new-box", .About => "about-box", .Files => "files-box", .Dates => "dates-box", .Bring => "bring-box", .Sheet => "sheet-box", .Ai => "ai-box" }
 }
 
 priv fn State.story_ask(s: State) -> book.Ask {
@@ -482,7 +486,7 @@ priv fn State.question_ask(s: State) -> book.Ask {
 }
 
 /// The prompt for `ask`, or why there can't be one.
-priv fn State.prompt(s: State, ask: book.Ask) -> Result<str, str> {
+pub fn State.prompt(s: State, ask: book.Ask) -> Result<str, str> {
     let text = s.shelf.campaign(s.here).prompt(ask) catch {
         book.Refusal.Invalid(why) => return .Err(why),
         _ => return .Err("That entry isn't in the notebook any more."),
@@ -490,12 +494,13 @@ priv fn State.prompt(s: State, ask: book.Ask) -> Result<str, str> {
     .Ok(move text)
 }
 
-priv fn State.note_for(mut s: State, errand: Errand, move n: Note) {
-    if errand is .Story(_) { s.forge_note = move n } else { s.ask_note = move n }
+pub fn State.note_for(mut s: State, errand: Errand, move n: Note) {
+    if errand is .Story(_) || errand is .Person(_, _) { s.forge_note = move n } else { s.ask_note = move n }
 }
 
-priv fn State.ask_claude(mut s: State, move errand: Errand, ask: book.Ask, mut c: web.Cmds<Msg>) {
+priv fn State.ask_claude(mut s: State, move errand: Errand, move ask: book.Ask, mut c: web.Cmds<Msg>) {
     if s.asking is .Some(_) { return }
+    if s.has_ai() { s.ask_own(move errand, move ask, mut c); return }
     match s.prompt(ask) {
         .Err(why) => s.note_for(errand, wrong(why)),
         .Ok(prompt) => {
@@ -506,7 +511,7 @@ priv fn State.ask_claude(mut s: State, move errand: Errand, ask: book.Ask, mut c
     }
 }
 
-priv fn State.stop_asking(mut s: State, why: str) {
+pub fn State.stop_asking(mut s: State, why: str) {
     let .Some(a) = s.asking.take() else { return }
     s.note_for(a.errand, if why.is_empty() { Note {} } else { wrong(why) })
 }
@@ -519,7 +524,7 @@ priv fn State.add_answer(mut s: State, title: str, text: str, campaign: str) {
     s.answers = move all
 }
 
-priv fn State.take_answer(mut s: State, move text: str) {
+pub fn State.take_answer(mut s: State, move text: str) {
     let .Some(a) = s.asking.take() else { return }
     s.note_for(a.errand, Note {})
     let about = a.campaign.clone()
@@ -537,6 +542,19 @@ priv fn State.take_answer(mut s: State, move text: str) {
             s.add_answer(q, text, about)
         },
         .Check(name) => s.add_answer("Checking $name", text, about),
+        .Person(p, held) => {
+            let .Some(new) = p.written(text, held) else {
+                s.forge_note = wrong("That didn't come back in a shape that fits. It's under Ask, word for word.")
+                s.add_answer("${p.name}, as written", text, about)
+                return
+            }
+            if s.here == about && s.person == .Some(p.clone()) {
+                s.person = .Some(move new)
+            } else {
+                if s.here == about { s.forge_note = said("You changed them meanwhile, so what was written is under Ask.") }
+                s.add_answer("${p.name}, as written", text, about)
+            }
+        },
     }
 }
 
@@ -583,7 +601,8 @@ pub fn State.failed(mut s: State, why: Why, text: str) {
             s.files_note = text.clone()
             s.saved = wrong(text)
         },
-        .Ask | .Poll => s.stop_asking(text),
+        .Ask | .Poll | .OwnAi => s.stop_asking(text),
+        .TryAi => s.ai_note = wrong(text),
     }
 }
 
@@ -689,6 +708,8 @@ pub fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web.
                 _ => s.stop_asking(answer.text),
             }
         },
+        // These come from somewhere else. See [[State.ai_said]].
+        .OwnAi | .TryAi => (),
     }
     .Ok(())
 }
@@ -919,6 +940,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
     match move msg {
         .Replied(id, result) => {
             let .Some(why) = s.claim(id) else { c.skip_draw(); return }
+            if why is .OwnAi || why is .TryAi { s.ai_said(why is .TryAi, move result, mut c); return }
             match result {
                 .Ok(res) => {
                     let whole = why.clone()
@@ -955,7 +977,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         },
         .Copied(ok) => {
             let note = if ok {
-                said("Copied. Paste it into any Claude chat. It includes your notes.")
+                said("Copied. Paste it into any AI chat. It includes your notes.")
             } else {
                 wrong("The browser didn't allow copying.")
             }
@@ -970,7 +992,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         .Second => {
             let .Some(a) = s.asking.take() else { return }
             let seconds = a.seconds + 1
-            s.note_for(a.errand, said("Claude is thinking… ${seconds}s"))
+            s.note_for(a.errand, said("${s.ai_name()} is thinking… ${seconds}s"))
             s.asking = .Some(Asking { seconds, ..a })
         },
         .Poll => {
@@ -1500,6 +1522,30 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             s.shelf.entries[i].map = ""
             s.reread()
             s.touch(mut c)
+        },
+        .AiRemembered(text) => {
+            let .Some(t) = text else { c.skip_draw(); return }
+            s.ai = std.json.decode<book.Ai>(t) ?? book.Ai {}
+        },
+        .AskAi => {
+            s.ai_typed = s.ai.clone()
+            s.ai_note = Note {}
+            c.show_modal(box_id(.Ai))
+        },
+        .AiKind(address) => s.ai_typed.address = move address,
+        .Ai(field, text) => match field {
+            .Address => s.ai_typed.address = move text,
+            .Model => s.ai_typed.model = move text,
+            .Key => s.ai_typed.key = move text,
+        },
+        .AiKeep(on) => s.ai_keep = on,
+        .TryAi => s.try_ai(mut c),
+        .DropAi => s.drop_ai(mut c),
+        .StopAsking => s.give_up(mut c),
+        .WritePerson => {
+            let .Some(p) = s.person.clone() else { return }
+            let held = s.held.clone()
+            s.ask_claude(.Person(p.clone(), held.clone()), book.Ask { kind: "person", person: .Some(move p), held: move held }, mut c)
         },
         .Question(text) => s.question = move text,
         .Find => s.find(),

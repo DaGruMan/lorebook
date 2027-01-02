@@ -68,7 +68,19 @@ campaigns is read once, and left as it is. Each day's first change copies the ol
 `data/backups`. Pictures on handouts are files in `data/pictures`. A damaged file is never saved over. To move elsewhere, take the whole `data` folder, or use Files in the app for Markdown. A version
 from before items and quests, from before random tables, or from before character sheets, can't open a file that has them.
 
-## Claude
+## Your own AI
+
+Everything works without an AI. To use one, choose "Connect your own AI" and give its address, a model and a key if it
+needs one. Claude, and anything that answers the way OpenAI's chat completions do, will work, including Ollama and LM
+Studio on your own computer. It can then write the people and encounters you roll, answer questions and look for
+contradictions.
+
+The browser asks it directly. The address and key are kept in the browser and never go to Lorebook's server, so they
+aren't in the notebook, its copies or its backups. An AI on your computer has to allow the address you open Lorebook at:
+`OLLAMA_ORIGINS` in Ollama, "Enable CORS" in LM Studio. It gets a shorter piece of your notes, because those often read
+only a few thousand words at once.
+
+## Claude Code
 
 "Write it up", "Ask Claude" and "Check" use Claude Code if `claude` is installed and signed in on the computer, with all its
 tools switched off. They send your notes, or the most relevant 90 KB of them, to Claude. Everything else works without

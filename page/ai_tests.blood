@@ -1,0 +1,100 @@
+namespace page
+
+const GOOD: str = "{\"choices\":[{\"message\":{\"content\":\"ready\"},\"finish_reason\":\"stop\"}]}"
+
+fn connected() -> web.TestApp<State, Msg> fails { std.NotFound } {
+    let t = moving_page()?
+    t.send(.AskAi)
+    t.send(.Ai(.Address, "https://ai.example/v1"))
+    t.send(.Ai(.Model, "m1"))
+    t.send(.Ai(.Key, "s3cret"))
+    t.send(.TryAi)
+    t.reply_text(only(t).0, 200, GOOD)
+    t
+}
+
+fn has(r: web.Request, name: str) -> bool {
+    for h in r.headers { if h.0 == name { return true } }
+    false
+}
+
+test "an AI is connected once it has answered, and is asked without Lorebook's own header" {
+    let t = moving_page()?
+    t.send(.Go(.Overview))
+    assert !t.state().can_ask() && t.render_html().contains("Connect your own AI")
+    t.send(.AskAi)
+    t.send(.TryAi)
+    assert t.state().ai_note.bad && t.pending_fetches().is_empty()
+    t.send(.Ai(.Address, "https://ai.example/v1"))
+    t.send(.Ai(.Model, "m1"))
+    t.send(.Ai(.Key, "s3cret"))
+    t.send(.TryAi)
+    t.send(.TryAi)
+    let r = only(t)
+    assert r.1.url == "https://ai.example/v1/chat/completions" && has(r.1, "Authorization") && !has(r.1, "X-Lorebook")
+    t.reply_text(r.0, 401, "{\"error\":{\"message\":\"bad s3cret\"}}")
+    assert t.state().ai_note.bad && !t.state().ai_note.text.contains("s3cret") && !t.state().has_ai()
+    t.send(.TryAi)
+    t.reply_text(only(t).0, 200, GOOD)
+    assert t.state().has_ai() && !t.state().ai_note.bad
+    t.send(.DropAi)
+    assert !t.state().has_ai()
+}
+
+test "the key never goes to Lorebook's own server" {
+    let t = connected()?
+    t.send(.MeetStranger)
+    t.send(.KeepPerson)
+    t.send(.AskTitle("c1")); t.send(.About(.Name, "New")); t.send(.SaveTitle)
+    for f in t.fetches() {
+        if !f.1.url.starts_with("/") { continue }
+        assert !body_of(f.1).contains("s3cret") && !body_of(f.1).contains("ai.example") && !has(f.1, "Authorization")
+    }
+}
+
+test "it writes the person who was rolled, and leaves somebody rolled since alone" {
+    let t = connected()?
+    t.send(.MeetStranger)
+    t.send(.Hold("want"))
+    t.send(.WritePerson)
+    let r = only(t)
+    assert body_of(r.1).contains("The Wick") && !body_of(r.1).contains("What they want: (")
+    let lines = "You notice: A.\\nHow they talk: B.\\nHow they act: C.\\nWhat they're doing here: D.\\nTheir story: E.\\nWhat they're afraid of: F.\\nTheir secret: G.\\nIf the party pushes: H."
+    let answer = "{\"choices\":[{\"message\":{\"content\":\"$lines\"},\"finish_reason\":\"stop\"}]}"
+    t.reply_text(r.0, 200, answer)
+    let .Some(p) = t.state().person.clone() else { assert false; return }
+    let story = ""
+    for x in p.parts { if x.slot == "story" { story = x.text.clone() } }
+    assert story == "E."
+    t.send(.WritePerson)
+    let late = only(t).0
+    t.send(.Roll)
+    let now = t.state().person.clone()
+    t.reply_text(late, 200, answer)
+    assert t.state().person == now && t.state().answers.len() == 1
+}
+
+test "a question can be stopped, and a late answer changes nothing" {
+    let t = connected()?
+    t.send(.Question("Who runs the inn?"))
+    t.send(.AskQuestion)
+    let id = only(t).0
+    t.send(.StopAsking)
+    assert t.state().asking is .None && t.aborted().len() == 1
+    t.reply_text(id, 200, GOOD)
+    assert t.state().answers.is_empty()
+    t.send(.AskQuestion)
+    t.reply_text(only(t).0, 200, GOOD)
+    assert t.state().answers.len() == 1 && t.state().answers[0].text == "ready"
+}
+
+test "what the browser remembers is used, and the demo has none of it" {
+    let t = moving_page()?
+    t.send(.AiRemembered(.Some("{\"address\":\"localhost:11434\",\"model\":\"m\",\"key\":\"\"}")))
+    assert t.state().has_ai()
+    t.send(.Question("Who?"))
+    t.send(.AskQuestion)
+    assert only(t).1.url == "http://localhost:11434/v1/chat/completions"
+    let d = shown()?
+    assert !d.render_html().contains("your own AI")
+}

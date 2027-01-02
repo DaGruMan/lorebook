@@ -120,6 +120,10 @@ priv fn draw_person(s: State, mut v: web.View<Msg>) {
                 for x in p.parts { draw_part(s, x, mut v) }
             }
             v.p(class: "note") { v => v.text("Another story changes what they want, fear and hide as well, because those belong together.") }
+            v.div(class: "row") { v =>
+                if s.can_ask() { draw_claude(s, "write-person", "Write them with ${s.ai_short()}", .WritePerson, "btn", mut v) }
+                draw_ai_way(s, mut v)
+            }
             v.button("keep", "Keep ${p.name} in the notebook", .KeepPerson, class: "btn gold wide")
         }
     }
@@ -277,8 +281,9 @@ priv fn draw_encounter(s: State, mut v: web.View<Msg>) {
                 v.field("forge-extra", "", s.extra, autocomplete: "off", placeholder: "Make it short, they only have an hour") { move t => .Extra(t) }
             }
             v.div(class: "row") { v =>
-                if s.claude { draw_claude(s, "forge-claude", "Write it up with Claude", .WriteStory, "btn", mut v) }
+                if s.can_ask() { draw_claude(s, "forge-claude", "Write it up with ${s.ai_short()}", .WriteStory, "btn", mut v) }
                 v.button("forge-copy", "Copy a prompt for Claude", .CopyStory, class: "btn quiet")
+                draw_ai_way(s, mut v)
             }
             if s.foes.is_empty() {
                 v.button("add-foes", "Add monsters to it", .Make(.Fight), class: "btn quiet")
@@ -326,11 +331,11 @@ priv fn draw_part(s: State, p: book.Part, mut v: web.View<Msg>) {
 
 // ── Claude ───────────────────────────────────────────────────────────────────
 
-/// A button that needs Claude Code, and says so when it isn't there.
+/// A button that needs an AI: the person's own, or Claude Code.
 priv fn draw_claude(s: State, key: str, label: str, move msg: Msg, class: str, mut v: web.View<Msg>) {
     v.button(key, label, move msg,
         class: class,
-        disabled: !s.claude || s.asking is .Some(_),
+        disabled: !s.can_ask() || s.asking is .Some(_),
     )
 }
 
@@ -350,10 +355,11 @@ pub fn draw_ask(s: State, mut v: web.View<Msg>) {
         }
         if s.found is .Some(f) { draw_found(s, f, mut v) }
         v.h3(key: "claude-title") { v => v.text("Need more than a search?") }
-        v.p(key: "claude-why", class: "note") { v => v.text(if s.claude { "Claude reads the same notes, and can work out what they don't say outright." } else { "Copy your question with your notes, and paste it into any Claude chat." }) }
+        v.p(key: "claude-why", class: "note") { v => v.text(if s.can_ask() { "${s.ai_name()} reads the same notes, and can work out what they don't say outright." } else if s.demo { "Copy your question with your notes, and paste it into any AI chat." } else { "Connect an AI of your own, or copy your question with your notes and paste it into any AI chat." }) }
         v.div(class: "row") { v =>
-            if s.claude { draw_claude(s, "ask-claude", "Ask Claude", .AskQuestion, "btn", mut v) }
+            if s.can_ask() { draw_claude(s, "ask-claude", "Ask ${s.ai_short()}", .AskQuestion, "btn", mut v) }
             v.button("ask-copy", "Copy a prompt for Claude", .CopyQuestion, class: "btn quiet")
+            draw_ai_way(s, mut v)
         }
         draw_note("ask-note", s.ask_note, mut v)
         for a in s.answers {
