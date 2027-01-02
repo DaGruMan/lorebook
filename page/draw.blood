@@ -50,7 +50,8 @@ priv fn draw_mast(s: State, mut v: web.View<Msg>) {
 // ── All campaigns and characters ─────────────────────────────────────────────
 
 priv fn draw_home(s: State, mut v: web.View<Msg>) {
-    v.main(class: "home scroll", key: "home") { v =>
+    v.main(class: "home scroll", key: "home", id: "home") { v =>
+        v.attr("tabindex", "-1")
         match s.phase {
             .Loading => { draw_empty("Opening the notebook…", "", mut v); return },
             .Broken => { draw_empty("The notebook didn't open", s.trouble, mut v); return },
@@ -181,7 +182,7 @@ priv fn draw_list(s: State, mut v: web.View<Msg>) {
         }
         if !shown && s.phase == Phase.Open {
             v.p(class: "note") { v =>
-                v.text(if wanted.is_empty() { "Nothing here yet." } else { "Nothing mentions “${s.search.trim()}”." })
+                v.text(if wanted.is_empty() { if s.is_empty() { "Nothing here yet. New adds a person, a place, a session or anything else." } else { "Nothing of this kind yet." } } else { "Nothing mentions “${s.search.trim()}”." })
             }
         }
     }
@@ -342,7 +343,22 @@ priv fn draw_editor(s: State, e: book.Entry, mut v: web.View<Msg>) {
                 v.button("see-timeline", "See it on the timeline", .Timeline, class: "link")
             }
         }
-        v.field("f-name", "Name", e.name, class: "name", autocomplete: "off", attrs: [("maxlength", "200")]) { move t => .Edit(.Name, t) }
+        // The name can be typed into, so the page's heading is a line for screen readers only.
+        v.h2(class: "unseen") { v => v.text(e.name) }
+        if e.trashed {
+            v.div(key: "binned", class: "binned") { v =>
+                v.p { v => v.text("This is in the bin. It doesn't link to anything or show up when you roll or ask.") }
+                v.button("unbin", "Take it out", .Bin, class: "btn")
+            }
+        }
+        v.field("f-name", "Name", e.name, kind: .Area, class: "name", autocomplete: "off", attrs: [("rows", "1"), ("maxlength", "200"), ("enterkeyhint", "done")]) { move t => .Edit(.Name, t) }
+        v.label { v =>
+            v.text("In one line ")
+            v.field("f-summary", "", e.summary, kind: .Area, class: "one", autocomplete: "off", attrs: [("id", "f-summary"), ("rows", "1"), ("enterkeyhint", "done")]) { move t => .Edit(.Summary, t) }
+        }
+        // A character with a sheet is opened to play, so the sheet comes before what is set up once.
+        let played = e.kind == "character" && e.sheet is .Some(_)
+        if played { draw_sheet(s, e, mut v) }
         v.div(class: "fields") { v =>
             if e.kind != "session" {
                 v.label { v =>
@@ -363,7 +379,7 @@ priv fn draw_editor(s: State, e: book.Entry, mut v: web.View<Msg>) {
             // A note that goes everywhere has no session: each campaign counts its own.
             if e.campaign.is_empty() || NO_SESSION.contains(e.kind) { return }
             v.label(class: "small") { v =>
-                v.text("Session ")
+                v.text(if e.kind == "session" || e.kind == "note" || e.kind == "event" || e.kind == "encounter" { "Session " } else { "From session " })
                 let n = if e.session == 0 { "" } else { "${e.session}" }
                 v.field("f-session", "", n, kind: .Number, inputmode: "numeric", attrs: [("min", "0"), ("max", "9999")]) { move t => .Edit(.Session, t) }
             }
@@ -404,17 +420,13 @@ priv fn draw_editor(s: State, e: book.Entry, mut v: web.View<Msg>) {
                 v.field("f-player", "", e.player, autocomplete: "off") { move t => .Edit(.Player, t) }
             }
         }
-        v.label { v =>
-            v.text("In one line ")
-            v.field("f-summary", "", e.summary, autocomplete: "off", attrs: [("id", "f-summary")]) { move t => .Edit(.Summary, t) }
-        }
         if s.shown is .Some(d) && d.recipe == e.map {
             v.div(key: "map-box", class: "map-box") { v =>
                 draw_map(s, d, mut v)
                 v.button("drop-map", "Take the map off this page", .DropMap, class: "link")
             }
         }
-        if e.kind == "character" { draw_sheet(s, e, mut v); draw_notes(s, e, mut v) }
+        if e.kind == "character" { if !played { draw_sheet(s, e, mut v) }; draw_notes(s, e, mut v) }
         if e.kind == "monster" { draw_stats(s, e, mut v) }
         if e.kind == "encounter" { draw_cast(s, e, mut v) }
         if e.kind == "handout" { draw_picture(s, e, mut v) }
@@ -505,7 +517,7 @@ priv fn draw_new(s: State, mut v: web.View<Msg>) {
             }
             v.label { v =>
                 v.text("Name ")
-                v.field("new-name", "", s.new_name, autocomplete: "off", attrs: [("id", "new-name"), ("maxlength", "200")]) { move t => .NewName(t) }
+                v.field("new-name", "", s.new_name, autocomplete: "off", attrs: [("id", "new-name"), ("maxlength", "200"), ("required", "")]) { move t => .NewName(t) }
             }
             if writer is .Some(w) && !s.shelf.entries[w].plays.is_empty() {
                 v.label { v =>
@@ -528,7 +540,7 @@ priv fn draw_about(s: State, mut v: web.View<Msg>) {
             v.h2 { v => v.text(if s.about.id.is_empty() { "New campaign" } else { "The campaign" }) }
             v.label { v =>
                 v.text("Name ")
-                v.field("a-name", "", s.about.name, autocomplete: "off", attrs: [("id", "a-name"), ("maxlength", "200")]) { move t => .About(.Name, t) }
+                v.field("a-name", "", s.about.name, autocomplete: "off", attrs: [("id", "a-name"), ("maxlength", "200"), ("required", "")]) { move t => .About(.Name, t) }
             }
             v.label { v =>
                 v.text("The party ")

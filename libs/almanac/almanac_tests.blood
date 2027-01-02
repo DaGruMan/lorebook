@@ -58,3 +58,9 @@ test "a calendar can be typed, shown and typed again" {
         assert try { from_text(bad.0, bad.1, bad.2, bad.3)?; false } catch { _ => true }
     }
 }
+
+test "a moon whose numbers can't be right is asked about" {
+    assert from_text("Salt 30", "", "The moon 28 5", "")?.moons[0].shift == 5
+    let refused = try { let _ = from_text("Salt 30", "", "Moon 2 28", "")?; false } catch { Unclear { .. } => true }
+    assert refused
+}

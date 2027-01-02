@@ -14,7 +14,7 @@ priv fn of_refusal(r: book.Refusal) -> Trouble {
     match r {
         .Invalid(why) => Trouble { status: 400, message: why.clone() },
         .Missing => Trouble { status: 404, message: "That entry isn't in the notebook any more." },
-        .Stale => Trouble { status: 409, message: "This entry was changed in another tab. Reload to see the newer text." },
+        .Stale => Trouble { status: 409, message: "This was changed in another tab or on another device. Reload to see the newer version." },
     }
 }
 
@@ -51,15 +51,20 @@ pub fn allowed(req: http.Request, changes: bool, public: str) -> bool {
     !changes || req.header("X-Lorebook") is .Some(_)
 }
 
+/// The page never heard what came of this request, and sends it once more.
+priv fn again(req: http.Request) -> bool { req.header("X-Lorebook") == .Some("again") }
+
 /// The page as it looks before any of its code has run. The browser takes over from there.
-priv fn front() -> http.Response {
+/// The page opens either way, and then says what is wrong, but the status tells a deploy that these notes can't be read.
+priv fn front() -> http.Response needs { std.sys.Fs } {
+    let status: u16 = try { let _ = open_book()?; 200 } catch { _ => 500 }
     let head = web.Head {
         title: "Lorebook",
         styles: ["/fonts/fonts.css", "/style.css"],
         more: [web.Head.Tag.script(web.runtime.boot_url())],
     }
     let html = web.page(head) { v => v.mount(page.app(), src: "/page.wasm", class: "mount") }
-    http.Response.text(200, html).with_content_type("text/html; charset=utf-8").with_header("Cache-Control", "no-cache")
+    http.Response.text(status, html).with_content_type("text/html; charset=utf-8").with_header("Cache-Control", "no-cache")
 }
 
 /// The framework's own scripts, which are built into this program.
@@ -106,6 +111,7 @@ priv fn answer(req: http.Request) -> http.Response
         7u32 => {
             let c = open_book()?
             let e = body<book.Entry>(req)?
+            if again(req) { if c.added(e.clone()) is .Some(i) { return http.Response.json(200, c.entries[i]) } }
             let i = c.add(move e) catch { r => fail of_refusal(r) }
             store(c)?
             http.Response.json(200, c.entries[i])
@@ -121,6 +127,7 @@ priv fn answer(req: http.Request) -> http.Response
         9u32 => {
             let c = open_book()?
             let t = body<book.Title>(req)?
+            if again(req) { if c.started(t) is .Some(i) { return http.Response.json(200, c.campaigns[i]) } }
             let i = c.entitle(move t) catch { r => fail of_refusal(r) }
             store(c)?
             http.Response.json(200, c.campaigns[i])
@@ -146,7 +153,8 @@ priv fn answer(req: http.Request) -> http.Response
             let new = body<book.Shelf>(req)?
             new.check() catch { r => fail of_refusal(r) }
             back_up("before-restore-${stamp()}.json", true) catch {
-                e => fail Trouble { status: 500, message: "Couldn't back up what's here first, so nothing was replaced: $e." },
+                // Not a 500, which would leave open whether anything was replaced.
+                e => fail Trouble { status: 409, message: "Couldn't back up what's here first, so nothing was replaced: $e." },
             }
             store(new)?
             http.Response.no_content()
@@ -154,6 +162,7 @@ priv fn answer(req: http.Request) -> http.Response
         15u32 => {
             let c = open_book()?
             let old = body<book.Campaign>(req)?
+            if again(req) { if c.taken(old) is .Some(i) { return http.Response.json(200, c.campaigns[i]) } }
             let i = c.take_in(old) catch { r => fail of_refusal(r) }
             store(c)?
             http.Response.json(200, c.campaigns[i])
@@ -186,6 +195,7 @@ priv fn answer(req: http.Request) -> http.Response
         20u32 => {
             let c = open_book()?
             let all = body<Vec<book.Entry>>(req)?
+            if again(req) { if c.added_all(all) is .Some(there) { return http.Response.json(200, there) } }
             let added = c.add_all(all) catch { r => fail of_refusal(r) }
             store(c)?
             http.Response.json(200, added)

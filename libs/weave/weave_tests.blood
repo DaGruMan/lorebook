@@ -33,3 +33,9 @@ test "odd graphs don't break it" {
     assert layout(1, [(0, 0)], 100, 100, 10) == [Spot { x: 50, y: 50 }]
     assert layout(2, [(0, 9)], 100, 100, 80).len() == 2
 }
+
+test "a crowd is laid out too" {
+    let at = layout(1500, [(0, 1), (1, 1499)], 900, 600, 40)
+    assert at.len() == 1500
+    for p in at { assert p.x >= 0 && p.x <= 900 && p.y >= 0 && p.y <= 600 }
+}

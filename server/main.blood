@@ -22,7 +22,7 @@ pub fn main() -> u8 {
                 std.sys.Stdio.eprintln("Lorebook can't find its web folder. Start it from the folder it came in.")
                 return 1
             }
-            if std.sys.Fs.exists(ASKS)? { std.sys.Fs.remove_tree(ASKS)? }
+            clear_asks()?
             let options = http.ServeOptions { config: http.Config { max_body: 33_554_432 } }
             provide { Lorebook } {
                 std.sys.Stdio.eprintln("Lorebook is open at http://127.0.0.1:$PORT")

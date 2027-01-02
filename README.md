@@ -41,7 +41,8 @@ by reading the text, and rolls encounters, items and plots out of them. Initiati
 You need Blood 0.0.30, and Clang 16 or newer with its `wasm-ld`. On Windows you also need the Visual Studio C++ build
 tools; Blood calls its Windows support experimental, and Lorebook has not been run there yet.
 
-- **Windows:** double-click `Start Lorebook.cmd`. The first start builds the program.
+- **Windows:** double-click `Start Lorebook.cmd`. The first start builds the program. After getting a newer
+  version of the files, delete `lorebook.exe` and `web\page.wasm`, and it builds them again.
 - **Mac or Linux:** `./build.sh && ./lorebook`
 
 Then open <http://127.0.0.1:3400>. It listens on your own computer only, and has no login.
@@ -127,4 +128,5 @@ System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, avail
 SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at
 https://creativecommons.org/licenses/by/4.0/legalcode.
 
-The code is MIT, see `LICENSE`. The creatures and item names in `libs/srd` are not: they stay under CC BY 4.0. The fonts, Spectral and Cormorant Garamond, have their own license in `web/fonts/LICENSE.txt`.
+The code is MIT, see `LICENSE`. The creatures and item names in `libs/srd` are not: they stay under CC BY 4.0. The fonts, Spectral and Cormorant Garamond, have their own license in `web/fonts/LICENSE.txt`. Blood and blood-web,
+parts of which are in the built program and page, are MIT licensed too. `web/licenses.txt` has all the notices, and goes along with the demo.

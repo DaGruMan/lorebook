@@ -1,0 +1,53 @@
+/// A page that can drop what it was about to save.
+namespace drafts
+
+enum DropMsg { Typed, Dropped, Saving(Event) }
+
+fn drop_on(mut s: Queue, move msg: DropMsg, mut c: web.Cmds<DropMsg>) {
+    match move msg {
+        .Typed => { s.touch("a"); s.hurry() },
+        .Dropped => s.forget("a"),
+        .Saving(ev) => { let _ = s.step(move ev) },
+    }
+    if s.next() is .Some(key) { s.sent(key, c.fetch(web.Request.get("/a"))) }
+}
+
+fn drop_draw(s: Queue, mut v: web.View<DropMsg>) { v.text(if s.unsaved() { "unsaved" } else { "saved" }) }
+fn drop_listen(s: Queue, mut sub: web.Subs<DropMsg>) { s.listen(mut sub) { move ev => .Saving(move ev) } }
+fn drop_page() -> web.App<Queue, DropMsg> { web.App.new("drop", drop_draw, drop_on).listen(drop_listen) }
+
+test "what was dropped while it was on its way isn't sent again" {
+    for status in [0u16, 503, 409] {
+        let t = web.TestApp.new(drop_page(), ())?
+        t.send(.Typed)
+        t.send(.Dropped)
+        let id = t.pending_fetches()[0].0
+        if status == 0 { t.reply_error(id, .Offline) } else { t.reply_text(id, status, "") }
+        assert !t.state().unsaved() && !t.state().holds("a")
+    }
+}
+
+test "what is typed after a drop is new" {
+    let t = web.TestApp.new(drop_page(), ())?
+    t.send(.Typed)
+    t.send(.Dropped)
+    t.send(.Typed)
+    t.reply_error(t.pending_fetches()[0].0, .Offline)
+    assert t.state().holds("a")
+}
+
+test "a save that was dropped on its way has nothing to report when it fails" {
+    let t = web.TestApp.new(drop_page(), ())?
+    t.send(.Typed)
+    let id = t.pending_fetches()[0].0
+    for status in [0u16, 503, 409] {
+        let q = Queue.new()
+        q.touch("a")
+        q.hurry()
+        let _ = q.next()
+        q.sent("a", id)
+        q.forget("a")
+        let r: Result<web.Response, web.NetError> = if status == 0 { .Err(.Offline) } else { .Err(.Status(status, "")) }
+        assert q.step(.Replied(move r)) is .Waiting
+    }
+}

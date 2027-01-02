@@ -266,7 +266,7 @@ priv fn draw_encounter(s: State, mut v: web.View<Msg>) {
                 }
             }
         }
-        v.button("roll", if s.encounter is .Some(_) { "Roll again" } else { "Roll an encounter" }, .Roll, class: "btn gold wide")
+        v.button("roll", if s.encounter is .Some(_) { "Roll again" } else { "Roll a scene" }, .Roll, class: "btn gold wide")
         if s.encounter is .Some(enc) {
             v.ol(class: "parts") { v =>
                 for p in enc.parts { draw_part(s, p, mut v) }
@@ -321,7 +321,6 @@ priv fn draw_part(s: State, p: book.Part, mut v: web.View<Msg>) {
 priv fn draw_claude(s: State, key: str, label: str, move msg: Msg, class: str, mut v: web.View<Msg>) {
     v.button(key, label, move msg,
         class: class,
-        title: if s.claude { "" } else { "" },
         disabled: !s.claude || s.asking is .Some(_),
     )
 }
@@ -349,11 +348,15 @@ pub fn draw_ask(s: State, mut v: web.View<Msg>) {
         }
         draw_note("ask-note", s.ask_note, mut v)
         for a in s.answers {
+            if a.campaign != s.here && a.stray is .None { continue }
             let key = "answer-${a.id}"
             v.el("article", key: key, class: "answer") { v =>
                 v.h3 { v => v.text(a.title) }
                 v.p { v => v.text(a.text) }
-                v.button("keep", if a.kept { "Saved as lore" } else { "Save as lore" }, .KeepAnswer(a.id), class: "link", disabled: a.kept)
+                v.div(class: "row") { v =>
+                    v.button("keep", if a.kept { "Saved as lore" } else { "Save as lore" }, .KeepAnswer(a.id), class: "link", disabled: a.kept)
+                    if !a.kept { v.button("drop", "Dismiss", .DropAnswer(a.id), class: "link") }
+                }
             }
         }
     }

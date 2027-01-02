@@ -146,7 +146,7 @@ priv fn draw_slots(x: tabletop.Sheet, mut v: web.View<Msg>) {
             v.li(key: key) { v =>
                 v.span { v => v.text("Level ${l.level} slots: ${l.total - std.num.min(l.used, l.total)} of ${l.total} left") }
                 let use_one = "Use a level ${l.level} slot"
-                let get_back = "Get a level ${l.level} slot back"
+                let get_back = "Undo: get a level ${l.level} slot back"
                 v.button("use", "Use", .Spend(l.level, false), class: "btn", label: use_one, disabled: l.used >= l.total)
                 v.button("back", "Undo", .Spend(l.level, true), class: "btn quiet", label: get_back, disabled: l.used == 0)
             }

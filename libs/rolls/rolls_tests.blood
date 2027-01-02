@@ -47,3 +47,15 @@ test "tables that ask for each other come to an end" {
     let all: Vec<(str, str)> = [("A", "a{B}"), ("B", "b{A}")]
     assert rolled(all, "A").len() == 1
 }
+
+test "00 on a printed table is a hundred" {
+    let rows = parse("01-50 Fog\n51-95 Rain\n96-00 Snow")
+    assert rows.len() == 3 && rows[0].text == "Fog" && rows[2].from == 96 && rows[2].to == 100
+}
+
+test "a table that asks for itself many times over comes to an end soon" {
+    let ask = ""
+    for _i in 0..200 { ask.push("{A} and ") }
+    let out = rolled([("A", ask)], "A")
+    assert out[0].len() < 2_000_000
+}

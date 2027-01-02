@@ -54,6 +54,18 @@ pub fn start_ask(prompt: str) -> str
     job
 }
 
+/// Removes the questions of earlier days. One that Claude may still be working on stays, because Lorebook may be open
+/// in another window.
+pub fn clear_asks() needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(ASKS)? { return }
+    let now = (std.time.wall_ns() / 1_000_000).to_u64()
+    for f in std.sys.Fs.list(ASKS)? {
+        let job = f.name[0..f.name.find(".") ?? f.name.len()].clone()
+        let began = if is_job(job) { std.num.parse_u64(job) ?? 0 } else { 0 }
+        if now > began + (ASK_SECONDS + 15) * 1000 { std.sys.Fs.remove("$ASKS/${f.name}")? }
+    }
+}
+
 pub fn is_job(job: str) -> bool {
     if job.is_empty() || job.len() > 20 { return false }
     for i in 0..job.len() {

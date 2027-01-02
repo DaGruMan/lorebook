@@ -17,6 +17,11 @@ pub struct Result { pub number: u64, pub text: str }
 
 /// How deep tables may ask for other tables, so that two that ask for each other come to an end.
 pub const DEEPEST: u64 = 4
+/// How many braces one roll may fill in, and how many bytes of results, for tables that ask for others many times over.
+pub const MOST_FILLED: u64 = 1000
+pub const MOST_WRITTEN: u64 = 1_000_000
+
+priv struct Room { braces: u64, bytes: u64 }
 
 priv fn digits(s: str, at: u64) -> u64 { s.skip_bytes(at, |b: u8| -> bool { b >= '0' && b <= '9' }) }
 priv fn spaces(s: str, at: u64) -> u64 { s.skip_bytes(at, |b: u8| -> bool { b == ' ' || b == '\t' }) }
@@ -27,11 +32,14 @@ priv fn dash(s: str, at: u64) -> u64 {
     at
 }
 
+/// A printed table writes 100 as "00".
+priv fn number_of(digits: str) -> u64 { if digits == "00" { 100 } else { std.num.parse_u64(digits) ?? 0 } }
+
 /// Reads "4", "1-3", "4." or "1–3:" off the front of a line.
 priv fn numbered(line: str) -> Option<Row> {
     let end = digits(line, 0)
     if end == 0 || end > 6 { return .None }
-    let from = std.num.parse_u64(line[0..end]) ?? 0
+    let from = number_of(line[0..end])
     let to = from
     let at = end
     let after = dash(line, spaces(line, end))
@@ -39,7 +47,7 @@ priv fn numbered(line: str) -> Option<Row> {
         let start = spaces(line, after)
         let stop = digits(line, start)
         if stop > start && stop - start <= 6 {
-            to = std.num.parse_u64(line[start..stop]) ?? 0
+            to = number_of(line[start..stop])
             at = stop
         }
     }
@@ -78,10 +86,11 @@ pub fn size(rows: Vec<Row>) -> u64 { if rows.is_empty() { 0 } else { rows[rows.l
 
 /// Rolls on table `name`. `all` is every table there is, as its name and its text.
 pub fn roll(mut rng: std.rand.Rng, all: Vec<(str, str)>, name: str) -> Option<Result> {
-    roll_at(mut rng, all, name, 0)
+    let room = Room { braces: MOST_FILLED, bytes: MOST_WRITTEN }
+    roll_at(mut rng, all, name, 0, mut room)
 }
 
-priv fn roll_at(mut rng: std.rand.Rng, all: Vec<(str, str)>, name: str, depth: u64) -> Option<Result> {
+priv fn roll_at(mut rng: std.rand.Rng, all: Vec<(str, str)>, name: str, depth: u64, mut room: Room) -> Option<Result> {
     let wanted = std.text.lower(name.trim())
     for t in all {
         if std.text.lower(t.0.trim()) != wanted { continue }
@@ -90,7 +99,10 @@ priv fn roll_at(mut rng: std.rand.Rng, all: Vec<(str, str)>, name: str, depth: u
         if sides == 0 { return .None }
         let number = rng.below(sides) + 1
         for r in rows {
-            if number >= r.from && number <= r.to { return .Some(Result { number, text: fill(mut rng, all, r.text, depth) }) }
+            if number < r.from || number > r.to { continue }
+            if r.text.len() > room.bytes { return .None }
+            room.bytes -= r.text.len()
+            return .Some(Result { number, text: fill(mut rng, all, r.text, depth, mut room) })
         }
         return .None
     }
@@ -98,7 +110,7 @@ priv fn roll_at(mut rng: std.rand.Rng, all: Vec<(str, str)>, name: str, depth: u
 }
 
 /// Puts a roll in place of each name in braces. What isn't a table stays as it was written.
-priv fn fill(mut rng: std.rand.Rng, all: Vec<(str, str)>, text: str, depth: u64) -> str {
+priv fn fill(mut rng: std.rand.Rng, all: Vec<(str, str)>, text: str, depth: u64, mut room: Room) -> str {
     let out = ""
     let rest = text.clone()
     while true {
@@ -108,7 +120,7 @@ priv fn fill(mut rng: std.rand.Rng, all: Vec<(str, str)>, text: str, depth: u64)
         let spot_b: Option<u64> = try tail.find("}")
         let .Some(b) = spot_b else { break }
         out.push(rest[0..a])
-        let got: Option<Result> = if depth < DEEPEST { roll_at(mut rng, all, tail[0..b], depth + 1) } else { .None }
+        let got: Option<Result> = if depth < DEEPEST && room.braces > 0 { room.braces -= 1; roll_at(mut rng, all, tail[0..b], depth + 1, mut room) } else { .None }
         match got {
             .Some(r) => out.push(r.text),
             .None => out.push("{${tail[0..b]}}"),

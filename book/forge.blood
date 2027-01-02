@@ -85,7 +85,7 @@ priv fn relevance(c: Campaign, links: Vec<Link>, place: Option<u64>) -> Relevanc
         if steps[k] == 2 { s += 5 }
         if fresh[k] { s += 6 }
         let when = c.entries[k].session
-        if when > 0 && latest - when < 3 { s += 6 - 2 * (latest - when) }
+        if when > 0 && when <= latest && latest - when < 3 { s += 6 - 2 * (latest - when) }
         if used[k] { s = (s + 3) / 4 }
         score.push(s)
     }
@@ -392,6 +392,7 @@ pub fn slot_title(slot: str) -> str {
         "want" => "What they want",
         "secret" => "Their secret",
         "haunt" => "Where to find them",
+        "spot" => "Where to find it",
         "tie" => "Tie to the campaign",
         "thing" => "What it is",
         "power" => "What it can do",

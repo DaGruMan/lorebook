@@ -55,3 +55,13 @@ test "a fight and a hoard from the real lists" {
     for _i in 0..50 { found += tabletop.hoard(mut rng, tabletop.Cr.of(12), prizes).items.len() }
     assert found > 30
 }
+
+test "what is gone once it's used costs half" {
+    let all = items()
+    for name in ["Ammunition of Slaying", "+1 Ammunition", "Bead of Force", "Dust of Dryness", "Elemental Gem", "Feather Token, Tree", "Sovereign Glue", "Universal Solvent", "Oil of Sharpness"] {
+        let found = all.find { i => i.name == name }
+        assert found is .Some(i) && i.used_up
+    }
+    let boots = all.find { i => i.name == "Ring of Feather Falling" }
+    assert boots is .Some(i) && !i.used_up
+}

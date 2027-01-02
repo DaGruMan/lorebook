@@ -50,17 +50,48 @@ pub struct Question {
 
 // ── Words ────────────────────────────────────────────────────────────────────
 
-priv fn is_word_byte(b: u8) -> bool {
-    b >= 128 || std.text.is_ascii_alpha(b) || (b >= '0' && b <= '9')
+/// Letters, digits and every other letter there is. Spaces and marks outside ASCII separate words, as the plain ones
+/// do: U+00A0 to U+00BF but for letters, small digits, fractions and the soft hyphen, curly quotes, dashes and the like
+/// (U+2000 to U+203F), signs, arrows and emoji (U+2100 to U+2BFF, U+1F000 on), and the brackets and stops of Chinese and Japanese.
+priv fn is_word_byte(s: str, i: u64) -> bool {
+    let b = s.byte(i)
+    if b < 128 { return std.text.is_ascii_alpha(b) || (b >= '0' && b <= '9') }
+    let lead = i
+    while lead > 0 && s.byte(lead) >= 128 && s.byte(lead) < 192 { lead -= 1 }
+    if lead + 1 >= s.len() { return true }
+    let second = s.byte(lead + 1)
+    match s.byte(lead) {
+        0xC2 => match second {
+            0xAA | 0xAD | 0xB2 | 0xB3 | 0xB5 | 0xB9 | 0xBA | 0xBC | 0xBD | 0xBE => true,
+            _ => false,
+        },
+        0xE2 => second != 0x80 && (second < 0x84 || second > 0xAF),
+        // Emoji.
+        0xF0 => second != 0x9F,
+        0xE3 => {
+            if second != 0x80 || lead + 2 >= s.len() { return true }
+            let third = s.byte(lead + 2)
+            !(third <= 0x83 || (third >= 0x88 && third <= 0x9F) || third == 0xB0)
+        },
+        // The wide forms of !, (, comma, : and so on.
+        0xEF => {
+            // What may follow an emoji, to say how it is drawn.
+            if second == 0xB8 { return lead + 2 < s.len() && s.byte(lead + 2) > 0x8F }
+            if second != 0xBC || lead + 2 >= s.len() { return true }
+            let third = s.byte(lead + 2)
+            !(third <= 0x8F || (third >= 0x9A && third <= 0xA0))
+        },
+        _ => true,
+    }
 }
 
 /// The words of `s` as they are written. An apostrophe ends a word; the curly kind is made plain.
 priv fn words_of(s: str) -> Vec<str> {
-    let t = s.replace("’", "'").replace("‘", "'").replace("“", " ").replace("”", " ").replace("—", " ").replace("–", " ").replace("…", " ")
+    let t = s.replace("’", "'").replace("‘", "'").replace("“", " ").replace("”", " ").replace("—", " ").replace("–", " ").replace("…", " ").replace("\u{ad}", "")
     let out: Vec<str> = []
     let start: u64 = 0
     for i in 0..=t.len() {
-        if i < t.len() && is_word_byte(t.byte(i)) { continue }
+        if i < t.len() && is_word_byte(t, i) { continue }
         if i > start { out.push(t[start..i].clone()) }
         start = i + 1
     }
@@ -307,11 +338,14 @@ priv fn forgive(mut terms: Vec<Term>, texts: Vec<Vec<Vec<str>>>) {
     }
 }
 
+/// How far `n` is on the way to `all`, out of 70, for numbers of any size.
+priv fn part(n: u64, all: u64) -> u64 { if all < 1_000_000_000 { 70 * n / all } else { std.num.min(n / (all / 70), 70) } }
+
 priv fn in_time(when: When, d: Doc, top: u64) -> u64 {
     match when {
         .Any => 100,
-        .Early => if d.from == 0 || top < 2 { 100 } else { 100 + 70 * (top - std.num.min(d.from, top)) / (top - 1) },
-        .Late => if d.to == 0 || top < 2 { 100 } else { 100 + 70 * (std.num.min(d.to, top) - 1) / (top - 1) },
+        .Early => if d.from == 0 || top < 2 { 100 } else { 100 + part(top - std.num.min(d.from, top), top - 1) },
+        .Late => if d.to == 0 || top < 2 { 100 } else { 100 + part(std.num.min(d.to, top) - 1, top - 1) },
         .First => if d.from == 1 { 250 } else { 50 },
         .Last => if d.to == top && top > 0 { 250 } else { 50 },
         .Session(n) => if n > 0 && d.from <= n && d.to >= n { 250 } else { 50 },
@@ -445,11 +479,11 @@ pub fn names_in(passage: str, known: Vec<str>) -> Vec<str> {
     for line in sentences(passage) {
         let run: Vec<str> = []
         let lone = false
-        let words: Vec<str> = line.replace("’", "'").split(" ")
+        let words: Vec<str> = line.replace("’", "'").replace("\u{a0}", " ").split(" ")
         for i in 0..=words.len() {
             let ends = true
             if i < words.len() {
-                let w = words[i].trim_bytes({ b => !is_word_byte(b) })
+                let w = words[i].trim_bytes({ b => b < 128 && !std.text.is_ascii_alpha(b) && (b < '0' || b > '9') })
                 let own = if w.ends_with("'s") { w[0..w.len() - 2].clone() } else { w.clone() }
                 if is_big(own) && !(i == 0 && OPENERS.contains(" ${std.text.lower(own)} ")) {
                     if i == 0 { lone = !known.contains(std.text.lower(own)) }

@@ -47,3 +47,9 @@ test "a doubled last letter is only dropped when it is a whole letter" {
     let last = search([Doc { about: "Session 1", text: "They met 倀倀 at the gate." }], read("who is 倀倀?"), 3)
     assert last.len() == 1
 }
+
+test "spaces and marks from other keyboards end a word" {
+    for text in ["The\u{a0}lantern\u{a0}broke.", "The «lantern» broke.", "The lantern\u{3000}broke."] {
+        assert search([Doc { text: text.clone() }], read("lantern"), 1).len() == 1
+    }
+}

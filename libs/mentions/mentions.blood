@@ -20,27 +20,56 @@ pub struct Hit {
     pub count: u64,
 }
 
-/// The words of `s`, lowercased. An apostrophe ends a word, so "Mara's" still finds Mara.
+/// The words of `s`, lowercased. An apostrophe ends a word, so "Mara's" still finds Mara. Soft hyphens are left out.
 pub fn words_of(s: str) -> Vec<str> {
     let out: Vec<str> = []
     let start: u64 = 0
     for i in 0..=s.len() {
         let inside = i < s.len() && is_word_byte(s, i)
         if inside { continue }
-        if i > start { out.push(std.text.lower(s[start..i])) }
+        if i > start {
+            let w = std.text.lower(s[start..i])
+            if w.contains("\u{ad}") { w = w.replace("\u{ad}", "") }
+            if !w.is_empty() { out.push(move w) }
+        }
         start = i + 1
     }
     out
 }
 
-/// Letters, digits and every non-ASCII letter. Curly quotes, dashes and ellipses (bytes E2 80 xx)
-/// separate words, as their plain versions do.
+/// Letters, digits and every other letter there is. Spaces and marks outside ASCII separate words, as the plain ones
+/// do: U+00A0 to U+00BF but for letters, small digits, fractions and the soft hyphen, curly quotes, dashes and the like
+/// (U+2000 to U+203F), signs, arrows and emoji (U+2100 to U+2BFF, U+1F000 on), and the brackets and stops of Chinese and Japanese.
 priv fn is_word_byte(s: str, i: u64) -> bool {
     let b = s.byte(i)
     if b < 128 { return std.text.is_ascii_alpha(b) || (b >= '0' && b <= '9') }
     let lead = i
     while lead > 0 && s.byte(lead) >= 128 && s.byte(lead) < 192 { lead -= 1 }
-    !(s.byte(lead) == 0xE2 && lead + 1 < s.len() && s.byte(lead + 1) == 0x80)
+    if lead + 1 >= s.len() { return true }
+    let second = s.byte(lead + 1)
+    match s.byte(lead) {
+        0xC2 => match second {
+            0xAA | 0xAD | 0xB2 | 0xB3 | 0xB5 | 0xB9 | 0xBA | 0xBC | 0xBD | 0xBE => true,
+            _ => false,
+        },
+        0xE2 => second != 0x80 && (second < 0x84 || second > 0xAF),
+        // Emoji.
+        0xF0 => second != 0x9F,
+        0xE3 => {
+            if second != 0x80 || lead + 2 >= s.len() { return true }
+            let third = s.byte(lead + 2)
+            !(third <= 0x83 || (third >= 0x88 && third <= 0x9F) || third == 0xB0)
+        },
+        // The wide forms of !, (, comma, : and so on.
+        0xEF => {
+            // What may follow an emoji, to say how it is drawn.
+            if second == 0xB8 { return lead + 2 < s.len() && s.byte(lead + 2) > 0x8F }
+            if second != 0xBC || lead + 2 >= s.len() { return true }
+            let third = s.byte(lead + 2)
+            !(third <= 0x8F || (third >= 0x9A && third <= 0xA0))
+        },
+        _ => true,
+    }
 }
 
 pub fn matches_at(text: Vec<str>, at: u64, words: Vec<str>) -> bool {
@@ -101,14 +130,43 @@ pub fn Index.scan(ix: Index, text: str) -> Vec<Hit> {
 priv const JOINERS: Vec<str> = ["of", "the", "de", "von"]
 priv const OPENERS: Vec<str> = ["The", "A", "An", "And", "But", "When", "After", "Before", "In", "At", "If", "Then", "Who", "What"]
 
-/// The next run of letters and apostrophes at or after `from`, as a byte range.
+/// The next word at or after `from`, as a byte range: letters, the apostrophes between them and, in a name such as
+/// "Anne-Marie", the hyphens.
 priv fn next_word(s: str, from: u64) -> Option<(u64, u64)> {
     let start = from
-    while start < s.len() && !is_name_byte(s, start) { start += 1 }
+    while start < s.len() && (s.byte(start) == '\'' || !is_name_byte(s, start) || is_curly(s, start)) { start += 1 }
     if start == s.len() { return .None }
     let end = start
-    while end < s.len() && is_name_byte(s, end) { end += 1 }
+    while end < s.len() {
+        if is_name_byte(s, end) { end += 1; continue }
+        if s.byte(end) != '-' || end + 1 == s.len() || !starts_big(s[start..end]) || !is_big_at(s, end + 1) { break }
+        end += 1
+    }
+    // A quotation mark after the word looks the same as an apostrophe, so one is left after an s, for "Silas' Rest".
+    let first: u64 = 0
+    while true {
+        let long = mark_before(s, end)
+        if long == 0 { break }
+        end -= long
+        first = long
+    }
+    if first > 0 && (s.byte(end - 1) == 's' || s.byte(end - 1) == 'S') { end += mark_after(s, end) }
     .Some((start, end))
+}
+
+/// How many bytes the apostrophe before byte `end` takes, or 0 if there is none.
+priv fn mark_before(s: str, end: u64) -> u64 {
+    if end >= 1 && s.byte(end - 1) == '\'' { return 1 }
+    if end >= 3 && s.byte(end - 3) == 0xE2 && is_curly(s, end - 3) { 3 } else { 0 }
+}
+
+priv fn mark_after(s: str, at: u64) -> u64 { if s.byte(at) == '\'' { 1 } else { 3 } }
+
+/// A curly apostrophe starts at byte `i`, or `i` is inside one.
+priv fn is_curly(s: str, i: u64) -> bool {
+    let lead = i
+    while lead > 0 && s.byte(lead) >= 128 && s.byte(lead) < 192 { lead -= 1 }
+    lead + 2 < s.len() && s.byte(lead) == 0xE2 && s.byte(lead + 1) == 0x80 && s.byte(lead + 2) == 0x99
 }
 
 priv fn is_name_byte(s: str, i: u64) -> bool {
@@ -116,10 +174,14 @@ priv fn is_name_byte(s: str, i: u64) -> bool {
     if b == '\'' { return true }
     if b < 128 { return std.text.is_ascii_alpha(b) }
     if is_word_byte(s, i) { return true }
-    // A curly apostrophe, E2 80 99, belongs to the word.
-    let lead = i
-    while lead > 0 && s.byte(lead) >= 128 && s.byte(lead) < 192 { lead -= 1 }
-    lead + 2 < s.len() && s.byte(lead + 1) == 0x80 && s.byte(lead + 2) == 0x99
+    // A curly apostrophe belongs to the word.
+    is_curly(s, i)
+}
+
+priv fn is_big_at(s: str, at: u64) -> bool {
+    let end = at + 1
+    while end < s.len() && !s.is_char_boundary(end) { end += 1 }
+    std.text.lower(s[at..end]) != s[at..end]
 }
 
 priv fn starts_big(w: str) -> bool {
@@ -130,14 +192,15 @@ priv fn starts_big(w: str) -> bool {
 }
 
 priv fn only_spaces(s: str, from: u64, to: u64) -> bool {
-    for i in from..to {
-        if s.byte(i) != ' ' { return false }
+    let at = from
+    while at < to {
+        if s.byte(at) == ' ' { at += 1 } else if at + 1 < to && s.byte(at) == 0xC2 && s.byte(at + 1) == 0xA0 { at += 2 } else { return false }
     }
     to > from
 }
 
 priv fn bare(w: str) -> str {
-    for tail in ["'s", "’s"] {
+    for tail in ["'s", "’s", "'", "’"] {
         if w.ends_with(tail) { return w[0..w.len() - tail.len()].clone() }
     }
     w.clone()
@@ -158,7 +221,7 @@ pub fn unknown(text: str, known: Vec<str>, max: u64) -> Vec<str> {
         if !key.is_empty() { keys.push(" $key ") }
     }
     let out: Vec<str> = []
-    let seen: Vec<str> = []
+    let seen = Set.new<str>()
     let at: u64 = 0
     while out.len() < max {
         let .Some(word) = next_word(text, at) else { break }
@@ -186,21 +249,24 @@ pub fn unknown(text: str, known: Vec<str>, max: u64) -> Vec<str> {
                 break
             }
         }
-        if OPENERS.contains(name[0]) {
-            name = name.slice(1, name.len())
-            big -= 1
+        // "In the Salt Crown" starts with the crown.
+        let skip: u64 = 0
+        while skip < name.len() && (OPENERS.contains(name[skip]) || name[skip] == "the" || name[skip] == "of") {
+            if OPENERS.contains(name[skip]) { big -= 1 }
+            skip += 1
         }
         if big < 2 { continue }
+        name = name.slice(skip, name.len())
         let last = name.len() - 1
         name[last] = bare(name[last])
         let whole = std.text.join(name, " ")
         let key = " ${key_of(whole)} "
         let old = seen.contains(key)
         for k in keys {
-            if key == k || (k.len() > 5 && key.contains(k)) { old = true }
+            if key == k || (k.len() >= 5 && key.contains(k)) { old = true }
         }
         if old { continue }
-        seen.push(move key)
+        seen.insert(move key)
         out.push(move whole)
     }
     out

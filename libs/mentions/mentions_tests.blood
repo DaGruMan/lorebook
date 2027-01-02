@@ -41,3 +41,56 @@ test "a word ending in an opener or a joiner at the end of the text" {
     assert unknown("", none, 8).is_empty()
     assert unknown("The", none, 8).is_empty()
 }
+
+test "spaces and marks from other keyboards end a word" {
+    let names = Index.new()
+    names.add("Mara", 1)
+    for text in ["\u{a0}Mara left", "«Mara» left", "¡Mara!", "Mara\u{3000}left", "a\u{a0}Mara\u{a0}b"] { assert names.scan(text).len() == 1 }
+    // Letters all the same.
+    assert words_of("1ª nº µm 佐々木").len() == 4
+    assert unknown("We met Corwen\u{a0}Ash.", [], 8) == ["Corwen Ash"]
+}
+
+test "an opener and its joiner are no part of a name" {
+    assert unknown("In the Salt Crown we slept.", [], 8) == ["Salt Crown"]
+    assert unknown("But The Wick was shut.", [], 8).is_empty()
+    assert unknown("Later Tam Reed spoke.", ["Tam"], 8).is_empty()
+}
+
+test "a soft hyphen doesn't split a word" {
+    assert words_of("Mar\u{ad}tin") == ["martin"]
+    let ix = Index.new()
+    ix.add("Okafor", 0)
+    ix.add("Mar", 1)
+    let hits = ix.scan("Oka\u{ad}for Mar\u{ad}tin")
+    assert hits.len() == 1 && hits[0].owner == 0
+}
+
+test "wide stops and brackets separate words, and a small digit doesn't" {
+    assert words_of("你好，Mara！（Osk）：ok") == ["你好", "mara", "osk", "ok"]
+    assert words_of("10m²") == ["10m²"]
+}
+
+test "von and de stay with the name, and a long row of openers takes no time" {
+    assert unknown("In von Braun Hall we met. The de Vries House is shut.", [], 8) == ["von Braun Hall", "de Vries House"]
+    assert unknown("The ".repeat(40_000), [], 8).is_empty()
+}
+
+test "a name next to an emoji, a sign or a quotation mark is found" {
+    let ix = Index.new()
+    ix.add("Mara", 0)
+    for text in ["Mara🔥", "★Mara", "Mara→Osk", "Mara™", "❤️Mara", "'Mara'", "‘Mara’"] { assert ix.scan(text).len() == 1 }
+    assert unknown("Saw Tom Reed👍 there.", ["Tom Reed"], 8).is_empty()
+    assert unknown("It was 'Mara Vell' twice, and ‘Lady Ash’ once. The Reed Sisters' house.", [], 8) == ["Mara Vell", "Lady Ash", "Reed Sisters"]
+}
+
+test "a name with a hyphen stays whole" {
+    assert unknown("I met Anne-Marie Smith and the ex-Captain Renn Ash.", [], 8) == ["Anne-Marie Smith", "Captain Renn Ash"]
+    assert unknown("I met Anne-Marie Smith.", ["Anne-Marie Smith"], 8).is_empty()
+    assert unknown("Lady Ash- and Lord Tam-owned mills", [], 8) == ["Lady Ash", "Lord Tam"]
+}
+
+test "a name whose first word ends in an apostrophe stays whole" {
+    assert unknown("We drank at Silas' Rest. We met in St James' Park.", [], 8) == ["Silas' Rest", "St James' Park"]
+    assert unknown("It was the Reed Sisters’ Tavern, 'Lord Silas' said.", [], 8) == ["Reed Sisters’ Tavern", "Lord Silas"]
+}

@@ -80,3 +80,13 @@ test "treasure is worth about what it should be" {
     assert hoard(mut rng, .of(10), []).items.is_empty()
     assert Prize { name: "a", rarity: .Rare, used_up: true }.worth() == 2_000
 }
+
+test "a party of very different levels still gets a fight" {
+    let rng = std.rand.seeded(4)
+    let parties: Vec<Vec<u64>> = [[1, 20], [1, 10, 10, 10]]
+    for party in parties {
+        let packs = suggest(mut rng, party, .High, [.of(0), .of(1), .of(5)])
+        assert !packs.is_empty()
+        for p in packs { assert p.at < 2 }
+    }
+}

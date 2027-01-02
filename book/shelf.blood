@@ -13,6 +13,8 @@ pub struct Title {
     pub away: bool = false,
     /// The world's own calendar, if it has one.
     pub almanac: almanac.Almanac = almanac.Almanac {},
+    /// Goes up by one on each save, as an entry's does.
+    pub rev: u64 = 0,
 }
 
 @derive(std.Json, Eq)
@@ -116,7 +118,7 @@ priv fn Shelf.place(s: Shelf, mut e: Entry) fails { Refusal } {
     for id in e.points_at() {
         let .Some(w) = s.index_of(id) else { fail .Invalid("Somebody this points at isn't here any more.") }
         let kind = s.entries[w].kind
-        if !is_somebody(kind) && !(e.kind == "item" && kind == "place") { fail .Invalid("“${s.entries[w].name}” can't have that.") }
+        if !may_point(e.kind, kind) { fail .Invalid("“${s.entries[w].name}” can't have that.") }
         if id == e.id { fail .Invalid("“${e.name}” can't point at itself.") }
     }
     if e.campaign.is_empty() {
@@ -136,21 +138,44 @@ pub fn Shelf.add(mut s: Shelf, move e: Entry) -> u64 fails { Refusal } {
     s.entries.len() - 1
 }
 
-/// Replaces the entry with the same id. Fails `Stale` when `e` was edited from an older copy.
+/// The entry that adding `e` has already made, if it has. For a page that never heard what came of it and asks again.
+pub fn Shelf.added(s: Shelf, e: Entry) -> Option<u64> { s.added_but(e.clone(), []) }
+
+/// The same, but for the entries at `taken`.
+pub fn Shelf.added_but(s: Shelf, move e: Entry, taken: Vec<u64>) -> Option<u64> {
+    try { s.place(mut e)? } catch { _ => return .None }
+    for i in 0..s.entries.len() {
+        if taken.contains(i) { continue }
+        if s.entries[i].rev == 1 && s.entries[i] == (Entry { id: s.entries[i].id.clone(), rev: 1, ..e.clone() }) { return .Some(i) }
+    }
+    .None
+}
+
+/// Replaces the entry with the same id. Fails `Stale` when `e` was edited from an older copy, unless it is the very
+/// save that made the newer one, sent again because its answer got lost.
 /// Only a character's note can move to another campaign, and nothing changes its kind or its writer.
 pub fn Shelf.update(mut s: Shelf, move e: Entry) -> u64 fails { Refusal } {
     let .Some(i) = s.index_of(e.id) else { fail .Missing }
-    if s.entries[i].rev != e.rev { fail .Stale }
+    let was = s.entries[i].rev
+    let resent = was > 0 && was - 1 == e.rev
+    if was != e.rev && !resent { fail .Stale }
     e.kind = s.entries[i].kind.clone()
     e.owner = s.entries[i].owner.clone()
     if e.owner.is_empty() { e.campaign = s.entries[i].campaign.clone() }
+    if resent {
+        e.rev = was
+        try { s.place(mut e)? } catch { _ => fail .Stale }
+        if s.entries[i] != e { fail .Stale }
+        return i
+    }
     s.place(mut e)?
     e.rev += 1
     s.entries[i] = move e
     i
 }
 
-/// Starts a campaign, or changes what one is called and like. Returns its position.
+/// Starts a campaign, or changes what one is called and like. Returns its position. Fails `Stale` as
+/// [[Shelf.update]] does.
 pub fn Shelf.entitle(mut s: Shelf, move t: Title) -> u64 fails { Refusal } {
     t.name = t.name.trim()
     t.party = t.party.trim()
@@ -159,18 +184,62 @@ pub fn Shelf.entitle(mut s: Shelf, move t: Title) -> u64 fails { Refusal } {
     if t.name.len() > 200 { fail .Invalid("That name is too long.") }
     t.almanac.check() catch { almanac.Unclear { why } => fail .Invalid(why) }
     if t.id.is_empty() {
+        t.rev = 1
         t.id = "c${s.next_id}"
         s.next_id += 1
         s.campaigns.push(move t)
         return s.campaigns.len() - 1
     }
     let .Some(i) = s.title_at(t.id) else { fail .Missing }
+    let was = s.campaigns[i].rev
+    if was > 0 && was - 1 == t.rev && s.campaigns[i] == (Title { rev: was, ..t.clone() }) { return i }
+    if was != t.rev { fail .Stale }
+    t.rev += 1
     s.campaigns[i] = move t
     i
 }
 
-/// Takes in a whole campaign from a file made before there was a shelf, under new ids.
+/// The campaign that starting `t` has already made, if it has. See [[Shelf.added]].
+pub fn Shelf.started(s: Shelf, t: Title) -> Option<u64> {
+    if !t.id.is_empty() { return .None }
+    let one = Shelf {}
+    let _ = one.entitle(t.clone()) catch { _ => return .None }
+    for i in 0..s.campaigns.len() {
+        if s.campaigns[i] == (Title { id: s.campaigns[i].id.clone(), ..one.campaigns[0].clone() }) { return .Some(i) }
+    }
+    .None
+}
+
+/// The campaign that taking in `c` has already made, if nothing in it has changed since. See [[Shelf.added]].
+pub fn Shelf.taken(s: Shelf, c: Campaign) -> Option<u64> {
+    for i in 0..s.campaigns.len() {
+        let id = s.campaigns[i].id.clone()
+        let n = if id.starts_with("c") { std.num.parse_u64(id[1..id.len()]) ?? 0 } else { 0 }
+        if n == 0 || n > MOST_COUNTED { continue }
+        // The ids follow from the campaign's own, so this is what would have come of it then.
+        let then = Shelf { next_id: n }
+        let _ = then.take(c) catch { _ => return .None }
+        if then.campaigns[0] != s.campaigns[i] { continue }
+        let same = true
+        for e in then.entries {
+            same = same && (match s.index_of(e.id) { .Some(k) => s.entries[k] == e, .None => false })
+        }
+        if same { return .Some(i) }
+    }
+    .None
+}
+
+/// Takes in a whole campaign from a file made before there was a shelf, under new ids. What points at something that
+/// isn't in the file, or can't be pointed at, points at nothing. Changes nothing if the result wouldn't open again.
 pub fn Shelf.take_in(mut s: Shelf, c: Campaign) -> u64 fails { Refusal } {
+    let next = s.clone()
+    let at = next.take(c)?
+    next.check()?
+    s = move next
+    at
+}
+
+priv fn Shelf.take(mut s: Shelf, c: Campaign) -> u64 fails { Refusal } {
     c.check()?
     let name = if c.name.trim().is_empty() { "My campaign" } else { c.name.clone() }
     let at = s.entitle(Title { name, party: c.party.clone(), tone: c.tone.clone(), almanac: c.almanac.clone() })?
@@ -180,13 +249,15 @@ pub fn Shelf.take_in(mut s: Shelf, c: Campaign) -> u64 fails { Refusal } {
         let e = c.entries[i].clone()
         e.id = "e${first + i}"
         if e.kind == "character" { e.plays = [home.clone()] } else { e.campaign = home.clone() }
-        if c.index_of(e.owner) is .Some(w) { e.owner = "e${first + w}" }
-        e.who = match c.index_of(e.who) { .Some(w) => "e${first + w}", .None => "" }
+        let writer = e.owner.clone()
+        e.owner = ""
+        if c.index_of(writer) is .Some(w) { if e.kind == "note" && c.entries[w].kind == "character" { e.owner = "e${first + w}" } }
+        e.who = match c.target(i, e.who) { .Some(w) => "e${first + w}", .None => "" }
         let past: Vec<str> = []
-        for id in e.past { if c.index_of(id) is .Some(w) { past.push("e${first + w}") } }
+        for id in e.past { if c.target(i, id) is .Some(w) { past.push("e${first + w}") } }
         e.past = move past
         let ties: Vec<Tie> = []
-        for t in e.ties { if c.index_of(t.to) is .Some(w) { ties.push(Tie { to: "e${first + w}", ..t.clone() }) } }
+        for t in e.ties { if c.target(i, t.to) is .Some(w) { ties.push(Tie { to: "e${first + w}", ..t.clone() }) } }
         e.ties = move ties
         s.entries.push(move e)
     }
@@ -194,25 +265,40 @@ pub fn Shelf.take_in(mut s: Shelf, c: Campaign) -> u64 fails { Refusal } {
     at
 }
 
+/// Where `id` is, if entry `i` may point at it.
+priv fn Campaign.target(c: Campaign, i: u64, id: str) -> Option<u64> {
+    let .Some(w) = c.index_of(id) else { return .None }
+    if w == i || !may_point(c.entries[i].kind, c.entries[w].kind) { return .None }
+    .Some(w)
+}
+
+priv fn may_point(from: str, to: str) -> bool { is_somebody(to) || (from == "item" && to == "place") }
+
 /// Checks a whole shelf before it replaces the saved one.
 pub fn Shelf.check(s: Shelf) fails { Refusal } {
     if s.version != 2 { fail .Invalid("This file was made by a different version of Lorebook.") }
+    // Numbers that go up by one from here on.
+    if s.next_id > MOST_COUNTED { fail .Invalid("The file's next_id can't be right.") }
+    for t in s.campaigns { if t.rev > MOST_COUNTED { fail .Invalid("The number of times “${t.name}” was saved can't be right.") } }
+    for e in s.entries { if e.rev > MOST_COUNTED { fail .Invalid("The number of times “${e.name}” was saved can't be right.") } }
     let seen: Set<str> = Set.new<str>()
     for t in s.campaigns {
         if t.id.is_empty() || !seen.insert(t.id.clone()) { fail .Invalid("Two campaigns share an id, or one has none.") }
-        check_id(t.id, "c", s.next_id)?
+        check_id(t.id, s.next_id)?
         t.almanac.check() catch { almanac.Unclear { why } => fail .Invalid(why) }
     }
     for e in s.entries {
         let copy = e.clone()
         s.place(mut copy)?
         if e.id.is_empty() || !seen.insert(e.id.clone()) { fail .Invalid("Two entries share an id, or one has none.") }
-        check_id(e.id, "e", s.next_id)?
+        check_id(e.id, s.next_id)?
     }
 }
 
-priv fn check_id(id: str, letter: str, next: u64) fails { Refusal } {
-    if !id.starts_with(letter) { return }
+priv const MOST_COUNTED: u64 = 1_000_000_000_000_000
+
+priv fn check_id(id: str, next: u64) fails { Refusal } {
+    if !id.starts_with("c") && !id.starts_with("e") { return }
     let n = std.num.parse_u64(id[1..id.len()]) ?? 0
     if n >= next { fail .Invalid("The file's next_id is lower than an id already in use.") }
 }

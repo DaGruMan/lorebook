@@ -1,0 +1,168 @@
+/// Files from elsewhere, and requests that come twice, may not spoil the shelf.
+namespace book
+
+priv fn trouble(s: Shelf) -> bool { try { s.check()?; false } catch { _ => true } }
+
+test "the same save twice is one save, and another one is still refused" {
+    let s = shelf()?
+    let e = s.entries[2].clone()
+    e.body = "They slept badly."
+    let at = s.update(e.clone())?
+    assert s.entries[at].rev == 2
+    assert s.update(e.clone())? == at && s.entries[at].rev == 2
+    e.body = "They slept well."
+    let refused = try { let _ = s.update(e)?; false } catch { Refusal.Stale => true, _ => false }
+    assert refused && s.entries[at].body == "They slept badly."
+}
+
+test "a campaign's settings can't be put back by a page that is behind" {
+    let s = shelf()?
+    let old = s.campaigns[0].clone()
+    let _ = s.entitle(Title { party: "Wren and Osk", ..old.clone() })?
+    assert s.entitle(Title { party: "Wren and Osk", ..old.clone() })? == 0
+    let refused = try { let _ = s.entitle(Title { away: true, ..old })?; false } catch { Refusal.Stale => true, _ => false }
+    assert refused && s.campaigns[0].party == "Wren and Osk" && !s.campaigns[0].away
+}
+
+test "an entry that was added already is found, unless it has been changed since" {
+    let s = shelf()?
+    let e = Entry { kind: "npc", name: "Osk", campaign: "c1" }
+    assert s.added(e.clone()) is .None
+    let at = s.add(e.clone())?
+    assert s.added(e.clone()) == .Some(at)
+    assert s.added_all([e.clone()]) is .Some(_)
+    assert s.added_all([e.clone(), Entry { kind: "npc", name: "Nobody yet", campaign: "c1" }]) is .None
+    s.entries[at].rev = 2
+    assert s.added(e) is .None
+}
+
+test "an old file whose notes point at nothing still opens after it was taken in" {
+    let old = Campaign { name: "Older", next_id: 9, entries: [
+        Entry { id: "e1", kind: "note", name: "Stew", owner: "e7", rev: 1 },
+        Entry { id: "e2", kind: "place", name: "The mill", rev: 1 },
+        Entry { id: "e3", kind: "quest", name: "Find the cat", who: "e2", rev: 1 },
+        Entry { id: "e4", kind: "npc", name: "Osk", ties: [Tie { to: "e4", how: "trusts" }, Tie { to: "e2", how: "trusts" }], rev: 1 },
+        Entry { id: "e5", kind: "note", name: "By a mill", owner: "e2", rev: 1 },
+        Entry { id: "e6", kind: "item", name: "A key", who: "e2", rev: 1 },
+    ] }
+    let s = shelf()?
+    let n = s.entries.len()
+    let _ = s.take_in(old)?
+    s.check()?
+    assert s.entries[n].owner.is_empty() && s.entries[n + 2].who.is_empty() && s.entries[n + 3].ties.is_empty() && s.entries[n + 4].owner.is_empty()
+    assert s.entries[n + 5].who == s.entries[n + 1].id
+}
+
+test "numbers that can't be counted on from are refused or held back" {
+    let most = 18_446_744_073_709_551_615u64
+    let s = shelf()?
+    assert !trouble(s)
+    assert trouble(Shelf { next_id: most, ..s.clone() })
+    let worn = s.clone()
+    worn.entries[0].rev = most
+    assert trouble(worn)
+    let clash = s.clone()
+    clash.campaigns[0].id = "e99"
+    assert trouble(clash)
+    let far = Campaign { name: "Far", entries: [Entry { id: "e1", kind: "session", name: "S", session: most, rev: 1 }] }
+    assert far.latest_session() == 9999 && far.prepare().session == 10_000
+}
+
+test "history before the first year stays there" {
+    let c = Campaign { almanac: almanac.starter() }
+    let d = almanac.Day { year: -1, month: 10, day: 1 }
+    let text = c.almanac.write(d)
+    assert c.almanac.read(text, 0) == .Some(d)
+    assert year_of(text) == -1
+    assert c.almanac.read("12 Harvest 300 BC", 0) == .Some(almanac.Day { year: -300, month: 7, day: 12 })
+    assert year_of("12-3-1042") == 1042 && year_of("-40") == -40
+    assert c.almanac.read("12 Harvest, 1042", 0) == .Some(almanac.Day { year: 1042, month: 7, day: 12 })
+}
+
+test "a date beyond the calendar doesn't hide it" {
+    let c = Campaign { almanac: almanac.starter(), entries: [
+        Entry { id: "e1", kind: "session", name: "One", session: 1, date: "3 Harvest 1042", rev: 1 },
+        Entry { id: "e2", kind: "session", name: "Two", session: 2, date: "12 Harvest 1234567", rev: 1 },
+    ] }
+    let .Some(d) = c.today() else { assert false; return }
+    assert d.year == 1042 && c.almanac.has(d)
+}
+
+test "rolling still works when the newest session is in the bin" {
+    let c = Campaign { name: "Bin", entries: [
+        Entry { id: "e1", kind: "session", name: "One", session: 1, rev: 1 },
+        Entry { id: "e2", kind: "session", name: "Two", session: 2, trashed: true, rev: 1 },
+        Entry { id: "e3", kind: "npc", name: "Osk", session: 2, trashed: true, rev: 1 },
+    ] }
+    assert c.prepare().session == 2
+    assert !c.forge(ForgeAsk { place: "", mood: "any", keep: [], seed: 3 }).title.is_empty()
+}
+
+test "a campaign that was started or taken in already is found, and only when it is the same" {
+    let s = shelf()?
+    let t = Title { name: " Ashenreach ", tone: "Grim" }
+    assert s.started(t) is .None
+    let at = s.entitle(t.clone())?
+    assert s.started(t) == .Some(at) && s.started(Title { name: "Other" }) is .None
+    let old = Campaign { name: "Older", next_id: 3, entries: [
+        Entry { id: "e1", kind: "character", name: "Adda", rev: 1 },
+        Entry { id: "e2", kind: "note", name: "Stew", owner: "e1", rev: 1 },
+    ] }
+    assert s.taken(old) is .None
+    let _ = s.entitle(Title { name: "Between" })?
+    let in_at = s.take_in(old)?
+    assert s.taken(old) == .Some(in_at)
+    let last = s.entries.len() - 1
+    s.entries[last].body = "More"
+    assert s.taken(old) is .None
+}
+
+test "one entry doesn't stand for two that are the same" {
+    let s = shelf()?
+    let e = Entry { kind: "npc", name: "Osk", campaign: "c1" }
+    let _ = s.add(e.clone())?
+    assert s.added_all([e.clone(), e.clone()]) is .None
+    let _ = s.add(e.clone())?
+    assert s.added_all([e.clone(), e]) is .Some(_)
+}
+
+test "unsaved text says what else was changed" {
+    let now = Entry { id: "e1", kind: "clock", name: "Flood", summary: "Rising", campaign: "c1", ticks: [1] }
+    let words = unsaved_words(Entry { summary: "", campaign: "c2", ticks: [1, 2], ..now.clone() }, .Some(now))
+    assert words.contains("emptied") && words.contains("campaigns") && words.contains("2")
+}
+
+test "unsaved text has every box of a sheet and every relationship's note" {
+    let now = Entry { id: "e1", kind: "character", name: "Adda", sheet: .Some(tabletop.Sheet { languages: "Common", notes: "Old" }) }
+    let typed = tabletop.Sheet {
+        languages: "Common, Elvish", actions: "Dash", notes: "Old", hp_now: 7,
+        attacks: [tabletop.Attack { name: "Fire Bolt", damage: "1d10", notes: "sets things alight" }],
+        features: [tabletop.Feature { name: "Keen", text: "Hears everything" }],
+    }
+    let words = unsaved_words(Entry { sheet: .Some(typed), ties: [Tie { to: "e2", how: "trusts", note: "since the fire" }], ..now.clone() }, .Some(now))
+    for w in ["Common, Elvish", "Dash", "7", "Fire Bolt", "1d10", "sets things alight", "Hears everything", "trusts", "since the fire"] { assert words.contains(w) }
+    assert !words.contains("Old")
+}
+
+test "what was changed in rows that look alike, or taken off, is told too" {
+    let was = tabletop.Sheet {
+        slots: [tabletop.Slots { level: 1, total: 4 }, tabletop.Slots { level: 2, total: 2 }],
+        saves: [.Str, .Dex],
+        items: [tabletop.Item { name: "Potion" }, tabletop.Item { name: "Potion", weight: "2 lb." }],
+    }
+    let now = Entry { id: "e1", kind: "character", name: "Adda", sheet: .Some(was.clone()) }
+    let typed = was.clone()
+    typed.slots[1].total = 4
+    typed.saves = [.Str]
+    typed.items[0].weight = "2 lb."
+    let words = unsaved_words(Entry { sheet: .Some(typed), ..now.clone() }, .Some(now))
+    assert words.contains("slots, level 2, total: 4") && words.contains("No longer there: saves") && words.contains("items, Potion, weight: 2 lb.")
+}
+
+test "a number of saves that can't be is refused, not added to" {
+    let s = shelf()?
+    let at = s.add(Entry { kind: "npc", name: "Osk", campaign: "c1" })?
+    let top = 18446744073709551615u64
+    assert (try { s.update(Entry { rev: top, ..s.entries[at].clone() })? } catch { _ => 99 }) == 99
+    assert (try { s.entitle(Title { rev: top, ..s.campaigns[0].clone() })? } catch { _ => 99 }) == 99
+}

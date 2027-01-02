@@ -29,6 +29,90 @@ pub fn sheet_line(s: tabletop.Sheet) -> str {
     std.text.join(parts, ", ")
 }
 
+/// What is in `e` and not in `now`, the newer entry, or all there is in it when that is gone. In words, for somebody
+/// to put back by hand.
+pub fn unsaved_words(e: Entry, now: Option<Entry>) -> str {
+    let was = now ?? Entry { kind: e.kind.clone(), name: "" }
+    let out: Vec<str> = []
+    if e.summary != was.summary { out.push(if e.summary.is_empty() { "The line about it was emptied." } else { e.summary.clone() }) }
+    if e.body != was.body { out.push(if e.body.is_empty() { "The notes were emptied." } else { e.body.clone() }) }
+    if now is .Some(n) { if e.name != n.name { out.push("Name: ${e.name}") } }
+    if e.aka != was.aka { out.push("Also called: ${e.aka}") }
+    if e.status != was.status { out.push("Status: ${e.status}") }
+    if e.date != was.date { out.push("Date: ${e.date}") }
+    if e.player != was.player { out.push("Played by: ${e.player}") }
+    if e.session != was.session { out.push("Session: ${e.session}") }
+    for d in details_of(e.kind) { if e.detail(d.key) != was.detail(d.key) { out.push("${d.title}: ${e.detail(d.key)}") } }
+    if e.sheet is .Some(s) { if e.sheet != was.sheet { out.push(typed_boxes(s, was.sheet.clone() ?? tabletop.Sheet {})) } }
+    if e.sheet != was.sheet && !(e.sheet is .Some(_)) { out.push("The character sheet was taken off.") }
+    if now is .Some(n) { if e.plays != n.plays || e.campaign != n.campaign { out.push("Which campaigns it is in was changed too.") } }
+    if e.ticks != was.ticks { out.push("Steps of the clock: ${e.ticks.len()}") }
+    for t in e.ties { if !was.ties.contains(t) { out.push(if t.note.is_empty() { "A relationship: ${t.how}" } else { "A relationship: ${t.how}. ${t.note}" }) } }
+    if e.ties != was.ties || e.who != was.who || e.past != was.past { out.push("Who it has to do with was changed too.") }
+    if e.map != was.map { out.push("Its map was changed too.") }
+    if e.picture != was.picture { out.push("Its picture was changed too.") }
+    if e.trashed != was.trashed { out.push(if e.trashed { "It was put in the bin." } else { "It was taken out of the bin." }) }
+    std.text.join(out, "\n\n").trim()
+}
+
+/// Every box of `s` that isn't in `was`, one to a line: "attacks, Fire Bolt, damage: 1d10".
+priv fn typed_boxes(s: tabletop.Sheet, was: tabletop.Sheet) -> str {
+    let old: Vec<(str, str)> = []
+    let now: Vec<(str, str)> = []
+    boxes(was.to_json(), mut old)
+    boxes(s.to_json(), mut now)
+    let out: Vec<str> = ["On the character sheet:"]
+    // Each of the old lines stands for one of the new ones, because two items may look the same.
+    let left = Map.new<str, u64>()
+    for b in old { let line = "${b.0}: ${b.1}"; left.insert(line.clone(), (left.get(line) ?? 0) + 1) }
+    let told = Set.new<str>()
+    for b in now {
+        let line = "${b.0}: ${b.1}"
+        let n = left.get(line) ?? 0
+        if n > 0 { left.insert(move line, n - 1); continue }
+        told.insert(b.0.clone())
+        out.push(if b.1.is_empty() { "${b.0} was emptied" } else { move line })
+    }
+    for b in old {
+        let line = "${b.0}: ${b.1}"
+        let n = left.get(line) ?? 0
+        if n == 0 { continue }
+        left.insert(line.clone(), n - 1)
+        // The new text of a box says enough. What has none was taken off.
+        if !told.contains(b.0) && !b.1.is_empty() { out.push("No longer there: $line") }
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn boxes(json: str, mut out: Vec<(str, str)>) {
+    let v = std.json.decode<std.json.Value>(json) catch { _ => return }
+    walk(v, "", mut out)
+}
+
+priv fn walk(v: std.json.Value, label: str, mut out: Vec<(str, str)>) {
+    match v {
+        .Null => (),
+        .Bool { value } => out.push((label.clone(), if value { "yes" } else { "no" })),
+        .Number { .. } => out.push((label.clone(), "$v")),
+        .Str { value } => out.push((label.clone(), value.clone())),
+        .List { items } => for i in 0..items.len() {
+            // By its name rather than its place, so that one more on top doesn't make all of them new.
+            let name = ""
+            if items[i] is .Object { keys, values } {
+                for k in 0..keys.len() { 
+                    if keys[k] == "name" || keys[k] == "title" || keys[k] == "class" { if values[k] is .Str { value } { name = value.clone() } }
+                    if keys[k] == "level" && name.is_empty() { name = "level ${values[k]}" }
+                }
+            }
+            walk(items[i], if name.is_empty() { label.clone() } else { "$label, $name" }, mut out)
+        },
+        .Object { keys, values } => for k in 0..keys.len() {
+            let key = keys[k].replace("_", " ")
+            walk(values[k], if label.is_empty() { move key } else { "$label, $key" }, mut out)
+        },
+    }
+}
+
 /// The sheet in sentences, for Ask, prompts and the Markdown copy. Without the rules text, which would bury the notes.
 pub fn sheet_words(name: str, s: tabletop.Sheet) -> str {
     let out: Vec<str> = []

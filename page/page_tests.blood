@@ -482,3 +482,48 @@ test "getting ready shows the last session and what is still moving" {
     assert html.contains("Prepare session 2") && html.contains("Next: One")
     assert t.state().address == "/?c=c1&at=prep"
 }
+
+test "the browser's title says what is open, and nothing of the campaign while a handout is shown" {
+    let t = opened(full()?)?
+    t.send(.Enter("c1"))
+    let campaign = t.state().titled.clone()
+    t.send(.Open("e1"))
+    assert t.state().titled.starts_with("The Salt Crown · ") && t.state().titled.ends_with(campaign)
+    t.send(.Open("e14"))
+    t.send(.Go(.Show))
+    assert t.state().titled == "The letter · Lorebook"
+    t.send(.Home)
+    assert t.state().titled == "Lorebook"
+}
+
+test "pressing Add twice adds one entry" {
+    let t = opened(sample())?
+    t.send(.AskNew("npc", ""))
+    t.send(.NewName("Elowen"))
+    t.send(.Create)
+    t.send(.Create)
+    assert t.pending_fetches().len() == 1
+    t.reply_json(only(t).0, 400, book.Problem { message: "No." })
+    t.send(.Create)
+    assert t.pending_fetches().len() == 1
+}
+
+test "a name and a summary stay on one line" {
+    let t = opened(sample())?
+    t.send(.Open("e2"))
+    t.send(.Edit(.Name, "Mara\nVell"))
+    t.send(.Edit(.Summary, "Keeps\r\nthe inn"))
+    let .Some(i) = t.state().open_at() else { assert false; return }
+    assert t.state().shelf.entries[i].name == "Mara Vell"
+    assert t.state().shelf.entries[i].summary == "Keeps the inn"
+}
+
+test "an entry in the bin says so, and comes out again from there" {
+    let t = opened(sample())?
+    t.send(.Open("e2"))
+    assert !t.render_html().contains("This is in the bin")
+    t.send(.Bin)
+    assert t.render_html().contains("This is in the bin")
+    t.send(.Bin)
+    assert !t.render_html().contains("This is in the bin")
+}

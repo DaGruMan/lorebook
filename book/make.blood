@@ -67,7 +67,7 @@ priv const STRINGS: Vec<str> = [
 priv const GOSSIP: Vec<str> = [
     "{other} drinks here alone, and pays for two.",
     "No one here talks about “{event}” before dark.",
-    "{faction} rents the back room, and has never used the front door.",
+    "The back room is rented to {faction}, and nobody sees them use the front door.",
     "There is a bet on the wall about “{thread}”.",
     "The cook came from {elsewhere}, and won't say why.",
     "Whoever mentions {other} gets a free drink, or is shown the door. It depends on the night.",
@@ -77,11 +77,11 @@ priv const GOSSIP: Vec<str> = [
 priv const TALK: Vec<str> = [
     "{other} was never in {elsewhere} at all.",
     "{other} has been dead for a year. That's somebody else.",
-    "{faction} is hiring, and nobody they hire comes home.",
+    "Nobody who takes work from {faction} comes home.",
     "There's a second way into {place}, and {other} knows it.",
     "“{event}” was no accident. Someone was paid.",
     "Somebody saw a light in {elsewhere} last night, and it was moving.",
-    "{faction} has run out of money.",
+    "There is no money left in the coffers of {faction}.",
     "{other} is buying up everything that has to do with “{event}”.",
     "If you ask about “{thread}”, people stop talking to you.",
     "{other} and {faction} have made a deal.",
@@ -92,7 +92,7 @@ priv const TRUTHS: Vec<str> = [
     "True, every word.",
     "True, but it happened to somebody else.",
     "False. {other} started it.",
-    "False, and {faction} pays to keep it going.",
+    "False, and it is {faction} paying to keep it going.",
     "Half of it. The part that sounds impossible is the true part.",
     "It wasn't true yesterday. Hearing it gave somebody the idea.",
     "False, but acting on it leads to something real about “{thread}”.",
@@ -112,9 +112,9 @@ priv const TELLERS: Vec<str> = [
 priv fn plot_steps() -> Vec<Vec<str>> {
     [
         ["{who} starts asking questions about {other}", "Money changes hands at {place}", "Somebody who knew too much leaves {place} in the night", "{who} makes {other} an offer"],
-        ["{other} changes sides, and tells nobody", "The one record of “{event}” disappears", "Strangers are seen at {place}, always in pairs", "{faction} is blamed for something {who} did"],
+        ["{other} changes sides, and tells nobody", "The one record of “{event}” disappears", "Strangers are seen at {place}, always in pairs", "Something {who} did is blamed on {faction}"],
         ["{place} is closed to everyone, for its own safety", "{other} goes missing", "A fire at {place} destroys the only proof", "People start to leave {elsewhere}"],
-        ["{who} no longer bothers to hide it", "{faction} is broken, or bought", "{place} belongs to {who} in all but name", "“{thread}” is answered in public, with a lie"],
+        ["{who} no longer bothers to hide it", "Somebody breaks {faction}, or buys them", "{place} belongs to {who} in all but name", "“{thread}” is answered in public, with a lie"],
         ["{who} has what they came for, and {place} pays for it", "Nobody is left who can say no to {who}", "{place} will not be the same again", "The party is blamed for all of it"],
     ]
 }
@@ -163,7 +163,7 @@ pub fn Campaign.make(c: Campaign, ask: MakeAsk) -> Made {
     let overall = relevance(c, links, .None)
     let place = c.index_of(ask.place)
     if place is .Some(i) { if c.entries[i].kind != "place" || c.entries[i].trashed { place = .None } }
-    if place is .None { place = kept_entry(c, kept(ask.keep, "haunt"), ["place"]) }
+    for slot in ["spot", "near"] { if place is .None { place = kept_entry(c, kept(ask.keep, slot), ["place"]) } }
     if place is .None { place = held_for(c, ask.keep, "{place}", ["place"]) }
     let roll = pick_weighted(mut rng, pool_of(c, ["place"], nothing), overall.score)
     let asked = place is .Some(_) && !ask.place.is_empty()
@@ -203,8 +203,8 @@ pub fn Campaign.make(c: Campaign, ask: MakeAsk) -> Made {
             _ => f.elsewhere = called,
         }
     }
-    let haunt: Option<Part> = match place {
-        .Some(i) => .Some(Part { slot: "haunt", text: c.entries[i].name.clone(), why: if asked { "You chose it." } else { why_line(c, overall, i, .None) }, refs: [c.entries[i].id.clone()] }),
+    let spot: Option<Part> = match place {
+        .Some(i) => .Some(Part { slot: "spot", text: c.entries[i].name.clone(), why: if asked { "You chose it." } else { why_line(c, overall, i, .None) }, refs: [c.entries[i].id.clone()] }),
         .None => .None,
     }
     let parts: Vec<Part> = []
@@ -220,7 +220,7 @@ pub fn Campaign.make(c: Campaign, ask: MakeAsk) -> Made {
             parts.push(plain(mut rng, ask, "price", folk.one_of(mut rng, trove.COSTS)))
             parts.push(drawn(mut rng, ask, "origin", ORIGINS, f, refs, c, near))
             parts.push(drawn(mut rng, ask, "wanted", WANTED, f, refs, c, near))
-            if haunt is .Some(h) { parts.push(h.clone()) }
+            if spot is .Some(h) { parts.push(h.clone()) }
         },
         "treasure" => {
             name = if f.place.is_empty() { "A hidden hoard" } else { "The hoard at ${in_the_middle(f.place)}" }
@@ -230,7 +230,7 @@ pub fn Campaign.make(c: Campaign, ask: MakeAsk) -> Made {
             parts.push(plain(mut rng, ask, "prize", "${trove.item_name(mut rng)}. ${trove.thing(mut rng, folk.one_of(mut rng, trove.SORTS))}. ${folk.one_of(mut rng, trove.POWERS)}"))
             parts.push(drawn(mut rng, ask, "hidden", HIDDEN, f, refs, c, near))
             parts.push(drawn(mut rng, ask, "strings", STRINGS, f, refs, c, near))
-            if haunt is .Some(h) { parts.push(h.clone()) }
+            if spot is .Some(h) { parts.push(h.clone()) }
         },
         "tavern" => {
             let called = plain(mut rng, ask, "name", folk.inn_name(mut rng))
@@ -241,7 +241,7 @@ pub fn Campaign.make(c: Campaign, ask: MakeAsk) -> Made {
             parts.push(plain(mut rng, ask, "room", folk.one_of(mut rng, trove.ROOMS)))
             parts.push(plain(mut rng, ask, "special", folk.one_of(mut rng, trove.SPECIALS)))
             parts.push(drawn(mut rng, ask, "gossip", GOSSIP, f, refs, c, near))
-            if haunt is .Some(h) { parts.push(Part { slot: "near", ..h.clone() }) }
+            if spot is .Some(h) { parts.push(Part { slot: "near", ..h.clone() }) }
         },
         "rumor" => {
             let said = drawn(mut rng, ask, "rumor", TALK, f, refs, c, near)

@@ -43,3 +43,69 @@ test "ratings" {
     assert Cr.of(4).proficiency() == 2 && Cr.of(5).proficiency() == 3 && Cr.of(30).proficiency() == 9 && Cr.of(0).proficiency() == 2
     assert Cr.of(30).xp() == 155_000 && Cr.of(1).xp() == 200 && Cr { eighths: 2 } < Cr.of(1)
 }
+
+test "abilities in any order, and words that only look like them, are read without harm" {
+    let c = read_creature("Ox\nLarge beast, unaligned\nAC 10\nHP 15\nDEX 15 +2 +2 STR 8 -1 -1")?
+    assert c.scores.dex == 15 && c.scores.str == 8
+    let _ = read_creature("Ox\nLarge beast, unaligned\nAC 10\nHP 15\nIt has WIS and STR of a bear")?
+    // Capitals that are longer or shorter than the small letters they come from.
+    let d = read_creature("Ox\nLarge beast, unaligned\nAC 10\nHP 15\nııı STR 15 +2 +2")?
+    assert d.scores.str == 15
+    let _ = read_creature("Ox\nLarge beast, unaligned\nAC 10\nHP 15\nɐɐɐɐɐɐ str")?
+    let e = read_creature("Ox\nLarge beast, unaligned\nAC 10\nHP 15\nSaving Throws Fué +2, Wis +3")?
+    assert e.saves == [Save { ability: .Wis, bonus: 3 }]
+}
+
+test "saves come in one order, and a note on the armor stays" {
+    let c = read_creature("Ox\nLarge beast, unaligned\nAC 12 (natural armor) Initiative +3\nHP 15\nSaving Throws Wis +9, Dex +8")?
+    assert c.ac_note == "natural armor" && c.initiative == 3
+    assert read_creature(c.to_text())? == c
+}
+
+test "a line of nothing but marks doesn't take long" {
+    let marks = ""
+    for _i in 0..200_000 { marks.push("#") }
+    let c = read_creature("Ox\nLarge beast, unaligned\nAC 10\nHP 15\n$marks")?
+    assert c.ac == 10
+}
+
+test "numbers no book would have don't stop the program" {
+    let top = 18446744073709551615u64
+    let hoard = Treasure { valuables: [Valuable { name: "a", worth: top }, Valuable { name: "b", worth: 1 }] }
+    assert hoard.gold() == top
+    assert Creature { name: "Odd", initiative: 9223372036854775807 }.to_text().contains("Odd")
+}
+
+test "lists, underscores and pasted spaces are read as well" {
+    for text in ["Ape\n_Large Beast, Unaligned_\n- **AC** 12\n- **HP** 19", "\u{feff}Ape\nLarge Beast, Unaligned\n__AC__ 12\n__HP__ 19", "Ape\nLarge Beast, Unaligned\nAC\u{a0}12\nHP\u{a0}19"] {
+        let c = read_creature(text)?
+        assert c.name == "Ape" && c.size == "Large" && c.alignment == "Unaligned" && c.ac == 12 && c.hp == 19
+    }
+}
+
+test "the proficiency bonus isn't taken for experience" {
+    for end in ["CR 5 (PB +3)", "CR 5 (PB +3; XP 1,800)", "CR 5 (XP 1,800; PB +3)", "Challenge 5 (1,800 XP)", "Challenge 5 Proficiency Bonus +3", "Challenge 5 (1,800 XP) Proficiency Bonus +3"] {
+        assert read_creature("Ape\nLarge Beast, Unaligned\nAC 12\nHP 19\n$end")?.xp == 1800
+    }
+}
+
+test "a deed keeps its signs, its lists and its words" {
+    let head = "Ape\nLarge Beast, Unaligned\nAC 12\nHP 19\nActions\n"
+    let c = read_creature("${head}- **Bite.** Hit: 7 (1d8\n+ 3) piercing damage.\nSpells. It casts:\n- At will: light\n• 1/day: bless, with snake_case")?
+    assert c.parts[0].deeds.len() == 2
+    assert c.parts[0].deeds[0].name == "Bite" && c.parts[0].deeds[0].text == "Hit: 7 (1d8\n+ 3) piercing damage."
+    assert c.parts[0].deeds[1].text == "It casts:\n- At will: light\n• 1/day: bless, with snake_case"
+    assert read_creature(c.to_text())? == c
+}
+
+test "a list that was broken over two lines is read whole" {
+    let c = read_creature("Ape\nLarge Beast, Unaligned\nAC 12\nHP 19\nImmunities Poison; Charmed, Frightened,\nParalyzed, Poisoned\nSenses Passive Perception 12\nLanguages Common, telepathy\n60 ft.\nCR 1\nTraits\nKeen. It hears (see\nDC 19). Then more.")?
+    assert c.immunities == "Poison; Charmed, Frightened, Paralyzed, Poisoned" && c.languages == "Common, telepathy 60 ft."
+    assert c.senses == "Passive Perception 12" && c.cr == Cr.of(1)
+    assert c.parts.len() == 1 && c.parts[0].deeds.len() == 1
+}
+
+test "a list further in keeps its marks, and underscores next to other marks go" {
+    let c = read_creature("Ape\nLarge Beast, Unaligned\nAC 12\nHP 19\nActions\nEye Rays. It shoots one:\n  - Charm Ray. Charmed.\n_Dread_—each creature flees ‘_Hide_’.")?
+    assert c.parts[0].deeds[0].text == "It shoots one:\n- Charm Ray. Charmed.\nDread—each creature flees ‘Hide'."
+}

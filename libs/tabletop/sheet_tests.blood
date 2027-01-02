@@ -57,3 +57,17 @@ test "a sheet survives being saved, and an old one still opens" {
     assert old.name == "Bo" && old.ac == 10 && old.skill("Arcana") == 2 && old.coins.in_copper() == 0
     assert s.coins.in_copper() == 1250
 }
+
+test "numbers that no sheet has don't stop anything" {
+    let most = 18_446_744_073_709_551_615u64
+    assert Coins { cp: most, sp: most, ep: most, gp: most, pp: most }.in_copper() > 0
+    let s = rogue()
+    s.overrides.push(Override { name: "proficiency", value: 9_223_372_036_854_775_807 })
+    assert s.skill("Stealth") > 0 && s.save(.Dex) > 0 && s.passive("Stealth") > 0
+}
+
+test "a saving throw can be set by its whole name" {
+    let s = rogue()
+    s.set_total("Strength save", 9)
+    assert s.save(.Str) == 9 && s.total("STR save") == .Some(9)
+}

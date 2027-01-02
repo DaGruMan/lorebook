@@ -34,7 +34,16 @@ pub struct Item {
 pub struct Coins { pub cp: u64 = 0, pub sp: u64 = 0, pub ep: u64 = 0, pub gp: u64 = 0, pub pp: u64 = 0 }
 
 /// What the coins are worth, in copper pieces.
-pub fn Coins.in_copper(c: Coins) -> u64 { c.cp + c.sp * 10 + c.ep * 50 + c.gp * 100 + c.pp * 1000 }
+pub fn Coins.in_copper(c: Coins) -> u64 {
+    let out: u64 = 0
+    for x in [(c.cp, 1u64), (c.sp, 10), (c.ep, 50), (c.gp, 100), (c.pp, 1000)] { out += std.num.min(x.0, MOST_COINS) * x.1 }
+    out
+}
+
+/// More of one coin than this counts as this many, so that a broken file can't stop the sum.
+priv const MOST_COINS: u64 = 1_000_000_000_000
+/// The same for a total that was set.
+priv const MOST_TOTAL: i64 = 1_000_000
 
 /// One class's way of casting. Someone with two casting classes has two.
 @derive(Eq, Show, std.Json)
@@ -127,7 +136,7 @@ pub fn Sheet.class_line(s: Sheet) -> str {
 /// The value set for a total, whatever its capitals.
 pub fn Sheet.override_of(s: Sheet, name: str) -> Option<i64> {
     let want = std.text.lower(name)
-    for o in s.overrides { if std.text.lower(o.name) == want { return .Some(o.value) } }
+    for o in s.overrides { if std.text.lower(o.name) == want { return .Some(std.num.clamp(o.value, -MOST_TOTAL, MOST_TOTAL)) } }
     .None
 }
 
@@ -172,6 +181,10 @@ pub fn Sheet.passive(s: Sheet, skill: str) -> i64 {
 /// Set the proficiency first, because the others depend on it.
 pub fn Sheet.set_total(mut s: Sheet, name: str, value: i64) {
     let want = std.text.lower(name.trim())
+    // "Strength save" is kept as "str save", which is what [[Sheet.save]] looks for.
+    if want.ends_with(" save") {
+        if Ability.from_name(want[0..want.len() - 5]) is .Some(a) { want = std.text.lower("${a.short()} save") }
+    }
     s.overrides.retain { o => std.text.lower(o.name) != want }
     let usual = s.total(want)
     if usual is .Some(n) { if n == value { return } }
