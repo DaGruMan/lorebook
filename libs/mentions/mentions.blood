@@ -20,22 +20,26 @@ pub struct Hit {
     pub count: u64,
 }
 
-/// The words of `s`, lowercased. An apostrophe ends a word, so "Mara's" still finds Mara.
+/// The words of `s`, lowercased. An apostrophe ends a word, so "Mara's" still finds Mara. Soft hyphens are left out.
 pub fn words_of(s: str) -> Vec<str> {
     let out: Vec<str> = []
     let start: u64 = 0
     for i in 0..=s.len() {
         let inside = i < s.len() && is_word_byte(s, i)
         if inside { continue }
-        if i > start { out.push(std.text.lower(s[start..i])) }
+        if i > start {
+            let w = std.text.lower(s[start..i])
+            if w.contains("\u{ad}") { w = w.replace("\u{ad}", "") }
+            if !w.is_empty() { out.push(move w) }
+        }
         start = i + 1
     }
     out
 }
 
 /// Letters, digits and every other letter there is. Spaces and marks outside ASCII separate words, as the plain ones
-/// do: U+00A0 to U+00BF but for “ª”, “µ” and “º”, curly quotes, dashes and the like (U+2000 to U+203F), and the brackets and stops
-/// of Chinese and Japanese.
+/// do: U+00A0 to U+00BF but for letters, small digits, fractions and the soft hyphen, curly quotes, dashes and the like
+/// (U+2000 to U+203F), and the brackets and stops of Chinese and Japanese.
 priv fn is_word_byte(s: str, i: u64) -> bool {
     let b = s.byte(i)
     if b < 128 { return std.text.is_ascii_alpha(b) || (b >= '0' && b <= '9') }
@@ -44,12 +48,21 @@ priv fn is_word_byte(s: str, i: u64) -> bool {
     if lead + 1 >= s.len() { return true }
     let second = s.byte(lead + 1)
     match s.byte(lead) {
-        0xC2 => second == 0xAA || second == 0xB5 || second == 0xBA,
+        0xC2 => match second {
+            0xAA | 0xAD | 0xB2 | 0xB3 | 0xB5 | 0xB9 | 0xBA | 0xBC | 0xBD | 0xBE => true,
+            _ => false,
+        },
         0xE2 => second != 0x80,
         0xE3 => {
             if second != 0x80 || lead + 2 >= s.len() { return true }
             let third = s.byte(lead + 2)
             !(third <= 0x83 || (third >= 0x88 && third <= 0x9F) || third == 0xB0)
+        },
+        // The wide forms of !, (, comma, : and so on.
+        0xEF => {
+            if second != 0xBC || lead + 2 >= s.len() { return true }
+            let third = s.byte(lead + 2)
+            !(third <= 0x8F || (third >= 0x9A && third <= 0xA0))
         },
         _ => true,
     }
@@ -200,11 +213,13 @@ pub fn unknown(text: str, known: Vec<str>, max: u64) -> Vec<str> {
             }
         }
         // "In the Salt Crown" starts with the crown.
-        while !name.is_empty() && (OPENERS.contains(name[0]) || JOINERS.contains(name[0])) {
-            if OPENERS.contains(name[0]) { big -= 1 }
-            name = name.slice(1, name.len())
+        let skip: u64 = 0
+        while skip < name.len() && (OPENERS.contains(name[skip]) || name[skip] == "the" || name[skip] == "of") {
+            if OPENERS.contains(name[skip]) { big -= 1 }
+            skip += 1
         }
         if big < 2 { continue }
+        name = name.slice(skip, name.len())
         let last = name.len() - 1
         name[last] = bare(name[last])
         let whole = std.text.join(name, " ")

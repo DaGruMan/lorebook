@@ -97,3 +97,37 @@ test "rolling still works when the newest session is in the bin" {
     assert c.prepare().session == 2
     assert !c.forge(ForgeAsk { place: "", mood: "any", keep: [], seed: 3 }).title.is_empty()
 }
+
+test "a campaign that was started or taken in already is found, and only when it is the same" {
+    let s = shelf()?
+    let t = Title { name: " Ashenreach ", tone: "Grim" }
+    assert s.started(t) is .None
+    let at = s.entitle(t.clone())?
+    assert s.started(t) == .Some(at) && s.started(Title { name: "Other" }) is .None
+    let old = Campaign { name: "Older", next_id: 3, entries: [
+        Entry { id: "e1", kind: "character", name: "Adda", rev: 1 },
+        Entry { id: "e2", kind: "note", name: "Stew", owner: "e1", rev: 1 },
+    ] }
+    assert s.taken(old) is .None
+    let _ = s.entitle(Title { name: "Between" })?
+    let in_at = s.take_in(old)?
+    assert s.taken(old) == .Some(in_at)
+    let last = s.entries.len() - 1
+    s.entries[last].body = "More"
+    assert s.taken(old) is .None
+}
+
+test "one entry doesn't stand for two that are the same" {
+    let s = shelf()?
+    let e = Entry { kind: "npc", name: "Osk", campaign: "c1" }
+    let _ = s.add(e.clone())?
+    assert s.added_all([e.clone(), e.clone()]) is .None
+    let _ = s.add(e.clone())?
+    assert s.added_all([e.clone(), e]) is .Some(_)
+}
+
+test "unsaved text says what else was changed" {
+    let now = Entry { id: "e1", kind: "clock", name: "Flood", summary: "Rising", campaign: "c1", ticks: [1] }
+    let words = unsaved_words(Entry { summary: "", campaign: "c2", ticks: [1, 2], ..now.clone() }, .Some(now))
+    assert words.contains("emptied") && words.contains("campaigns") && words.contains("2")
+}

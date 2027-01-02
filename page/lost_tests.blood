@@ -57,6 +57,58 @@ test "text that no longer fits is shown in full, and kept until somebody has dea
     assert t.state().answers.is_empty() && !t.state().copied
 }
 
+test "text that was set aside is never put over the notes, whatever number they are at" {
+    let t = web.TestApp.new(app(), ())?
+    let old = book.Entry { body: "set aside long ago", ..sample().entries[1].clone() }
+    t.send(.Rescued(.Some(std.json.encode([Kept { entry: old.clone(), set_aside: true }].to_vec()))))
+    // This tab's copy and the one for every tab hold the same.
+    t.send(.Rescued(.Some(std.json.encode([Kept { entry: old, set_aside: true }].to_vec()))))
+    t.reply_json(only(t).0, 200, book.Notebook { shelf: sample(), claude: false })
+    assert t.state().shelf.entries[1].body.is_empty() && !t.state().saves.unsaved()
+    assert t.state().answers.len() == 1 && t.state().answers[0].text == "set aside long ago"
+}
+
+test "two unsaved versions of one text are both kept" {
+    let t = web.TestApp.new(app(), ())?
+    for body in ["from this tab", "from the other tab"] {
+        t.send(.Rescued(.Some(std.json.encode([Kept { entry: book.Entry { body: body.clone(), ..sample().entries[1].clone() } }].to_vec()))))
+    }
+    t.reply_json(only(t).0, 200, book.Notebook { shelf: sample(), claude: false })
+    assert t.state().shelf.entries[1].body == "from this tab"
+    assert t.state().answers.len() == 1 && t.state().answers[0].text == "from the other tab"
+}
+
+test "when a save that is sent again is refused, what was typed since is still sent" {
+    let t = opened(sample())?
+    t.send(.Open("e2"))
+    t.send(.Edit(.Name, ""))
+    t.send(.Visible(false))
+    t.reply_error(only(t).0, .Offline)
+    t.send(.Edit(.Name, "Mara Vell"))
+    t.send(.Visible(false))
+    t.reply_json(only(t).0, 400, book.Problem { message: "Give it a name first." })
+    assert body_of(only(t).1).contains("Mara Vell")
+    t.reply_json(only(t).0, 409, book.Problem { message: "No." })
+    assert t.pending_fetches().is_empty()
+}
+
+test "a title whose answer got lost is settled before a changed one is saved" {
+    let t = opened(sample())?
+    t.send(.AskTitle(""))
+    t.send(.About(.Name, "Ash"))
+    t.send(.SaveTitle)
+    t.reply_error(only(t).0, .Offline)
+    t.send(.About(.Name, "Ashenreach"))
+    t.send(.SaveTitle)
+    let again = only(t)
+    assert body_of(again.1).contains("\"Ash\"") && (again.1.headers[0].1) == "again"
+    t.reply_json(again.0, 200, book.Title { id: "c9", name: "Ash", rev: 1 })
+    let rest = only(t)
+    assert body_of(rest.1).contains("Ashenreach") && body_of(rest.1).contains("c9")
+    t.reply_json(rest.0, 200, book.Title { id: "c9", name: "Ashenreach", rev: 2 })
+    assert t.pending_fetches().is_empty() && t.state().shelf.title_of("c9") == "Ashenreach"
+}
+
 test "a tab with nothing unsaved leaves alone what another one has put with the browser" {
     let t = opened(sample())?
     t.send(.Visible(false))

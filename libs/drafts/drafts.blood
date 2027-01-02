@@ -132,6 +132,7 @@ pub fn Queue.step(mut q: Queue, move ev: Event) -> Outcome {
         },
         .Err(.Status(status, body)) => {
             if status < 400 || status >= 500 {
+                if q.dropped && !q.dirty.contains(key) { q.fail_with(key); return .Waiting }
                 q.fail_with(key)
                 return .Failed { key, why: .Status(status, move body) }
             }

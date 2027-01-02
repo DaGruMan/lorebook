@@ -139,9 +139,13 @@ pub fn Shelf.add(mut s: Shelf, move e: Entry) -> u64 fails { Refusal } {
 }
 
 /// The entry that adding `e` has already made, if it has. For a page that never heard what came of it and asks again.
-pub fn Shelf.added(s: Shelf, move e: Entry) -> Option<u64> {
+pub fn Shelf.added(s: Shelf, e: Entry) -> Option<u64> { s.added_but(e.clone(), []) }
+
+/// The same, but for the entries at `taken`.
+pub fn Shelf.added_but(s: Shelf, move e: Entry, taken: Vec<u64>) -> Option<u64> {
     try { s.place(mut e)? } catch { _ => return .None }
     for i in 0..s.entries.len() {
+        if taken.contains(i) { continue }
         if s.entries[i].rev == 1 && s.entries[i] == (Entry { id: s.entries[i].id.clone(), rev: 1, ..e.clone() }) { return .Some(i) }
     }
     .None
@@ -192,6 +196,36 @@ pub fn Shelf.entitle(mut s: Shelf, move t: Title) -> u64 fails { Refusal } {
     t.rev += 1
     s.campaigns[i] = move t
     i
+}
+
+/// The campaign that starting `t` has already made, if it has. See [[Shelf.added]].
+pub fn Shelf.started(s: Shelf, t: Title) -> Option<u64> {
+    if !t.id.is_empty() { return .None }
+    let one = Shelf {}
+    let _ = one.entitle(t.clone()) catch { _ => return .None }
+    for i in 0..s.campaigns.len() {
+        if s.campaigns[i] == (Title { id: s.campaigns[i].id.clone(), ..one.campaigns[0].clone() }) { return .Some(i) }
+    }
+    .None
+}
+
+/// The campaign that taking in `c` has already made, if nothing in it has changed since. See [[Shelf.added]].
+pub fn Shelf.taken(s: Shelf, c: Campaign) -> Option<u64> {
+    for i in 0..s.campaigns.len() {
+        let id = s.campaigns[i].id.clone()
+        let n = if id.starts_with("c") { std.num.parse_u64(id[1..id.len()]) ?? 0 } else { 0 }
+        if n == 0 || n > MOST_COUNTED { continue }
+        // The ids follow from the campaign's own, so this is what would have come of it then.
+        let then = Shelf { next_id: n }
+        let _ = then.take(c) catch { _ => return .None }
+        if then.campaigns[0] != s.campaigns[i] { continue }
+        let same = true
+        for e in then.entries {
+            same = same && (match s.index_of(e.id) { .Some(k) => s.entries[k] == e, .None => false })
+        }
+        if same { return .Some(i) }
+    }
+    .None
 }
 
 /// Takes in a whole campaign from a file made before there was a shelf, under new ids. What points at something that

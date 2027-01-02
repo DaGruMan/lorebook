@@ -4,6 +4,8 @@ namespace page
 
 /// Where the browser keeps text that hasn't reached the server yet.
 priv const UNSAVED: str = "lorebook-unsaved-2"
+/// The same, but only for this tab, so that another one can't clear it away. It lasts through a reload.
+priv const UNSAVED_HERE: str = "lorebook-unsaved-tab"
 /// Which campaign to open next time.
 priv const HERE: str = "lorebook-here"
 pub const PICKER: str = "restore-file"
@@ -17,6 +19,7 @@ pub fn on_mount(mut s: State, env: web.Env, mut c: web.Cmds<Msg>) {
     s.seed = env.seed.0 | 1
     s.arrived = env.query.clone()
     if s.demo { s.fetch_sample(mut c); return }
+    c.storage_get(UNSAVED_HERE, kind: .Session)
     c.storage_get(UNSAVED)
     c.storage_get(HERE)
     s.send(.Load, web.Request.get("/api/shelf"), mut c)
@@ -26,6 +29,7 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
     s.saves.listen(mut sub) { move ev => .Saving(move ev) }
     sub.responses { id, move r => .Replied(id, move r) }
     sub.storage(UNSAVED) { move text => .Rescued(move text) }
+    sub.storage(UNSAVED_HERE) { move text => .Rescued(move text) }
     sub.storage(HERE) { move id => .Remembered(move id) }
     sub.clipboard("prompt") { ok => .Copied(ok) }
     sub.clipboard("prep") { ok => .PrepCopied(ok) }
@@ -67,6 +71,19 @@ priv fn State.send(mut s: State, move why: Why, move req: web.Request, mut c: we
     s.doubts.retain({ k => k != key })
     let id = c.fetch(req.with_header("X-Lorebook", if again { "again" } else { "1" }))
     s.waiting.push((id, move why))
+}
+
+/// Saves a campaign's title. One whose answer never came is sent again first, just as it was, because it may have
+/// arrived: what was changed since would look like somebody else's change, or like a second new campaign.
+priv fn State.save_title(mut s: State, t: book.Title, mut c: web.Cmds<Msg>) {
+    for w in s.waiting { if w.1 is .SaveTitle { return } }
+    s.title_next = .None
+    let first = t.clone()
+    if s.doubts.contains("title") && s.title_sent is .Some(was) {
+        if was != t { s.title_next = .Some(t.clone()); first = was.clone() }
+    }
+    s.title_sent = .Some(first.clone())
+    s.send(.SaveTitle, web.Request.put_json("/api/titles", first), mut c)
 }
 
 /// The sample is a plain file, and the only thing the demo ever asks for.
@@ -268,15 +285,17 @@ priv fn State.page_title(s: State) -> str {
 /// Leaves whatever isn't saved yet with the browser, in case the page goes away first.
 priv fn State.keep_copy(mut s: State, mut c: web.Cmds<Msg>) {
     if s.demo { return }
-    let loose: Vec<book.Entry> = []
+    let loose: Vec<Kept> = []
     for e in s.shelf.entries {
-        if s.saves.holds(e.id) { loose.push(e.clone()) }
+        if s.saves.holds(e.id) { loose.push(Kept { entry: e.clone() }) }
     }
-    for a in s.answers { if !a.kept { if a.stray is .Some(e) { loose.push(e.clone()) } } }
+    for a in s.answers { if !a.kept { if a.stray is .Some(e) { loose.push(Kept { entry: e.clone(), set_aside: true }) } } }
     if !loose.is_empty() {
+        c.storage_set(UNSAVED_HERE, std.json.encode(loose), kind: .Session)
         c.storage_set(UNSAVED, std.json.encode(loose))
     } else if s.copied {
         // Only what this tab has put there. Another one may have left its own.
+        c.storage_remove(UNSAVED_HERE, kind: .Session)
         c.storage_remove(UNSAVED)
     }
     s.copied = !loose.is_empty()
@@ -345,23 +364,35 @@ priv fn State.receive(mut s: State, move n: book.Notebook, mut c: web.Cmds<Msg>)
     s.reread()
 }
 
+priv fn read_kept(t: str) -> Vec<Kept> {
+    let none: Vec<Kept> = []
+    let all = std.json.decode<Vec<Kept>>(t) ?? none
+    if !all.is_empty() { return all }
+    // As it was kept before there was anything to say about it.
+    let out: Vec<Kept> = []
+    for e in std.json.decode<Vec<book.Entry>>(t) ?? [] { out.push(Kept { entry: e.clone() }) }
+    out
+}
+
 /// Puts back text that was typed just before the page went away. If the entry has moved on since,
 /// the newer one stays and the old text is set aside under Ask rather than lost.
 priv fn State.recover(mut s: State, mut c: web.Cmds<Msg>) {
     let found = std.mem.take(mut s.rescued)
     if found.is_empty() { return }
     s.copied = true
-    for e in found { s.put_back(e) }
+    for k in found { s.put_back(k.entry, k.set_aside) }
     s.keep_copy(mut c)
 }
 
-priv fn State.put_back(mut s: State, e: book.Entry) {
+priv fn State.put_back(mut s: State, e: book.Entry, set_aside: bool) {
+    // The browser may keep it twice.
+    for a in s.answers { if a.stray == .Some(e.clone()) { return } }
     if s.shelf.index_of(e.id) is .Some(i) {
         // What it would be if that text had been saved.
         let now = s.shelf.entries[i].clone()
         let same = book.Entry { rev: e.rev, ..now.clone() }
         if same == e { return }
-        if now.rev == e.rev {
+        if now.rev == e.rev && now.kind == e.kind && !set_aside && !s.saves.holds(e.id) {
             s.current = e.id.clone()
             s.shelf.entries[i] = e.clone()
             let room = s.room_of(e)
@@ -581,6 +612,15 @@ pub fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web.
         .SaveTitle => {
             let t = res.json<book.Title>()?
             let id = t.id.clone()
+            s.title_sent = .None
+            if s.title_next.take() is .Some(next) {
+                let now = book.Title { id: id.clone(), rev: t.rev, ..next }
+                if s.shelf.title_at(id) is .Some(i) { s.shelf.campaigns[i] = move t } else { s.shelf.campaigns.push(move t) }
+                s.about.id = now.id.clone()
+                s.about.rev = now.rev
+                s.save_title(now, mut c)
+                return .Ok(())
+            }
             let away = t.away
             c.close_dialog(box_id(.About))
             s.saved = Note {}
@@ -671,7 +711,14 @@ priv fn State.save_step(mut s: State, move ev: drafts.Event, mut c: web.Cmds<Msg
             s.keep_copy(mut c)
             s.reread()
         },
-        .Refused { status, body, .. } => { s.sent = .None; s.saved = wrong(explain_status(status, body)) },
+        .Refused { key, status, body } => {
+            s.saved = wrong(explain_status(status, body))
+            // That was about what was sent twice, and not about what has been typed since.
+            if s.resent && s.sent is .Some(was) {
+                if s.shelf.index_of(key) is .Some(i) { if s.shelf.entries[i] != was { s.saves.touch(key); s.saves.hurry() } }
+            }
+            s.sent = .None
+        },
         .Failed { why, .. } => {
             if s.sent.take() is .Some(e) { s.unsure.push(move e) }
             s.saved = wrong("${explain(why)} Your text is safe in this browser, and is sent again by itself.")
@@ -888,7 +935,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         .Saving(ev) => s.save_step(move ev, mut c),
         .Rescued(text) => {
             let .Some(t) = text else { c.skip_draw(); return }
-            s.rescued = std.json.decode<Vec<book.Entry>>(t) ?? []
+            s.rescued.append_move(read_kept(t))
             if s.phase == Phase.Open {
                 s.recover(mut c)
                 s.reread()
@@ -1081,6 +1128,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         .AskTitle(id) => {
             s.about = if s.shelf.title_at(id) is .Some(i) { s.shelf.campaigns[i].clone() } else { book.Title {} }
             s.about_note = ""
+            s.title_sent = .None
             c.show_modal(box_id(.About))
             c.focus_target(.Select("#a-name"))
         },
@@ -1088,14 +1136,15 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             let .Some(i) = s.shelf.title_at(id) else { return }
             let t = s.shelf.campaigns[i].clone()
             t.away = !t.away
-            s.send(.SaveTitle, web.Request.put_json("/api/titles", t), mut c)
+            s.title_sent = .None
+            s.save_title(t, mut c)
         },
         .About(field, text) => match field {
             .Name => s.about.name = move text,
             .Party => s.about.party = move text,
             .Tone => s.about.tone = move text,
         },
-        .SaveTitle => s.send(.SaveTitle, web.Request.put_json("/api/titles", s.about), mut c),
+        .SaveTitle => { let t = s.about.clone(); s.save_title(t, mut c) },
         .AskFiles => {
             s.saves.hurry()
             s.files_note = ""

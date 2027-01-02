@@ -127,6 +127,7 @@ priv fn answer(req: http.Request) -> http.Response
         9u32 => {
             let c = open_book()?
             let t = body<book.Title>(req)?
+            if again(req) { if c.started(t) is .Some(i) { return http.Response.json(200, c.campaigns[i]) } }
             let i = c.entitle(move t) catch { r => fail of_refusal(r) }
             store(c)?
             http.Response.json(200, c.campaigns[i])
@@ -160,6 +161,7 @@ priv fn answer(req: http.Request) -> http.Response
         15u32 => {
             let c = open_book()?
             let old = body<book.Campaign>(req)?
+            if again(req) { if c.taken(old) is .Some(i) { return http.Response.json(200, c.campaigns[i]) } }
             let i = c.take_in(old) catch { r => fail of_refusal(r) }
             store(c)?
             http.Response.json(200, c.campaigns[i])

@@ -56,3 +56,22 @@ test "an opener and its joiner are no part of a name" {
     assert unknown("But The Wick was shut.", [], 8).is_empty()
     assert unknown("Later Tam Reed spoke.", ["Tam"], 8).is_empty()
 }
+
+test "a soft hyphen doesn't split a word" {
+    assert words_of("Mar\u{ad}tin") == ["martin"]
+    let ix = Index.new()
+    ix.add("Okafor", 0)
+    ix.add("Mar", 1)
+    let hits = ix.scan("Oka\u{ad}for Mar\u{ad}tin")
+    assert hits.len() == 1 && hits[0].owner == 0
+}
+
+test "wide stops and brackets separate words, and a small digit doesn't" {
+    assert words_of("你好，Mara！（Osk）：ok") == ["你好", "mara", "osk", "ok"]
+    assert words_of("10m²") == ["10m²"]
+}
+
+test "von and de stay with the name, and a long row of openers takes no time" {
+    assert unknown("In von Braun Hall we met. The de Vries House is shut.", [], 8) == ["von Braun Hall", "de Vries House"]
+    assert unknown("The ".repeat(40_000), [], 8).is_empty()
+}

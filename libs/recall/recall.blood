@@ -51,8 +51,8 @@ pub struct Question {
 // ── Words ────────────────────────────────────────────────────────────────────
 
 /// Letters, digits and every other letter there is. Spaces and marks outside ASCII separate words, as the plain ones
-/// do: U+00A0 to U+00BF but for “ª”, “µ” and “º”, curly quotes, dashes and the like (U+2000 to U+203F), and the brackets and stops
-/// of Chinese and Japanese.
+/// do: U+00A0 to U+00BF but for letters, small digits, fractions and the soft hyphen, curly quotes, dashes and the like
+/// (U+2000 to U+203F), and the brackets and stops of Chinese and Japanese.
 priv fn is_word_byte(s: str, i: u64) -> bool {
     let b = s.byte(i)
     if b < 128 { return std.text.is_ascii_alpha(b) || (b >= '0' && b <= '9') }
@@ -61,12 +61,21 @@ priv fn is_word_byte(s: str, i: u64) -> bool {
     if lead + 1 >= s.len() { return true }
     let second = s.byte(lead + 1)
     match s.byte(lead) {
-        0xC2 => second == 0xAA || second == 0xB5 || second == 0xBA,
+        0xC2 => match second {
+            0xAA | 0xAD | 0xB2 | 0xB3 | 0xB5 | 0xB9 | 0xBA | 0xBC | 0xBD | 0xBE => true,
+            _ => false,
+        },
         0xE2 => second != 0x80,
         0xE3 => {
             if second != 0x80 || lead + 2 >= s.len() { return true }
             let third = s.byte(lead + 2)
             !(third <= 0x83 || (third >= 0x88 && third <= 0x9F) || third == 0xB0)
+        },
+        // The wide forms of !, (, comma, : and so on.
+        0xEF => {
+            if second != 0xBC || lead + 2 >= s.len() { return true }
+            let third = s.byte(lead + 2)
+            !(third <= 0x8F || (third >= 0x9A && third <= 0xA0))
         },
         _ => true,
     }
@@ -74,7 +83,7 @@ priv fn is_word_byte(s: str, i: u64) -> bool {
 
 /// The words of `s` as they are written. An apostrophe ends a word; the curly kind is made plain.
 priv fn words_of(s: str) -> Vec<str> {
-    let t = s.replace("’", "'").replace("‘", "'").replace("“", " ").replace("”", " ").replace("—", " ").replace("–", " ").replace("…", " ")
+    let t = s.replace("’", "'").replace("‘", "'").replace("“", " ").replace("”", " ").replace("—", " ").replace("–", " ").replace("…", " ").replace("\u{ad}", "")
     let out: Vec<str> = []
     let start: u64 = 0
     for i in 0..=t.len() {
