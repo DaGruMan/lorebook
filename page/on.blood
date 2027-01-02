@@ -63,6 +63,7 @@ priv fn once(why: Why) -> str {
         .KeepStory | .KeepMade | .KeepFight => "keep",
         .KeepAnswer(i) => "answer $i",
         .WrapIn => "wrap",
+        .MovesIn => "moves",
         .Sample | .TakeIn => "sample",
         .Restore => "restore",
         _ => "",
@@ -199,6 +200,8 @@ priv fn State.leave_behind(mut s: State) {
     s.hints = []
     s.wrap_read = false
     s.wrap_note = Note {}
+    s.moves = []
+    s.moves_note = Note {}
 }
 
 pub fn State.open(mut s: State, id: str) {
@@ -274,6 +277,7 @@ priv fn State.page_title(s: State) -> str {
         .Show => if s.open_at() is .Some(i) { s.shelf.entries[i].name.trim() } else { "" },
         .Prep => "Prepare",
         .Wrap => "Wrap up",
+        .Moves => "Meanwhile",
         .Web => "Relationships",
         .Tools(side) => if side == Side.Ask { "Ask" } else { "Generate" },
     }
@@ -570,6 +574,7 @@ pub fn State.failed(mut s: State, why: Why, text: str) {
         .SaveCalendar => { s.title_lost(); s.dates_note = text.clone(); s.saved = wrong(text) },
         .BringIn => s.bring_note = text.clone(),
         .WrapIn => { s.wrapping = .None; s.wrap_note = wrong(text) },
+        .MovesIn => { s.moving = .None; s.moves_note = wrong(text) },
         .Picture(_) => s.saved = wrong(text),
         .SheetIn => s.sheet_note = text.clone(),
         .Sample => if s.phase == Phase.Loading { s.phase = .Broken; s.trouble = text.clone() } else { s.saved = wrong(text) },
@@ -646,6 +651,7 @@ pub fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web.
             s.saved = said("Added ${counted(added.len(), "entry", "entries")}")
         },
         .WrapIn => s.wrapped(res.json<Vec<book.Entry>>()?, mut c),
+        .MovesIn => s.moved(res.json<Vec<book.Entry>>()?, mut c),
         .Picture(id) => {
             let name = res.json<book.Saved>()?.name
             s.saved = Note {}
@@ -727,7 +733,7 @@ pub fn State.go_home(mut s: State, mut c: web.Cmds<Msg>) {
     if !s.demo { c.storage_remove(HERE) }
 }
 
-priv fn State.show_timeline(mut s: State, mut c: web.Cmds<Msg>) {
+pub fn State.show_timeline(mut s: State, mut c: web.Cmds<Msg>) {
     let reading = s.panel == Panel.Write && !s.timeline
     s.saves.hurry()
     s.reread()
@@ -833,6 +839,7 @@ priv fn State.land(mut s: State, a: Address, mut c: web.Cmds<Msg>) {
         "calendar" => s.show_calendar(),
         "prep" => s.show(.Prep),
         "wrap" => s.show(.Wrap),
+        "meanwhile" => s.start_moves(),
         "web" => s.show(.Web),
         "ask" => s.show(.Tools(.Ask)),
         "generate" => s.show(.Tools(.Forge)),
@@ -1176,6 +1183,13 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             s.reread()
             c.focus_target(.Select("#jot"))
         },
+        .AskMoves => s.start_moves(),
+        .RollMoves => s.roll_moves(),
+        .OtherMove(i) => s.other_move(i),
+        .MoveWant(i, want) => if i < s.moves.len() { s.moves[i].want = want },
+        .MoveText(i, t) => if i < s.moves.len() { s.moves[i].text = move t },
+        .MoveSign(i, t) => if i < s.moves.len() { s.moves[i].sign = move t },
+        .KeepMoves => s.keep_moves(mut c),
         .AskWrap => { s.start_wrap(); c.focus_target(.Select("#wrap-text")) },
         .WrapSession(id) => { s.wrap(mut c) { mut w: WrapText => w.session = id.clone() } },
         .WrapText(text) => { s.wrap(mut c) { mut w: WrapText => w.text = text.clone() } },

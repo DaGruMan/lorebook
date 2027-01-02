@@ -1,0 +1,116 @@
+/// Between sessions: what everybody else was doing. Nothing goes into the notes until it is approved.
+namespace page
+
+/// Moves that were sent off, for when the events have their ids.
+pub struct Moving { pub campaign: str, pub session: u64, pub moves: Vec<book.Move> }
+
+priv fn State.next_seed(mut s: State) -> u64 {
+    s.seed = s.seed.wrapping_add(0x9e37_79b9_7f4a_7c15)
+    s.seed
+}
+
+pub fn State.start_moves(mut s: State) {
+    s.show(.Moves)
+    if s.moves.is_empty() { s.roll_moves() }
+}
+
+pub fn State.roll_moves(mut s: State) {
+    if s.moving is .Some(_) { return }
+    s.moves_note = Note {}
+    let seed = s.next_seed()
+    s.moves = s.shelf.campaign(s.here).moves(seed)
+}
+
+pub fn State.other_move(mut s: State, i: u64) {
+    let seed = s.next_seed()
+    if s.shelf.campaign(s.here).another_move(s.moves, i, seed) is .Some(m) { s.moves[i] = m }
+}
+
+pub fn State.keep_moves(mut s: State, mut c: web.Cmds<Msg>) {
+    if s.moving is .Some(_) { return }
+    let job = Moving { campaign: s.here.clone(), session: s.shelf.campaign(s.here).latest_session(), moves: [] }
+    let all: Vec<book.Entry> = []
+    for m in s.moves {
+        if !m.want { continue }
+        if m.text.trim().is_empty() { s.moves_note = Note { text: "One of these says nothing. Write what happened, or untick it.", bad: true }; return }
+        job.moves.push(m.clone())
+        if m.clock.is_empty() { all.push(m.to_entry(s.here, job.session)) }
+    }
+    if job.moves.is_empty() { return }
+    s.moves_note = Note {}
+    s.moving = .Some(move job)
+    if all.is_empty() { s.moved([], mut c) } else {
+        s.saves.hurry()
+        s.send(.MovesIn, web.Request.post_json("/api/bring-in", all), mut c)
+    }
+}
+
+/// The events are there, and the clocks follow.
+pub fn State.moved(mut s: State, added: Vec<book.Entry>, mut c: web.Cmds<Msg>) {
+    let .Some(job) = s.moving.take() else { return }
+    for e in added { s.shelf.entries.push(e.clone()) }
+    for m in job.moves {
+        let .Some(i) = s.shelf.index_of(m.clock) else { continue }
+        // Somebody may have moved it on in the meantime.
+        if s.shelf.entries[i].next_step() != m.text { continue }
+        s.shelf.entries[i].tick(job.session)
+        s.saves.touch(m.clock)
+    }
+    s.saves.hurry()
+    s.keep_copy(mut c)
+    s.reread()
+    if s.here != job.campaign || s.home { return }
+    s.moves = []
+    s.show_timeline(mut c)
+    s.saved = Note { text: "${counted(job.moves.len(), "thing", "things")} happened while the party was busy" }
+}
+
+// ── What it looks like ───────────────────────────────────────────────────────
+
+pub fn draw_moves(s: State, mut v: web.View<Msg>) {
+    let latest = s.campaign.latest_session()
+    let busy = s.moving is .Some(_)
+    let wanted: u64 = 0
+    for m in s.moves { if m.want { wanted += 1 } }
+    v.div(key: "moves", id: "moves", class: "page scroll") { v =>
+        v.button("to-overview", "‹ Overview", .Go(.Overview), class: "link")
+        v.h2 { v => v.text("Meanwhile…") }
+        v.p { v => v.text("${if latest > 0 { "What factions and villains did after session $latest" } else { "What factions and villains are up to" }}, while the party was busy. It's rolled from your clocks, relationships and latest events. Change what you like, and keep what fits.") }
+        if s.moves.is_empty() {
+            v.p(class: "note") { v => v.text("Nobody has a reason to do anything yet. Add a faction or a ticking clock, or give somebody a grudge, a debt or a fear under Connections on their page.") }
+            return
+        }
+        v.el("fieldset", class: "plain") { v =>
+            v.aria(.Label("What they did"))
+            if busy { v.attr("disabled", "") }
+            v.ul(class: "moves") { v => for i in 0..s.moves.len() { draw_move(s, i, mut v) } }
+        }
+        v.div(class: "row") { v =>
+            v.button("keep-moves", if busy { "Saving…" } else if wanted == 0 { "Nothing ticked" } else { "Put ${counted(wanted, "thing", "things")} on the timeline" }, .KeepMoves, class: "btn gold", disabled: busy || wanted == 0)
+            v.button("roll-moves", "Roll them all again", .RollMoves, class: "btn quiet", disabled: busy)
+        }
+        draw_note("moves-note", s.moves_note, mut v)
+    }
+}
+
+priv fn draw_move(s: State, i: u64, mut v: web.View<Msg>) {
+    let m = s.moves[i]
+    let key = "m$i"
+    v.li(key: key, class: if m.want { "" } else { "out" }) { v =>
+        v.div(class: "move-head") { v =>
+            v.label { v =>
+                v.checkbox("want", "", m.want) { on => .MoveWant(i, on) }
+                v.el("b") { v => v.text(m.name) }
+            }
+            if !m.who.is_empty() { v.button("other", "Something else", .OtherMove(i), class: "link") }
+        }
+        if m.clock.is_empty() {
+            v.field("text", "What they did", m.text, kind: .Area, class: "detail", attrs: [("rows", "2"), ("maxlength", "190")]) { move t => .MoveText(i, t) }
+            v.p(class: "note") { v => v.text("The party may notice") }
+            v.field("sign", "What the party may notice", m.sign, kind: .Area, class: "detail", attrs: [("rows", "2")]) { move t => .MoveSign(i, t) }
+        } else {
+            v.p { v => v.text(m.text) }
+        }
+        v.p(class: "note") { v => v.text("Why: ${m.why}") }
+    }
+}

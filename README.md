@@ -29,6 +29,9 @@ by reading the text, and rolls encounters, items and plots out of them. Initiati
 - **Wrap up a session** reads the rough notes you type after a game and suggests what to update: new people and places,
   who died or turned up, quests and secrets, and who has what now. Each suggestion shows the line it came from. You check
   them all on one page, and nothing changes until you save. It goes by patterns of words, in the browser, and isn't an AI.
+- **Meanwhile…** suggests what factions and villains did between two sessions, from your clocks, their relationships and
+  what just happened, and what the party may notice of it. Change, reroll or drop each one. What you keep goes on the
+  timeline.
 - **Handouts** are letters and pictures for the players. Show one on the screen with nothing else around it, or save it as a
   file to send. Players have no login of their own.
 - **Generate** rolls scenes, people, maps, items, treasure, loot by the rules, taverns, rumors and villain plots. People come with a look, a wish, a secret and a tie to something already in

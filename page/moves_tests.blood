@@ -1,0 +1,58 @@
+namespace page
+
+fn moving_page() -> web.TestApp<State, Msg> fails { std.NotFound } {
+    let shelf = book.Shelf {
+        campaigns: [book.Title { id: "c1", name: "Test" }, book.Title { id: "c2", name: "Other" }],
+        next_id: 5,
+        entries: [
+            book.Entry { id: "e1", kind: "faction", name: "The Wick", campaign: "c1", status: "hostile", rev: 1 },
+            book.Entry { id: "e2", kind: "session", name: "Session 1", campaign: "c1", session: 1, rev: 1 },
+            book.Entry { id: "e3", kind: "clock", name: "The fog", campaign: "c1", status: "running", rev: 1, details: [book.Detail { key: "steps", text: "It comes in\nIt stays" }] },
+            book.Entry { id: "e4", kind: "place", name: "The Inn", campaign: "c1", rev: 1 },
+        ],
+    }
+    let t = web.TestApp.new(app(), ())?
+    t.reply_json(t.pending_fetches()[0].0, 200, book.Notebook { shelf, claude: false })
+    t.send(.Enter("c1"))
+    t.send(.AskMoves)
+    t
+}
+
+test "what is kept becomes an event, and a clock moves on" {
+    let t = moving_page()?
+    assert t.state().moves.len() == 2 && t.pending_fetches().is_empty()
+    t.send(.MoveText(1, "The Wick bought the inn."))
+    t.send(.MoveSign(1, ""))
+    t.send(.KeepMoves)
+    t.send(.KeepMoves)
+    let sent = t.pending_fetches()
+    assert sent.len() == 1 && sent[0].1.url == "/api/bring-in"
+    let all = std.json.decode<Vec<book.Entry>>(text_of(sent[0].1))?
+    assert all.len() == 1 && all[0].name == "The Wick bought the inn." && all[0].session == 1 && all[0].campaign == "c1"
+    assert t.state().shelf.entries[2].ticks.is_empty()
+    t.reply_json(sent[0].0, 200, [book.Entry { id: "e5", rev: 1, ..all[0].clone() }].to_vec())
+    let s = t.state()
+    assert s.shelf.entries[2].ticks == [1] && s.shelf.entries.len() == 5 && s.moves.is_empty() && s.moving is .None
+    assert t.render_html().contains("The Wick bought the inn.")
+}
+
+test "what is unticked stays out, and a clock alone needs no new entry" {
+    let t = moving_page()?
+    t.send(.MoveWant(1, false))
+    t.send(.KeepMoves)
+    let s = t.state()
+    assert s.shelf.entries.len() == 4 && s.shelf.entries[2].ticks == [1]
+    for f in t.pending_fetches() { assert f.1.url != "/api/bring-in" }
+}
+
+test "a refusal keeps the moves, and another campaign has its own" {
+    let t = moving_page()?
+    t.send(.KeepMoves)
+    t.reply_json(t.pending_fetches()[0].0, 400, book.Problem { message: "That name is too long." })
+    assert t.state().moves.len() == 2 && t.state().moving is .None && t.state().moves_note.bad
+    assert t.state().shelf.entries[2].ticks.is_empty()
+    t.send(.Enter("c2"))
+    assert t.state().moves.is_empty()
+    t.send(.AskMoves)
+    assert t.render_html().contains("Nobody has a reason")
+}
