@@ -1,0 +1,24 @@
+namespace book
+
+/// How often anything in `all` has come up before.
+fn repeats(all: Vec<str>) -> u64 {
+    let seen: Map<str, bool> = Map.new<str, bool>()
+    let n: u64 = 0
+    for x in all { if seen.contains(x) { n += 1 } else { seen.insert(x.clone(), true) } }
+    n
+}
+
+test "a hundred strangers in a row hardly repeat themselves" {
+    let lives: Vec<str> = []
+    let voices: Vec<str> = []
+    let bags: Vec<str> = []
+    for s in 0..100 {
+        let p = town().stranger(PersonAsk { seed: s })
+        lives.push(std.text.split(line(p, "story").template, " ")[1].clone())
+        voices.push(line(p, "voice").text.clone())
+        bags.push(line(p, "pockets").text.clone())
+    }
+    assert repeats(lives) <= 1
+    assert repeats(voices) <= 8
+    assert repeats(bags) <= 4
+}

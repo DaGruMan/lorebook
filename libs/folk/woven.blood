@@ -1,0 +1,217 @@
+/// Lives made from parts: what happened to a town, what somebody did, what it cost them, how they have lived since, and
+/// what they are doing about it now. Parts only go together when they agree about who is alive.
+namespace folk
+
+/// What it cost, and what somebody like that is after: a want, and what it has them doing today.
+priv struct Cost { needs: str, line: str, after: Vec<(str, str)> }
+
+priv fn cost(needs: str, line: str, after: Vec<(str, str)>) -> Cost { Cost { needs: needs.clone(), line: line.clone(), after: after.clone() } }
+
+priv fn costs(with: str) -> Vec<Cost> {
+    let all: Vec<Cost> = [
+        cost("f", "The two of them haven't spoken since.", [
+            ("One honest conversation with {friend}.", "Working out what to say to {friend}, who lives a day from here."),
+            ("To hear that {friend} is well, without being seen asking.", "Asking after {friend} in a voice that's meant to sound casual."),
+            ("To pay {friend} back, in some coin or other.", "Carrying a present for {friend} that keeps getting more expensive."),
+        ]),
+        cost("f", "{friend} still writes. {first} has never answered.", [
+            ("To write one letter and send it.", "Looking for somebody going to {home} who can be trusted with a letter."),
+            ("To find out why the letters have stopped.", "On the way to {friend}'s last address."),
+            ("For {friend} to stop forgiving them.", "Turning back for the third time on the road to {friend}'s house."),
+        ]),
+        cost("f", "{friend} got the blame for it, and a brand on the hand.", [
+            ("To clear {friend}'s name without giving their own.", "Looking for a clerk who will lose one piece of paper."),
+            ("To get {friend} a pardon.", "Following a judge from town to town, trying to get a word with them."),
+            ("To be caught, but not by just anyone.", "Waiting by the road for a magistrate who should have passed already."),
+        ]),
+        cost("f", "It tied the two of them together, and neither enjoys it.", [
+            ("To be free of {friend}, kindly.", "Meant to be meeting {friend} here, and hoping that they don't come."),
+            ("One big job with {friend}, and then an end to it.", "Counting guards at the next bridge, for a plan of {friend}'s."),
+            ("To find out what {friend} has been telling people.", "Following {friend}, and not very well."),
+        ]),
+        cost("F", "{first} told {friend}'s parents that it was quick.", [
+            ("To take the lie back, or make it true.", "Taking {friend}'s parents their winter wood, as every year."),
+            ("To bring {friend} home to be buried properly.", "Traveling with a small box that they won't put down."),
+            ("For {friend}'s parents to stop being kind.", "Putting off a supper they've been invited to."),
+        ]),
+        cost("F", "{first} has talked to {friend} every night since, and lately there have been answers.", [
+            ("To know whether it's really {friend}.", "Looking for somebody who knows about the dead and won't laugh."),
+            ("To get {friend} to rest.", "Carrying out an errand that {friend} asked for last night."),
+            ("To hear {friend} say a name.", "Talking quietly to somebody who isn't there."),
+        ]),
+        cost("F", "{friend} left a child, who thinks the world of {first}.", [
+            ("To see the child set up in a good trade.", "Earning a master's fee for somebody else's child."),
+            ("To be gone before the child is old enough to ask.", "Planning to leave, and buying a birthday present instead."),
+            ("To tell the child, once they're grown.", "Running an errand for a child who has {friend}'s eyes."),
+        ]),
+        cost("k", "Their {kin} says it's forgotten, and mentions it every year.", [
+            ("To be even with their {kin}.", "Running an errand for their {kin} that they can't refuse."),
+            ("To hear their {kin} say it was all right.", "Going to a family supper by the longest road there is."),
+            ("To get their {kin} out of a new mess, and call it settled.", "Raising bail for their {kin}."),
+        ]),
+        cost("k", "Their {kin} left without a word, and took the good horse.", [
+            ("To find their {kin}, and the horse.", "Looking closely at every horse that goes by."),
+            ("To stop looking.", "Following a rumor of somebody who has their {kin}'s laugh."),
+            ("To get there before whoever else is looking for their {kin}.", "Half a day behind their {kin}, and half a day ahead of somebody else."),
+        ]),
+        cost("K", "{first} has kept their {kin}'s room exactly as it was, and pays rent on it.", [
+            ("One more day with their {kin}.", "Looking for a hedge witch who does more than warts."),
+            ("To be told that there was nothing they could have done.", "Going to see the last person who spoke to their {kin}."),
+            ("To let the room go.", "Selling their {kin}'s things, and buying them back."),
+        ]),
+        cost("K", "{first} took their {kin}'s name, and tries to live up to it.", [
+            ("To finish what their {kin} started.", "Delivering something that their {kin} had promised to somebody."),
+            ("To do one thing that their {kin} would have been proud of.", "Looking for somebody in trouble, and not finding it easy to offer."),
+            ("To be somebody else for a while.", "Practicing a new signature."),
+        ]),
+        cost("", "{first} was thanked for it, in public, and has the cup to prove it.", [
+            ("To give the cup back.", "Looking for somebody who deserves a silver cup."),
+            ("For one person to ask them what really happened.", "Dodging a dinner in their honor."),
+            ("To do something that deserves it.", "Volunteering for things that are far too dangerous."),
+        ]),
+        cost("", "There is a warrant with {first}'s name on it, spelled wrong.", [
+            ("To see the warrant burned.", "Trying to find out which clerk keeps the old warrants."),
+            ("To get over the border before the frost.", "Waiting for a guide who is late."),
+            ("To find out who signed it.", "Comparing the handwriting on public notices."),
+        ]),
+        cost("", "They have been paying for it ever since, in coin, on the first of the month.", [
+            ("To find out who the money goes to.", "Following a purse of their own money."),
+            ("To miss a payment and live.", "Three days late with a payment, and keeping off the main road."),
+            ("To buy the whole debt with one favor.", "Carrying something for a person they owe, and trying not to look at it."),
+        ]),
+        cost("", "{home} has a song about it, with the name changed.", [
+            ("To hear the song sung right, once.", "Following the minstrel who wrote the song."),
+            ("To be there when nobody remembers the words.", "Leaving the last inn early, because somebody started singing."),
+            ("To see their own name in it.", "Bribing singers, one tavern at a time."),
+        ]),
+        cost("", "Nobody in {home} blames them. {first} has asked.", [
+            ("To be blamed by somebody.", "Going to confess to a stranger, having run out of friends."),
+            ("To put it right, whatever that costs.", "Looking for the last family from that street."),
+            ("To go home and have it be ordinary.", "On the road to {home}, for the fourth time, and slower each time."),
+        ]),
+        cost("", "{first} was paid for it, and the money has never run out. They've tried.", [
+            ("To be poor again.", "Losing at cards on purpose, and winning."),
+            ("To find out whose money it was.", "Showing an old coin to moneychangers."),
+            ("To spend it on something that lasts.", "Buying a ruin that nobody wants."),
+        ]),
+        cost("", "It cost them two fingers and the right to go back.", [
+            ("To see {home} from the hill, just once.", "Going as near to {home} as they're allowed."),
+            ("To have the sentence lifted.", "Carrying a petition with thirty names, and needing forty."),
+            ("The person who did the cutting.", "Looking at people's belts for one particular knife."),
+        ]),
+        cost("", "Everybody who knows what happened is dead now, apart from one.", [
+            ("To find the other one first.", "Checking gravestones against a list."),
+            ("To find the other one, and talk about it at last.", "Following a letter that has been forwarded five times."),
+            ("To be certain the other one will stay quiet.", "Bringing a very good bottle to somebody who isn't expecting it."),
+        ]),
+        cost("", "{first} has written it all down, and the book has been stolen.", [
+            ("The book, unread.", "Asking in every bookshop about a book with a green cover."),
+            ("To find out who has read it.", "Meeting a stranger who sent them a page of their own handwriting."),
+            ("To see it printed after all.", "Carrying a letter of introduction to a printer."),
+        ]),
+        cost("", "For a year afterward {first} couldn't speak. When their voice came back, it was a little lower.", [
+            ("To hear what they said in the year they can't remember.", "Visiting the hospice where they spent that year."),
+            ("To sing again, in front of anybody at all.", "Going to a fair that has a singing contest, and not admitting it."),
+            ("Quiet.", "Looking for a house with no neighbors."),
+        ]),
+    ]
+    let out: Vec<Cost> = []
+    for c in all { if c.needs.is_empty() || c.needs == with { out.push(c.clone()) } }
+    out
+}
+
+/// How they have lived since then.
+priv const SINCE: Vec<str> = [
+    "{first} never stays anywhere for a second winter.",
+    "Since then {first} has gone by three other names, and liked the second one best.",
+    "{first} gives a tenth of everything to beggars, and won't be thanked for it.",
+    "These days {first} sleeps with a lamp lit.",
+    "{first} has been sober for all but one day of each year since.",
+    "They tell it as if it happened to a cousin.",
+    "{first} has learned to do every job in a traveling company except the one that needs trust.",
+    "Since then {first} can't walk past a fight, or a locked door, or a crying child.",
+    "{first} went back once, at night, and somebody had planted roses.",
+    "They married somebody who never asked, and then somebody did ask.",
+    "{first} keeps a tally on a stick, and won't say what it counts.",
+    "Most of their luck since has been good, and they don't trust it.",
+    "{first} has been very careful since then, and very lonely.",
+    "They've become the sort of person whom others ask for advice, which they find funny.",
+    "{first} works hard, pays at once and is always the first to leave.",
+    "People who have known {first} for years have never heard them mention {home}.",
+    "{first} took up with the first company of travelers that didn't ask for a name.",
+    "They dream about it on the same night every year, and know better than to stay indoors.",
+    "{first} still wears the coat they had on that day.",
+    "It made them kind to animals, and short with priests.",
+]
+
+/// How the party finds them, before it is clear what they are up to.
+priv const SCENE: Vec<str> = [
+    "Mending a boot by the road.", "Asleep against a milestone, or pretending to be.", "Arguing with a mule.", "Sharing out bread among crows.",
+    "Standing at the crossroads with a coin in the air.", "Up to the knees in a stream, looking for something they dropped.", "Sheltering under a cart that isn't theirs.",
+    "Walking in the same direction, a little too close behind.", "Cooking for two, alone.", "Reading a signpost that has been turned around.", "Burying something small, in a hurry.",
+    "Limping, and refusing a lift.", "Washing blood out of a sleeve. It's a nosebleed, they say.", "Playing a pipe badly, to keep warm.", "Up a tree, for a better view.",
+    "Haggling with a ferryman who has already said no.", "Waving, as if they had been expecting somebody else.", "Counting coins into two unequal piles.", "Sitting on a trunk that is locked with three locks.",
+    "Tying a ribbon to a roadside shrine.", "Leading a horse that is far too good for them.", "Sharpening a knife that is sharp enough.", "Coming out of the woods with no pack and no explanation.", "Helping a stranger's cart out of the mud.",
+]
+
+/// What they do when somebody leans on them. Any of these goes with any secret.
+priv const PRESSED: Vec<str> = [
+    "Laughs, and changes the subject. The second time, doesn't laugh.",
+    "Tells the truth at once, and nobody ever believes it.",
+    "Gives up a smaller secret, so that it looks like the whole one.",
+    "Goes quiet, and starts to pack.",
+    "Gets angry, then ashamed, and then gets there in the end.",
+    "Wants a promise first, and is particular about the wording.",
+    "Offers money. It's too much money.",
+    "Asks what the party has done that they're sorry for, and waits for an answer.",
+    "Lies well, apart from one detail that keeps changing.",
+    "Cries first and lies second. Kindness works far better than threats.",
+    "Draws a knife, badly, and is relieved when it's taken away.",
+    "Tells it about somebody else, and slips once.",
+    "Denies it, and then asks who sent them.",
+    "Agrees with everything, and is gone by morning. A note explains the rest.",
+    "Says it all if somebody will only share a meal with them.",
+    "Won't say a word in front of a priest or a guard. Alone, it comes out in one breath.",
+    "Bargains: the truth, for safe passage and a new pair of boots.",
+    "Answers exactly what was asked. Somebody has to ask the right thing.",
+    "Dares them to prove it, and looks hopeful.",
+    "Treats threats as a joke. Mention {home}, and the joke stops.",
+]
+
+/// Takes a number below `n` off the front of `code`.
+priv fn digit(mut code: u64, n: u64) -> u64 {
+    let d = code % n
+    code = code / n
+    d
+}
+
+/// A life made from parts, all of them chosen by `code`. `trouble` is one of [[TROUBLES]], or "" to let `code` choose that
+/// too. Its lines are like those of [[life]].
+pub fn woven(move code: u64, trouble: str) -> Life {
+    let roll = digit(mut code, TROUBLES.len())
+    let what = if TROUBLES.contains(trouble) { trouble.clone() } else { TROUBLES[roll].clone() }
+    let ways = deeds(what)
+    let d = ways[digit(mut code, ways.len())].clone()
+    let starts = openings(what)
+    let start = starts[digit(mut code, starts.len())].clone()
+    let prices = costs(d.with)
+    // Whoever else was in it matters more than what strangers think, so half the time the price is theirs.
+    let close: u64 = 0
+    for p in prices { if !p.needs.is_empty() { close += 1 } }
+    let personal = digit(mut code, 2) == 0
+    let at = digit(mut code, 5040)
+    let p = prices[if close > 0 && personal { at % close } else { close + at % (prices.len() - close) }].clone()
+    let next = p.after[digit(mut code, p.after.len())].clone()
+    let since = SINCE[digit(mut code, SINCE.len())].clone()
+    let scene = SCENE[digit(mut code, SCENE.len())].clone()
+    Life {
+        walks: "any",
+        grown: d.grown,
+        story: "$start ${d.did} ${p.line} $since",
+        here: "$scene ${next.1}",
+        want: next.0.clone(),
+        fear: d.fear.clone(),
+        secret: d.secret.clone(),
+        pressed: PRESSED[digit(mut code, PRESSED.len())].clone(),
+    }
+}
