@@ -123,9 +123,12 @@ pub struct State {
     pub rescued: Vec<Kept>
     /// A copy is being put back in the place of all notes, so nothing of these may be saved over it.
     pub restoring: bool
-    /// What the last save of a campaign's title held, for when its answer doesn't come, and what to save after that.
-    pub title_sent: Option<book.Title>
-    pub title_next: Option<book.Title>
+    /// The change to a campaign's title that is on its way, those after it, and those whose answer never came.
+    pub title_sent: Option<TitleSave>
+    pub title_queue: Vec<TitleSave>
+    pub title_unsure: Vec<TitleSave>
+    /// Goes up when the dialog for a title or a calendar is opened, so that an answer doesn't close a later one.
+    pub turn: u64
     pub waiting: Vec<(web.RequestId, Why)>
     /// Kinds of request (see `once`) whose last answer never came, so that what they add may be there already.
     pub doubts: Vec<str>
@@ -224,7 +227,7 @@ pub fn blank(move _p: ()) -> State {
     State {
         demo: false, stand_in: book.Shelf {}, phase: .Loading, trouble: "", shelf: book.Shelf {}, here: "", home: true, address: "", titled: "", arrived: "", before: "", campaign: book.Campaign {}, links: [], strangers: [], claude: false,
         current: "", panel: .Overview, side: .Ask, search: "", folded: [], timeline: false, calendar: false, day: almanac.Day {}, portion: "",
-        saves: drafts.Queue.new(), saved: Note {}, sent: .None, resent: false, unsure: [], copied: false, rescued: [], restoring: false, title_sent: .None, title_next: .None, waiting: [], doubts: [], picture_for: "",
+        saves: drafts.Queue.new(), saved: Note {}, sent: .None, resent: false, unsure: [], copied: false, rescued: [], restoring: false, title_sent: .None, title_queue: [], title_unsure: [], turn: 0, waiting: [], doubts: [], picture_for: "",
         new_kind: "npc", new_name: "", new_owner: "", new_place: "", new_session: 0, new_date: "", new_note: "", about: book.Title {}, about_note: "", files_note: "", dates: CalendarText {}, dates_note: "", tie: NewTie {}, prep_note: Note {},
         jot: "", jot_note: Note {}, bring: "", drafts: [], left_out: [], bring_note: "", table: "", drawn: .None,
         sheet_found: .None, sheet_for: "", sheet_note: "", sheet_open: false, amount: "", sheet_before: .None,

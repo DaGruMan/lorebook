@@ -104,11 +104,32 @@ priv const TITLES: Vec<str> = ["Traits", "Actions", "Bonus Actions", "Reactions"
 
 /// The line without the marks that Markdown puts around words, and with plain dashes.
 priv fn plain(line: str) -> str {
-    let s = line.replace("*", "").replace("\u{2212}", "-").replace("\u{2013}", "-").replace("\u{2019}", "'").replace("\r", "").replace("_", "").replace("\u{a0}", " ").replace("\u{feff}", "")
+    let s = line.replace("*", "").replace("\u{2212}", "-").replace("\u{2013}", "-").replace("\u{2019}", "'").replace("\r", "").replace("\u{a0}", " ").replace("\u{feff}", "")
     let at = s.skip_bytes(0, |b: u8| -> bool { b == '#' || b == '>' || b == ' ' || b == '\t' })
-    let out = if at == 0 { s } else { s[at..s.len()].trim().clone() }
-    for dot in ["- ", "+ ", "• "] { if out.starts_with(dot) { out = out[dot.len()..out.len()].trim().clone() } }
+    unmarked(if at == 0 { s } else { s[at..s.len()].trim().clone() })
+}
+
+/// Without the underscores around words. One inside a word stays.
+priv fn unmarked(s: str) -> str {
+    if !s.contains("_") { return s.clone() }
+    let out = ""
+    let from: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) != '_' { continue }
+        if i > 0 && i + 1 < s.len() && is_wordy(s.byte(i - 1)) && is_wordy(s.byte(i + 1)) { continue }
+        out.push(s[from..i])
+        from = i + 1
+    }
+    out.push(s[from..s.len()])
     out
+}
+
+priv fn is_wordy(b: u8) -> bool { b >= 128 || is_digit(b) || std.text.is_ascii_alpha(b) }
+
+/// Without the mark of a list in front.
+priv fn unlisted(line: str) -> str {
+    for dot in ["- ", "+ ", "• "] { if line.starts_with(dot) { return line[dot.len()..line.len()].trim().clone() } }
+    line.clone()
 }
 
 priv fn starts_with_number(s: str) -> bool {
@@ -305,6 +326,9 @@ pub fn read_creature(text: str) -> Creature fails { NotACreature } {
     for raw in text.split("\n") {
         let line = plain(raw.trim().clone()).trim().clone()
         if line.is_empty() || line == "---" { continue }
+        // Further down, "+ 3) damage" may go on with the line before, and a list may be part of what is said.
+        let item = unlisted(line)
+        if !in_parts || deed(item) is .Some(_) || TITLES.find({ t => std.text.lower(t) == std.text.lower(item) }) is .Some(_) { line = move item }
         if c.name.is_empty() { c.name = move line; continue }
         if c.size.is_empty() && !has_ac {
             if after(line, "AC") is .None && after(line, "Armor Class") is .None { read_kind(mut c, line); continue }

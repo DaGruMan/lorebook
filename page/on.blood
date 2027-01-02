@@ -53,7 +53,6 @@ priv fn once(why: Why) -> str {
         .Create | .SheetIn | .BringIn => "add",
         .KeepStory | .KeepMade | .KeepFight => "keep",
         .KeepAnswer(i) => "answer $i",
-        .SaveTitle => "title",
         .Sample | .TakeIn => "sample",
         .Restore => "restore",
         _ => "",
@@ -71,19 +70,6 @@ priv fn State.send(mut s: State, move why: Why, move req: web.Request, mut c: we
     s.doubts.retain({ k => k != key })
     let id = c.fetch(req.with_header("X-Lorebook", if again { "again" } else { "1" }))
     s.waiting.push((id, move why))
-}
-
-/// Saves a campaign's title. One whose answer never came is sent again first, just as it was, because it may have
-/// arrived: what was changed since would look like somebody else's change, or like a second new campaign.
-priv fn State.save_title(mut s: State, t: book.Title, mut c: web.Cmds<Msg>) {
-    for w in s.waiting { if w.1 is .SaveTitle { return } }
-    s.title_next = .None
-    let first = t.clone()
-    if s.doubts.contains("title") && s.title_sent is .Some(was) {
-        if was != t { s.title_next = .Some(t.clone()); first = was.clone() }
-    }
-    s.title_sent = .Some(first.clone())
-    s.send(.SaveTitle, web.Request.put_json("/api/titles", first), mut c)
 }
 
 /// The sample is a plain file, and the only thing the demo ever asks for.
@@ -231,7 +217,7 @@ priv fn State.touch(mut s: State, mut c: web.Cmds<Msg>) {
 }
 
 /// Opens a campaign at its overview, with its latest session ready in the notes.
-priv fn State.enter(mut s: State, id: str, mut c: web.Cmds<Msg>) {
+pub fn State.enter(mut s: State, id: str, mut c: web.Cmds<Msg>) {
     s.saves.hurry()
     s.home = false
     s.timeline = false
@@ -350,6 +336,7 @@ priv fn State.hold_back(mut s: State, set_aside: bool) {
 /// Starts over from what the server has.
 priv fn State.receive(mut s: State, move n: book.Notebook, mut c: web.Cmds<Msg>) {
     s.hold_back(s.restoring)
+    if s.restoring { s.title_sent = .None; s.title_queue = []; s.title_unsure = [] }
     s.restoring = false
     s.shelf = move n.shelf
     s.claude = n.claude
@@ -549,17 +536,19 @@ pub fn State.failed(mut s: State, why: Why, text: str) {
         .Load => {
             s.phase = .Broken
             s.trouble = text.clone()
+            if s.restoring { s.saved = wrong("The notes that were put back couldn't be fetched. Reload the page. What you typed is kept.") }
         },
         .Create => s.new_note = text.clone(),
         .Rules => { s.rules_asked = false; s.rules_note = text.clone() },
         .KeepStory | .KeepFight | .KeepMade => s.forge_note = wrong(text),
         .KeepAnswer(_) => s.ask_note = wrong(text),
         .SaveTitle => {
+            s.title_lost()
             s.about_note = text.clone()
             // The dialog may be closed, and bringing a campaign back has none.
             s.saved = wrong(text)
         },
-        .SaveCalendar => s.dates_note = text.clone(),
+        .SaveCalendar => { s.title_lost(); s.dates_note = text.clone(); s.saved = wrong(text) },
         .BringIn => s.bring_note = text.clone(),
         .Picture(_) => s.saved = wrong(text),
         .SheetIn => s.sheet_note = text.clone(),
@@ -621,42 +610,7 @@ pub fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web.
             }
             s.keep_copy(mut c)
         },
-        .SaveTitle => {
-            let t = res.json<book.Title>()?
-            let id = t.id.clone()
-            // Another campaign's dialog may be open by now.
-            let here = if s.title_sent.take() is .Some(was) { was.id == s.about.id } else { false }
-            if s.title_next.take() is .Some(next) {
-                let now = book.Title { id: id.clone(), rev: t.rev, ..next }
-                if s.shelf.title_at(id) is .Some(i) { s.shelf.campaigns[i] = move t } else { s.shelf.campaigns.push(move t) }
-                s.about.id = now.id.clone()
-                s.about.rev = now.rev
-                s.save_title(now, mut c)
-                return .Ok(())
-            }
-            let away = t.away
-            // Opened again meanwhile, and not changed yet.
-            if !here { if s.shelf.title_at(id) is .Some(i) { if s.about == s.shelf.campaigns[i] { s.about = t.clone() } } }
-            if here { c.close_dialog(box_id(.About)) }
-            s.saved = Note {}
-            match s.shelf.title_at(id) {
-                .Some(i) => {
-                    s.shelf.campaigns[i] = move t
-                    if away { s.go_home(mut c) } else { s.reread() }
-                },
-                .None => {
-                    s.shelf.campaigns.push(move t)
-                    s.enter(id, mut c)
-                },
-            }
-        },
-        .SaveCalendar => {
-            let t = res.json<book.Title>()?
-            if s.shelf.title_at(t.id) is .Some(i) { s.shelf.campaigns[i] = move t }
-            c.close_dialog(box_id(.Dates))
-            s.reread()
-            s.pick_today()
-        },
+        .SaveTitle | .SaveCalendar => s.title_saved(res.json<book.Title>()?, mut c),
         .BringIn => {
             let added = res.json<Vec<book.Entry>>()?
             for e in added { s.shelf.entries.push(e.clone()) }
@@ -745,7 +699,7 @@ priv fn State.save_step(mut s: State, move ev: drafts.Event, mut c: web.Cmds<Msg
     }
 }
 
-priv fn State.go_home(mut s: State, mut c: web.Cmds<Msg>) {
+pub fn State.go_home(mut s: State, mut c: web.Cmds<Msg>) {
     s.saves.hurry()
     s.home = true
     s.search = ""
@@ -777,7 +731,7 @@ priv fn State.show_calendar(mut s: State) {
 }
 
 /// Turns the calendar to the latest day in the notes, or else to its first.
-priv fn State.pick_today(mut s: State) {
+pub fn State.pick_today(mut s: State) {
     s.day = s.campaign.today() ?? almanac.Day { year: 1, month: 0, day: 1 }
     if s.day.day == 0 { s.day.day = 1 }
 }
@@ -944,15 +898,21 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
                 .Err(e) => {
                     let key = once(why)
                     let answered = e is .Status(code, _) && code < 500
+                    let title = why is .SaveTitle || why is .SaveCalendar
+                    // Turned down, so there is nothing to send again.
+                    if title && answered { s.title_sent = .None }
+                    // These may have been put back all the same, so look what is there before saving anything.
+                    if why is .Restore && !answered { s.failed(why, explain(e)); s.restoring = true; s.send(.Load, web.Request.get("/api/shelf"), mut c); return }
                     if !key.is_empty() && !answered { s.doubts.push(key) }
                     s.failed(why, explain(e))
+                    if title && answered { s.next_title(mut c) }
                 },
             }
         },
         .Saving(ev) => s.save_step(move ev, mut c),
         .Rescued(text) => {
             let .Some(t) = text else { c.skip_draw(); return }
-            s.rescued.append_move(read_kept(t))
+            for k in read_kept(t) { if !s.rescued.contains(k) { s.rescued.push(k.clone()) } }
             if s.phase == Phase.Open {
                 s.recover(mut c)
                 s.reread()
@@ -1061,7 +1021,9 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             c.focus_target(.Select("#new-name"))
         },
         .AskDates => {
-            let a = if s.campaign.almanac.is_empty() { almanac.starter() } else { s.campaign.almanac.clone() }
+            s.turn += 1
+            let now = s.title_now(s.here).almanac
+            let a = if now.is_empty() { almanac.starter() } else { move now }
             let t = a.to_text()
             s.dates = CalendarText { months: t.0.clone(), week: t.1.clone(), moons: t.2.clone(), feasts: t.3.clone() }
             s.dates_note = ""
@@ -1074,12 +1036,11 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             .Feasts => s.dates.feasts = move text,
         },
         .SaveDates => {
-            let .Some(i) = s.shelf.title_at(s.here) else { return }
+            if s.shelf.title_at(s.here) is .None { return }
             let a = almanac.from_text(s.dates.months, s.dates.week, s.dates.moons, s.dates.feasts) catch {
                 almanac.Unclear { why } => { s.dates_note = why.clone(); return },
             }
-            let t = book.Title { almanac: a, ..s.shelf.campaigns[i].clone() }
-            s.send(.SaveCalendar, web.Request.put_json("/api/titles", t), mut c)
+            s.save_title(s.here.clone(), .Dates(a), mut c)
         },
         .Bin => {
             let .Some(i) = s.open_at() else { return }
@@ -1143,27 +1104,22 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             s.send(.Create, web.Request.post_json("/api/entries", e), mut c)
         },
         .AskTitle(id) => {
-            s.about = if s.shelf.title_at(id) is .Some(i) { s.shelf.campaigns[i].clone() } else { book.Title {} }
+            s.turn += 1
+            s.about = s.title_now(id)
             s.about_note = ""
-            s.title_sent = .None
-            s.title_next = .None
             c.show_modal(box_id(.About))
             c.focus_target(.Select("#a-name"))
         },
-        .PutAway(id) => {
-            let .Some(i) = s.shelf.title_at(id) else { return }
-            let t = s.shelf.campaigns[i].clone()
-            t.away = !t.away
-            s.title_sent = .None
-            s.title_next = .None
-            s.save_title(t, mut c)
-        },
+        .PutAway(id) => { if s.shelf.title_at(id) is .Some(_) { s.save_title(id, .Away(!s.title_now(id).away), mut c) } },
         .About(field, text) => match field {
             .Name => s.about.name = move text,
             .Party => s.about.party = move text,
             .Tone => s.about.tone = move text,
         },
-        .SaveTitle => { let t = s.about.clone(); s.save_title(t, mut c) },
+        .SaveTitle => {
+            let part = TitlePart.About { name: s.about.name.clone(), party: s.about.party.clone(), tone: s.about.tone.clone() }
+            s.save_title(s.about.id.clone(), move part, mut c)
+        },
         .AskFiles => {
             s.saves.hurry()
             s.files_note = ""

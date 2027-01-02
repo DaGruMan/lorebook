@@ -1,0 +1,120 @@
+/// Saving what a campaign is called and like, whether it is put away, and its calendar. All of these change the same
+/// record, so they are sent one after the other, and each only says what it changes. What is sent is put together at
+/// that moment from the newest version, so that two changes made quickly don't undo or refuse each other.
+namespace page
+
+@derive(Eq)
+pub enum TitlePart {
+    About { name: str, party: str, tone: str }
+    Away(bool)
+    Dates(almanac.Almanac)
+}
+
+@derive(Eq)
+pub struct TitleSave {
+    /// "" for a new campaign, until the server has given it one.
+    pub id: str
+    /// Which opening of a dialog it comes from. See `State.turn`.
+    pub turn: u64
+    pub part: TitlePart
+    /// The campaign is a new one, and is opened once all of it is saved.
+    pub fresh: bool = false
+    /// As it was sent.
+    pub whole: book.Title = book.Title {}
+}
+
+priv fn TitleSave.same_target(a: TitleSave, b: TitleSave) -> bool { a.id == b.id && (!a.id.is_empty() || a.turn == b.turn) }
+
+priv fn same_kind(a: TitlePart, b: TitlePart) -> bool {
+    match a {
+        .About { .. } => b is .About { .. },
+        .Away(_) => b is .Away(_),
+        .Dates(_) => b is .Dates(_),
+    }
+}
+
+priv fn change(mut t: book.Title, part: TitlePart) {
+    match part {
+        .About { name, party, tone } => { t.name = name.clone(); t.party = party.clone(); t.tone = tone.clone() },
+        .Away(away) => t.away = away,
+        .Dates(a) => t.almanac = a.clone(),
+    }
+}
+
+/// A campaign's title with the changes that aren't confirmed yet.
+pub fn State.title_now(s: State, id: str) -> book.Title {
+    let t = if s.shelf.title_at(id) is .Some(i) { s.shelf.campaigns[i].clone() } else { return book.Title {} }
+    for q in s.title_unsure { if q.id == id { change(mut t, q.part) } }
+    if s.title_sent is .Some(q) { if q.id == id { change(mut t, q.part) } }
+    for q in s.title_queue { if q.id == id { change(mut t, q.part) } }
+    t
+}
+
+pub fn State.save_title(mut s: State, id: str, move part: TitlePart, mut c: web.Cmds<Msg>) {
+    let new = TitleSave { id: id.clone(), turn: s.turn, part }
+    if s.restoring {
+        s.failed(if new.part is .Dates(_) { .SaveCalendar } else { .SaveTitle }, "The copy is still being put back. Try again in a moment.")
+        return
+    }
+    // Only the last one of a kind counts.
+    s.title_queue.retain({ q => !(q.same_target(new) && same_kind(q.part, new.part)) })
+    if s.title_sent is .Some(q) { if q.same_target(new) && q.part == new.part { return } }
+    s.title_queue.push(move new)
+    s.next_title(mut c)
+}
+
+/// Sends the next one. Before anything else about a campaign goes a change to it whose answer never came, just as it
+/// was, because it may have arrived.
+pub fn State.next_title(mut s: State, mut c: web.Cmds<Msg>) {
+    if s.title_sent is .Some(_) || s.title_queue.is_empty() { return }
+    let q = s.title_queue[0].clone()
+    let again = false
+    let old: Option<u64> = .None
+    for i in 0..s.title_unsure.len() { if old is .None && s.title_unsure[i].same_target(q) { old = .Some(i) } }
+    if old is .Some(i) {
+        let u = s.title_unsure[i].clone()
+        s.title_unsure.retain({ x => x != u })
+        if u.part == q.part { s.title_queue = s.title_queue.slice(1, s.title_queue.len()) }
+        q = move u
+        again = true
+    } else {
+        s.title_queue = s.title_queue.slice(1, s.title_queue.len())
+        q.whole = if s.shelf.title_at(q.id) is .Some(i) { s.shelf.campaigns[i].clone() } else { book.Title { id: q.id.clone() } }
+        change(mut q.whole, q.part)
+    }
+    let why: Why = if q.part is .Dates(_) { .SaveCalendar } else { .SaveTitle }
+    let req = web.Request.put_json("/api/titles", q.whole)
+    s.title_sent = .Some(move q)
+    if s.demo { s.answer_here(move why, req, mut c); return }
+    let id = c.fetch(req.with_header("X-Lorebook", if again { "again" } else { "1" }))
+    s.waiting.push((id, move why))
+}
+
+/// The server took the one that was on its way.
+pub fn State.title_saved(mut s: State, move t: book.Title, mut c: web.Cmds<Msg>) {
+    let .Some(was) = s.title_sent.take() else { return }
+    let id = t.id.clone()
+    let away = t.away
+    let fresh = was.fresh || s.shelf.title_at(id) is .None
+    if s.shelf.title_at(id) is .Some(i) { s.shelf.campaigns[i] = move t } else { s.shelf.campaigns.push(move t) }
+    let more = false
+    for i in 0..s.title_queue.len() {
+        if !s.title_queue[i].same_target(was) { continue }
+        s.title_queue[i].id = id.clone()
+        s.title_queue[i].fresh = fresh
+        more = true
+    }
+    if s.turn == was.turn && s.about.id.is_empty() && was.id.is_empty() { s.about.id = id.clone() }
+    if !more {
+        let dates = was.part is .Dates(_)
+        // Another dialog may be open by now.
+        if s.turn == was.turn { c.close_dialog(box_id(if dates { .Dates } else { .About })) }
+        s.saved = Note {}
+        if fresh { s.enter(id, mut c) } else if away { s.go_home(mut c) } else { s.reread() }
+        if dates { s.pick_today() }
+    }
+    s.next_title(mut c)
+}
+
+/// It didn't get through, or nobody knows whether it did.
+pub fn State.title_lost(mut s: State) { if s.title_sent.take() is .Some(q) { s.title_unsure.push(move q) } }

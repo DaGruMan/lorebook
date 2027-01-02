@@ -88,3 +88,12 @@ test "the proficiency bonus isn't taken for experience" {
         assert read_creature("Ape\nLarge Beast, Unaligned\nAC 12\nHP 19\n$end")?.xp == 1800
     }
 }
+
+test "a deed keeps its signs, its lists and its words" {
+    let head = "Ape\nLarge Beast, Unaligned\nAC 12\nHP 19\nActions\n"
+    let c = read_creature("${head}- **Bite.** Hit: 7 (1d8\n+ 3) piercing damage.\nSpells. It casts:\n- At will: light\n• 1/day: bless, with snake_case")?
+    assert c.parts[0].deeds.len() == 2
+    assert c.parts[0].deeds[0].name == "Bite" && c.parts[0].deeds[0].text == "Hit: 7 (1d8\n+ 3) piercing damage."
+    assert c.parts[0].deeds[1].text == "It casts:\n- At will: light\n• 1/day: bless, with snake_case"
+    assert read_creature(c.to_text())? == c
+}

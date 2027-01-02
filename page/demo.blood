@@ -54,7 +54,7 @@ priv fn State.pretend(mut s: State, why: Why, req: web.Request) -> web.Response 
 /// Answers a request on the spot.
 pub fn State.answer_here(mut s: State, move why: Why, req: web.Request, mut c: web.Cmds<Msg>) {
     let whole = why.clone()
-    let res = s.pretend(why, req) catch { r => { s.failed(whole, explain(of_refusal(r))); return } }
+    let res = s.pretend(why, req) catch { r => { s.title_sent = .None; s.failed(whole, explain(of_refusal(r))); return } }
     if s.replied(move why, res, mut c) is .Err(e) { s.failed(whole, explain(e)) }
 }
 

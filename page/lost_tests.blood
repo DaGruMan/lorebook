@@ -222,6 +222,9 @@ test "the answer about one campaign leaves another one's dialog alone" {
     t.send(.AskTitle("c1"))
     let was = t.state().about.clone()
     t.reply_json(only(t).0, 200, book.Title { id: "c9", name: "Ash", rev: 1 })
+    assert t.state().about == was
+    assert body_of(only(t).1).contains("Ashenreach") && body_of(only(t).1).contains("c9")
+    t.reply_json(only(t).0, 200, book.Title { id: "c9", name: "Ashenreach", rev: 2 })
     assert t.state().about == was && t.pending_fetches().is_empty()
 }
 
@@ -242,7 +245,7 @@ test "nothing that is typed while a copy is being put back is saved over it, or 
     assert t.state().answers.len() == 1 && t.state().answers[0].text == "typed over old notes" && t.state().copied
 }
 
-test "a dialog that was opened again during its own save gets the new number" {
+test "a dialog that is opened again during its own save shows what was typed, and can be saved" {
     let t = opened(sample())?
     t.send(.AskTitle("c1"))
     t.send(.About(.Tone, "Grim"))
@@ -252,5 +255,88 @@ test "a dialog that was opened again during its own save gets the new number" {
     let done = std.json.decode<book.Title>(body_of(first.1))?
     done.rev += 1
     t.reply_json(first.0, 200, done.clone())
-    assert t.state().about == done
+    assert t.state().about.tone == "Grim"
+    t.send(.About(.Party, "Four"))
+    t.send(.SaveTitle)
+    let second = std.json.decode<book.Title>(body_of(only(t).1))?
+    assert second.rev == done.rev && second.tone == "Grim" && second.party == "Four"
+}
+
+priv fn title_of(r: web.Request) -> book.Title { std.json.decode<book.Title>(body_of(r)) ?? book.Title {} }
+
+/// As the server would answer.
+priv fn titled(r: web.Request) -> book.Title {
+    let t = title_of(r)
+    t.rev += 1
+    t
+}
+
+test "a second change to a campaign waits for the first, and neither undoes the other" {
+    let t = opened(sample())?
+    t.send(.AskTitle("c1"))
+    t.send(.About(.Tone, "Grim"))
+    t.send(.SaveTitle)
+    t.send(.SaveTitle)
+    t.send(.About(.Tone, "Grim but funny"))
+    t.send(.SaveTitle)
+    t.send(.AskDates)
+    t.send(.SaveDates)
+    t.send(.PutAway("c1"))
+    let revs: Vec<u64> = []
+    for _i in 0..4 {
+        let next = only(t)
+        revs.push(title_of(next.1).rev)
+        t.reply_json(next.0, 200, titled(next.1))
+    }
+    assert t.pending_fetches().is_empty() && revs[3] == revs[0] + 3
+    let done = t.state().shelf.campaigns[0].clone()
+    assert done.tone == "Grim but funny" && done.away && !done.almanac.is_empty()
+}
+
+test "a campaign can be changed again after an answer got lost, in a dialog that was opened again" {
+    let t = opened(sample())?
+    t.send(.AskTitle("c1"))
+    t.send(.About(.Tone, "Grim"))
+    t.send(.SaveTitle)
+    let lost = only(t)
+    t.reply_error(lost.0, .Offline)
+    t.send(.AskTitle("c1"))
+    assert t.state().about.tone == "Grim"
+    t.send(.About(.Party, "Four"))
+    t.send(.SaveTitle)
+    let again = only(t)
+    assert body_of(again.1) == body_of(lost.1) && (again.1.headers[0].1) == "again"
+    t.reply_json(again.0, 200, titled(again.1))
+    let rest = title_of(only(t).1)
+    assert rest.party == "Four" && rest.tone == "Grim" && rest.rev == title_of(again.1).rev + 1
+}
+
+test "a name that was refused doesn't hold up the better one" {
+    let t = opened(sample())?
+    t.send(.AskTitle(""))
+    t.send(.SaveTitle)
+    t.send(.About(.Name, "Ash"))
+    t.send(.SaveTitle)
+    t.reply_json(only(t).0, 400, book.Problem { message: "Give it a name first." })
+    assert title_of(only(t).1).name == "Ash"
+}
+
+test "text the browser kept doesn't pile up while the notes can't be opened" {
+    let t = web.TestApp.new(app(), ())?
+    let kept = std.json.encode([Kept { entry: book.Entry { body: "typed", ..sample().entries[1].clone() } }].to_vec())
+    for _i in 0..3 { t.send(.Rescued(.Some(kept.clone()))) }
+    assert t.state().rescued.len() == 1
+}
+
+test "a copy that may have been put back isn't saved over" {
+    let t = opened(sample())?
+    t.send(.Open("e2"))
+    let text = std.json.encode(sample())
+    t.send(.FileRead(.Ok([web.FileData { name: "a.json", mime: "", size: text.len(), last_modified_ms: 0, bytes: std.bytes.of_str(text) }])))
+    t.send(.Edit(.Body, "typed over old notes"))
+    t.reply_error(only(t).0, .Offline)
+    t.send(.Visible(false))
+    t.reply_json(only(t).0, 200, book.Notebook { shelf: sample(), claude: false })
+    assert t.pending_fetches().is_empty() && t.state().shelf.entries[1].body.is_empty()
+    assert t.state().answers[0].text == "typed over old notes"
 }
