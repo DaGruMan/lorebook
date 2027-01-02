@@ -119,6 +119,7 @@ priv fn draw_person(s: State, mut v: web.View<Msg>) {
             v.ol(class: "parts") { v =>
                 for x in p.parts { draw_part(s, x, mut v) }
             }
+            v.p(class: "note") { v => v.text("Another story changes what they want, fear and hide as well, because those belong together.") }
             v.button("keep", "Keep ${p.name} in the notebook", .KeepPerson, class: "btn gold wide")
         }
     }
@@ -298,9 +299,17 @@ priv fn draw_encounter(s: State, mut v: web.View<Msg>) {
 priv fn draw_part(s: State, p: book.Part, mut v: web.View<Msg>) {
     let held = s.held.contains(p.slot)
     let title = book.slot_title(p.slot)
+    // The lines of a life hang together, so they change together.
+    let again = s.making == Making.Person && s.person is .Some(_) && p.slot != "haunt" && (p.slot == "story" || !book.LIFE.contains(p.slot))
     v.li(key: p.slot, class: if held { "held" } else { "" }) { v =>
         v.div(class: "part-top") { v =>
             v.el("b") { v => v.text(title) }
+            if again {
+                v.button_with("again", .Another(p.slot.clone()), class: "hold") { v =>
+                    v.aria(.Label(if p.slot == "story" { "Another story" } else { "Another: $title" }))
+                    v.text(if p.slot == "story" { "Another story" } else { "Another" })
+                }
+            }
             v.button_with("hold", .Hold(p.slot.clone()), class: "hold") { v =>
                 v.aria(.Label("Hold $title"))
                 v.aria(.Pressed(held))

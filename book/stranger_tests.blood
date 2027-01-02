@@ -1,0 +1,58 @@
+namespace book
+
+fn line(p: Person, slot: str) -> Part {
+    for x in p.parts { if x.slot == slot { return x.clone() } }
+    Part { slot: slot.clone() }
+}
+
+fn all_but(p: Person, skip: Vec<str>) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for x in p.parts { if !skip.contains(x.slot) { out.push(x.clone()) } }
+    out
+}
+
+fn town() -> Campaign {
+    Campaign { entries: [
+        Entry { id: "e1", kind: "place", name: "The Salt Crown" },
+        Entry { id: "e2", kind: "faction", name: "The Lamplighters" },
+        Entry { id: "e3", kind: "npc", name: "Mara Vell", status: "alive" },
+        Entry { id: "e4", kind: "place", name: "Cray Harbor" },
+    ] }
+}
+
+test "a stranger has everything a game master needs, and the same seed gives the same one" {
+    for seed in 0..150 {
+        let p = town().stranger(PersonAsk { seed })
+        assert p == town().stranger(PersonAsk { seed })
+        for slot in ["name", "role", "look", "voice", "manner", "here", "want", "story", "trait", "fear", "secret", "pressed", "pockets", "haunt", "tie"] { assert !line(p, slot).text.is_empty() }
+        let e = p.to_entry()
+        check_entry(e)?
+        assert e.kind == "npc" && e.summary.starts_with(line(p, "role").text) && !e.body.contains("{") && e.body.contains(line(p, "story").text)
+        assert !line(p, "tie").text.contains("Grew up")
+        // Nobody very young has thirty years behind them.
+        if line(p, "look").text.contains("barely grown") { assert !folk.life(std.num.parse_u64(std.text.split(line(p, "story").template, " ")[1]) ?? 99).grown }
+    }
+    assert Campaign {}.stranger(PersonAsk { seed: 1 }).parts.len() == 13
+}
+
+test "one line can change while the others stay" {
+    for seed in 0..40 {
+        let p = town().stranger(PersonAsk { seed })
+        for slot in ["look", "voice", "manner", "trait", "pockets", "role"] {
+            let q = town().stranger(PersonAsk { seed: seed + 1000, keep: all_but(p, [slot.clone()]) })
+            for x in p.parts { if x.slot != slot { assert line(q, x.slot) == x } }
+        }
+        // A new life is new from beginning to end, and the rest stays.
+        let q = town().stranger(PersonAsk { seed: seed + 1000, keep: all_but(p, LIFE) })
+        for x in p.parts { if !LIFE.contains(x.slot) { assert line(q, x.slot) == x } }
+    }
+}
+
+test "a new name goes into the story too" {
+    let p = town().stranger(PersonAsk { seed: 5 })
+    let q = town().stranger(PersonAsk { seed: 6, keep: all_but(p, ["name"]) })
+    assert q.name != p.name
+    let first = std.text.split(q.name, " ")[0].clone()
+    assert line(q, "story").text.contains(first) && !line(q, "story").text.contains(std.text.split(p.name, " ")[0])
+    assert line(q, "story").template == line(p, "story").template
+}

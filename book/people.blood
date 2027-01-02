@@ -114,6 +114,7 @@ pub fn Campaign.meet(c: Campaign, ask: PersonAsk) -> Person {
 
 /// The person as a notebook entry. Their ties link themselves, because they use the names.
 pub fn Person.to_entry(p: Person) -> Entry {
+    for x in p.parts { if x.slot == "story" { return p.page() } }
     let role = ""
     let look = ""
     let manner = ""

@@ -1,0 +1,482 @@
+/// Strangers with a past. A life is written as a whole, so that what somebody did, wants, fears and hides all belong
+/// together. Everything else about them is rolled around it.
+namespace folk
+
+/// One life. Its lines may have {first}, {friend}, {kin} and {home} in them. See [[Life.fill]].
+pub struct Life {
+    /// The [[WALKS]] it suits, or "any" for all of them.
+    walks: str,
+    /// Too much has happened in it for somebody very young.
+    pub grown: bool,
+    pub story: str,
+    /// What they are doing when the party meets them.
+    pub here: str,
+    pub want: str,
+    pub fear: str,
+    pub secret: str,
+    /// What they do when somebody leans on them.
+    pub pressed: str,
+}
+
+/// How many lives there are.
+pub const LIVES: u64 = 26
+
+priv fn lived(walks: str, grown: bool, story: str, here: str, want: str, fear: str, secret: str, pressed: str) -> Life {
+    Life { walks: walks.clone(), grown, story: story.clone(), here: here.clone(), want: want.clone(), fear: fear.clone(), secret: secret.clone(), pressed: pressed.clone() }
+}
+
+/// Life number `n`, counted from 0. Any other number gives the last one.
+pub fn life(n: u64) -> Life {
+    match n {
+        0 => lived("arms common trade", true,
+            "{first} carried a shield for a lord whose name they won't say. At the ford near {home} the order came to hold, and {first} ran. {friend}, who shared their tent, held. {first} has worked under other people's roofs ever since, and never stays for a second winter.",
+            "Walking the long way around, because there are soldiers on the short one.",
+            "To find {friend}'s family, and tell them something better than the truth.",
+            "Being recognized by anyone who marched with them.",
+            "The medal sewn into their coat is {friend}'s.",
+            "Gives up everything except the name of the lord. Ask about the ford and they leave.",
+        ),
+        1 => lived("any", true,
+            "{first} and their {kin} ran the mill at {home} until the flood year. There was room in the boat for one more, and {first} pushed off. The {kin} was never found, and the town agreed not to talk about it.",
+            "Following a rumor of somebody who has the {kin}'s laugh.",
+            "To hear their {kin} say it was all right.",
+            "Deep water, and being thanked.",
+            "It wasn't an accident that the boat was untied.",
+            "Cries first and lies second. Kindness works far better than threats.",
+        ),
+        2 => lived("any", false,
+            "{first} was left on a doorstep in {home} with a good blanket and half a letter. {friend} raised them, badly but warmly. Last spring somebody came asking about the blanket, and by morning {friend} had packed {first} a bag.",
+            "Comparing the seal on half a letter with every seal they meet.",
+            "The other half of the letter.",
+            "That whoever left them had a good reason.",
+            "They have already shown the seal to the wrong person.",
+            "Tells the whole story at once, with relief, and then wants to come along.",
+        ),
+        3 => lived("crime trade common", true,
+            "{first} sold charms against the plague in {home}. They were chalk. When the plague came, people who trusted the chalk stayed in town. {first} has been giving money away ever since, and stealing it first.",
+            "Leaving a purse where a certain widow will find it.",
+            "To get to the last name on a list of forty.",
+            "A cough in a crowded room.",
+            "One of the charms worked, and they don't know why.",
+            "Offers a bribe, then a better one, then the list.",
+        ),
+        4 => lived("faith common craft", true,
+            "{first} was the quiet one at a shrine outside {home}, until a voice answered. It told them three things. Two have come true. The priests called it a blessing in public, and locked the door at night.",
+            "Trying to be somewhere else when the third thing happens.",
+            "For somebody to prove the voice wrong.",
+            "Bells, and being alone at dusk.",
+            "The third thing is about one of the people they are talking to.",
+            "Says too much, in a voice that isn't quite theirs, and remembers none of it.",
+        ),
+        5 => lived("power trade craft", true,
+            "{first} kept the accounts for a great house in {home} and noticed that one servant was paid for thirty years after dying. They asked about it once. Their {kin} lost their post the same week, and {first} took the ledger and left by the kitchen.",
+            "Looking for a judge who can't be bought, with little hope.",
+            "To be believed by one important person.",
+            "Polite men with clean boots.",
+            "The ledger is real, but {first} has changed one line of it.",
+            "Bargains well. Wants protection in writing, and reads every word.",
+        ),
+        6 => lived("any", true,
+            "{first} was married in {home} for eleven years to {friend}, who went out for lamp oil and didn't come back. Two years later a letter arrived with no words in it, only a pressed flower that grows nowhere near. {first} sold the house.",
+            "Asking at every inn about a flower.",
+            "To know, even if it's bad.",
+            "Finding {friend} happy.",
+            "They have found {friend} once already, and walked away.",
+            "Shows the flower. Anyone who can name it has a friend for life.",
+        ),
+        7 => lived("arms crime", true,
+            "{first} hunted people for money, and was good at it, until the day a mark turned out to be their own {kin}. They said the trail went cold in {home}. Somebody else collected that bounty, and {first} knows who.",
+            "Two days behind somebody, and in no hurry to be seen.",
+            "To catch up with one particular hunter.",
+            "That their {kin} knew who let it happen.",
+            "There is a price on {first} too, and it's going up.",
+            "Goes very calm. Counts the exits, then offers a trade: a name for a name.",
+        ),
+        8 => lived("common trade", false,
+            "{first} comes from {home}, where nothing has ever happened, and it was lovely. Then {friend} bet them that they wouldn't dare to see the sea. That was four months ago, and {first} has been wrong about the direction the whole time.",
+            "Lost, cheerful, and not admitting the first part.",
+            "To bring back a bottle of seawater and be unbearable about it.",
+            "Going home with nothing to tell.",
+            "They have run out of money, and have been eating once a day.",
+            "Gives honest answers to everything, including things nobody asked.",
+        ),
+        9 => lived("craft power", true,
+            "{first} studied under a master in {home} who took credit for their work, and then for a mistake that wasn't theirs. The tower burned with the master inside. {first} was the only student who had asked for the day off.",
+            "Buying back their own notes, one page at a time.",
+            "To see their name on the work.",
+            "Somebody finishing the experiment.",
+            "The mistake was theirs after all.",
+            "Hides behind long words. One right question about the fire breaks them.",
+        ),
+        10 => lived("crime", true,
+            "{first} and {friend} robbed a tax wagon near {home}, and it went perfectly. They buried it, and each took half of the map. {friend} was hanged for something else entirely, and never told {first} where the other half went.",
+            "Visiting everybody who ever knew {friend}.",
+            "The other half of a map.",
+            "Digging it up and finding that it was never worth it.",
+            "They could have paid for {friend}'s pardon, and waited to see.",
+            "Laughs it off twice. The third time, offers a quarter share, and means a tenth.",
+        ),
+        11 => lived("power arms", true,
+            "{first} was supposed to inherit in {home}. A cousin arrived with better papers, and the seals were perfect. {first} has spent six years learning how seals are made, and has become rather good at it.",
+            "Meeting a clerk who drinks.",
+            "The house, or failing that, to see the cousin out of it.",
+            "That the cousin's papers are real.",
+            "The cousin writes to them every month, kindly, and {first} burns the letters.",
+            "Stands on a title that isn't theirs any more, then asks what the party charges.",
+        ),
+        12 => lived("faith any", true,
+            "{first} killed a man in {home} over a fence. Nobody saw it. They dug the grave, sang at the service and looked after the widow's goats for nine years, until she thanked them for it in front of everybody. They left that night.",
+            "Walking to a shrine where they say anything can be forgiven.",
+            "To be punished by somebody who has the right to.",
+            "The widow's kindness.",
+            "The widow knew all along, and sent a letter after them.",
+            "Confesses, in full, to the first person who looks as if they already know.",
+        ),
+        13 => lived("trade common", true,
+            "{first} has driven the same road past {home} for twenty years. They know who is courting, who is stealing and which bridge is rotten. In autumn they carried a long box for a stranger, were paid double, and heard it knock.",
+            "Running late, by a route they never use.",
+            "For somebody to tell them it was only the road shaking the box.",
+            "The stranger's next order.",
+            "They opened it. It was empty, and the knocking went on.",
+            "Trades in gossip. Gives three true things for one, and saves the box for last.",
+        ),
+        14 => lived("arms common faith", false,
+            "Wolves came down on {home} in the hungry winter, and {first} kept the door of the barn shut with eleven children behind it. They sing about it there, and they get the number wrong. There were twelve children.",
+            "Going anywhere they don't know the song.",
+            "For somebody to ask about the twelfth.",
+            "Scratching at a door.",
+            "They heard the twelfth knocking.",
+            "Denies being the one in the song. Hum it, and they'll ask you to stop.",
+        ),
+        15 => lived("any", true,
+            "{first} died in {home}. There was a fever, and a funeral, and then a great deal of knocking on a lid. Their {kin} fainted, the priest left the faith, and nobody would sit beside {first} at supper after that.",
+            "Looking for a town that doesn't know.",
+            "To feel warm again.",
+            "Sleeping on their back.",
+            "They remember what was on the other side, and it remembers them.",
+            "Finds threats funny. Gentle questions get a straight answer, and a cold hand to hold.",
+        ),
+        16 => lived("craft trade common", false,
+            "{first} can't forget anything they've read. In {home} that was a trick for market days, until a courier let them glance at the wrong page. The courier is dead. The page is still in {first}'s head, and they don't understand a word of it.",
+            "Trying to find out which language it is.",
+            "To be rid of it, or paid for it.",
+            "Men who ask them to read something.",
+            "They've written it down once, and sold the copy.",
+            "Recites it if frightened enough. Every word is exact.",
+        ),
+        17 => lived("faith crime", true,
+            "{first} isn't a priest. The real one died on the road near {home}, and the robe was warm. Then a village asked for a blessing, and a wedding, and somebody to sit with the dying. {first} turned out to be good at it.",
+            "On the way to a deathbed, and rehearsing.",
+            "To go on doing this, and not be found out.",
+            "Meeting a real bishop.",
+            "They wrote to the temple and told them everything. Nobody has answered.",
+            "Quotes scripture, slightly wrong. If caught, asks for one more day, because somebody is dying.",
+        ),
+        18 => lived("arms power any", true,
+            "{first} guarded a prisoner in {home} for five years, and played cards with her through the bars. On the last night she asked for the door to be left open. She's been sending {first} money ever since, and the towns it comes from keep getting closer.",
+            "Hoping to be out of the way when she arrives.",
+            "To find out if she was guilty.",
+            "That she was.",
+            "They never spent the money. It's all in their pack.",
+            "Insists the lock was broken. Shows the letters to anyone who has been locked up themselves.",
+        ),
+        19 => lived("common craft trade", true,
+            "{first} was the best at their work in {home}, until their hands began to shake. They told everyone they were retiring. {friend}, who learned from them, sends work along with a note that says it was too difficult, and both pretend that's true.",
+            "Delivering something that {friend} really made.",
+            "One more good piece, made alone.",
+            "Being pitied by {friend}.",
+            "They sold {friend}'s best work under their own name last year.",
+            "Proud and short. Ask for advice instead and they'll talk until dark.",
+        ),
+        20 => lived("crime trade power", true,
+            "{first} carries messages between people who officially hate each other. It started in {home} with two brothers and an inheritance. Now it's two cities, and {first} has begun to leave words out, because both sides wanted a war.",
+            "Early for a meeting, and walking past it twice.",
+            "To keep the peace until harvest.",
+            "Both sides comparing notes.",
+            "The last letter was so bad that they burned it and wrote another.",
+            "Denies it all, lightly. Will trade one sealed letter for safe passage.",
+        ),
+        21 => lived("any", false,
+            "{first} ran from a wedding in {home}, their own, in very good shoes. {friend} was nice enough. That was the trouble: everyone kept saying nice enough. The shoes have been sold, and {first} has had eleven jobs since.",
+            "Starting job number twelve tomorrow.",
+            "To be bad at something and love it.",
+            "{friend} turning up, being understanding.",
+            "They took the dowry, and it wasn't small.",
+            "Jokes until it stops working, and then asks how {friend} looked.",
+        ),
+        22 => lived("common arms trade", true,
+            "There was a beast in the hills above {home}, and {first} was paid to kill it. It had a name, and could say it. {first} brought back a bear's head, and took the money, and goes up every spring with a sack of salt.",
+            "Buying more salt than one person needs.",
+            "To find it somewhere safer to live.",
+            "A real hunter taking an interest.",
+            "It has young now.",
+            "Swears the thing is dead. Changes sides at once if the party talks about sparing monsters.",
+        ),
+        23 => lived("power faith craft", true,
+            "{first} wrote down the law in {home}, and one night wrote a line that nobody had voted for. It was a kind law. It took eight years for somebody to check, and by then four people had been hanged for breaking it.",
+            "Carrying the page with their own handwriting on it, to hand it in.",
+            "To say it aloud in a full courtroom.",
+            "That nobody will care.",
+            "They have been to the courtroom door three times already.",
+            "Answers like a witness: exactly what was asked, and nothing more. Ask why, and it all comes out.",
+        ),
+        24 => lived("common crime arms", false,
+            "{first} grew up in the alleys of {home} with {friend} and a rule: whoever got out first would send for the other. {first} got out first. They have started the letter many times.",
+            "Spending money that they said they were saving.",
+            "To be able to face {friend}.",
+            "Being asked where they're from.",
+            "{friend} got out too, and is looking for them, and isn't angry.",
+            "Runs, and is fast. If cornered, asks whether {friend} sent them.",
+        ),
+        _ => lived("trade craft any", true,
+            "{first} made a bargain at a crossroads near {home}: twenty good years, and then a favor. The years were very good. They ended on a Tuesday. {first} has been waiting to be asked ever since, and can't enjoy a meal.",
+            "Staying off crossroads, and doing badly at it.",
+            "To be told what the favor is.",
+            "Being asked for it by somebody they like.",
+            "They tried to pass the debt to their {kin}, and it nearly worked.",
+            "Assumes the party has come to collect, and asks them to get it over with.",
+        ),
+    }
+}
+
+pub fn Life.suits(l: Life, walk: str) -> bool { " ${l.walks} ".contains(" any ") || " ${l.walks} ".contains(" $walk ") }
+
+/// The names a life needs besides its owner's.
+pub struct Circle { pub first: str, pub friend: str, pub kin: str, pub home: str }
+
+pub fn circle(mut rng: std.rand.Rng, name: str) -> Circle {
+    let first = std.text.split(name.trim(), " ")[0].clone()
+    let friend = first.clone()
+    for _ in 0..20 { if friend != first { break }; friend = first_name(mut rng, one_of(mut rng, STYLES)) }
+    Circle { first, friend, kin: one_of(mut rng, ["sister", "brother", "twin", "father", "mother", "cousin"]), home: place_name(mut rng) }
+}
+
+pub fn Circle.fill(c: Circle, line: str) -> str {
+    line.replace("{first}", c.first).replace("{friend}", c.friend).replace("{kin}", c.kin).replace("{home}", c.home)
+}
+
+/// How somebody talks, and two things they might say first.
+priv struct Voice { how: str, says: Vec<str> }
+
+priv fn voice(n: u64) -> Voice {
+    match n {
+        0 => Voice { how: "Low and hoarse, and ends sentences early", says: ["Road's bad. Not the worst part.", "You're late. Or I'm early. Sit."] },
+        1 => Voice { how: "Fast, with no gaps, as if somebody will interrupt", says: ["Hello yes no I've not seen anyone, who's asking, lovely boots, are those new?", "I can explain, I can always explain, it's just a matter of where to start and I'd rather not start there."] },
+        2 => Voice { how: "Softly, so that everybody has to lean in", says: ["I wouldn't stand just there, if I were you.", "You have kind faces. That's going to cost you."] },
+        3 => Voice { how: "Formal, and slightly out of date", says: ["I bid you good day, and trust it finds you better armed than it finds me.", "Pray don't get up. I shan't be staying, and neither should you."] },
+        4 => Voice { how: "Booming, and treats every remark as a toast", says: ["Friends! I don't know you yet, but look at you! Friends!", "Ha! To bad weather and worse company! Mine, I mean!"] },
+        5 => Voice { how: "Flat, without a hint of what is a joke", says: ["I'm having a wonderful time. This is my face.", "Oh good. Armed strangers. I was worried it would be a dull day."] },
+        6 => Voice { how: "Answers a question with a question", says: ["Do I look like I've seen anybody?", "Why, what did they tell you?"] },
+        7 => Voice { how: "In proverbs that don't quite work", says: ["A wet dog is still three dogs, as they say.", "Never thank the bridge until you've met the goat."] },
+        8 => Voice { how: "Carefully, hunting for words in a second language", says: ["You are... what is it. Not soldiers. The other one. Trouble?", "I have a small question, and then a large one, please."] },
+        9 => Voice { how: "Sweetly, with an insult in the middle", says: ["Aren't you brave, going out dressed like that.", "Oh, bless you. Somebody has to ask the obvious thing."] },
+        10 => Voice { how: "As if giving evidence", says: ["I arrived at dusk. I spoke to nobody. I'd like that remembered.", "To the best of my knowledge, that was already broken."] },
+        11 => Voice { how: "Talks to their animal, or their hat, instead of to you", says: ["Hear that? They want directions. We don't give directions, do we?", "Don't look at them. They'll want to chat."] },
+        12 => Voice { how: "Trails off, and expects you to finish", says: ["Well, you know how it is when the river...", "I'd tell you, only the last person who asked, he..."] },
+        13 => Voice { how: "Warm and slow, like somebody's grandparent", says: ["Sit down before you fall down, dear. When did you last eat?", "Now then. Start at the beginning, and leave out the killing."] },
+        14 => Voice { how: "Precise, with numbers in everything", says: ["Four of you. Nine blades. One of them's been used this week.", "It's two miles. It was two and a half before the bridge went."] },
+        15 => Voice { how: "Breathless, as if everything were a secret", says: ["Don't turn round. No, really, don't. All right, now.", "You didn't hear it from me. You didn't hear it at all. Listen."] },
+        16 => Voice { how: "Bored, and sighs before the important part", says: ["Yes, yes, a curse. Everybody has a curse.", "Is this going to take long? There are wolves at six."] },
+        17 => Voice { how: "Overly honest, and then sorry for it", says: ["I was going to lie to you, but you looked tired.", "You smell awful. Sorry. That was meant to be hello."] },
+        18 => Voice { how: "Mutters, and then says the last word loudly", says: ["Nobody ever asks about the... GOAT.", "It's not as if I wanted to be out here with... BANDITS."] },
+        _ => Voice { how: "Sells everything, even the weather", says: ["Lovely rain, this. You won't find better rain in the valley.", "For you? An answer. For a coin? A good one."] },
+    }
+}
+
+pub fn talk(mut rng: std.rand.Rng) -> str {
+    let v = voice(rng.below(20))
+    "${v.how}. “${one_of(mut rng, v.says)}”"
+}
+
+pub const AGES: Vec<str> = ["barely grown", "in their thirties", "in middle age", "getting old", "very old"]
+
+/// The ages a role allows, as the first and the last of [[AGES]].
+pub fn ages_of(role: str) -> (u64, u64) {
+    let low = std.text.lower(role)
+    for w in ["orphan", "apprentice", "youngest", "acolyte"] { if low.contains(w) { return (0, 0) } }
+    for w in ["retired", "old sergeant", "widowed"] { if low.contains(w) { return (3, 4) } }
+    (0, 4)
+}
+
+/// What somebody looks like: what anyone sees first, and then what stays with them.
+pub fn face(mut rng: std.rand.Rng, age: u64) -> str {
+    let kin = one_of(mut rng, KINDS_OF_FOLK)
+    let hair = match kin {
+        "elf" => one_of(mut rng, ["Hair like pale straw, in one long braid", "Ears pierced all the way up, and every ring different"]),
+        "dwarf" => one_of(mut rng, ["A beard tucked into the belt", "A beard cut off short, which in a dwarf means something"]),
+        "halfling" => one_of(mut rng, ["Curly hair full of bits of hay", "Bare feet, and proud of them"]),
+        "gnome" => one_of(mut rng, ["Hair that stands up as if in a wind", "Eyebrows that arrive before the rest"]),
+        "orc" => one_of(mut rng, ["One tusk capped in brass", "Hair shaved at the sides and oiled on top"]),
+        "tiefling" => one_of(mut rng, ["Horns filed down nearly flat", "A tail that gives away their mood"]),
+        "dragonborn" => one_of(mut rng, ["Copper scales, dull at the edges", "Scales gone pale around the eyes"]),
+        "goliath" => one_of(mut rng, ["Gray skin with markings they have tried to scrub off", "Ducks under doorways that are tall enough"]),
+        _ => one_of(mut rng, HAIR),
+    }
+    "${one_of(mut rng, BUILDS)} $kin, ${AGES[std.num.min(age, AGES.len() - 1)]}. $hair. ${one_of(mut rng, CLOTHES)}. ${one_of(mut rng, FEATURES)}."
+}
+
+pub fn temper(mut rng: std.rand.Rng) -> str { "${one_of(mut rng, VIRTUES)}, but ${one_of(mut rng, FAULTS)}." }
+pub fn habit(mut rng: std.rand.Rng) -> str { "${one_of(mut rng, HABITS)}." }
+pub fn pockets(mut rng: std.rand.Rng) -> str { "${one_of(mut rng, POCKETS)}." }
+
+/// The commonest are in here more than once.
+priv const KINDS_OF_FOLK: Vec<str> = [
+    "human",
+    "human",
+    "human",
+    "human",
+    "human",
+    "human",
+    "human",
+    "human",
+    "human",
+    "human",
+    "elf",
+    "elf",
+    "dwarf",
+    "dwarf",
+    "dwarf",
+    "halfling",
+    "halfling",
+    "halfling",
+    "gnome",
+    "gnome",
+    "orc",
+    "orc",
+    "tiefling",
+    "tiefling",
+    "dragonborn",
+    "goliath",
+]
+
+/// For those who have some.
+priv const HAIR: Vec<str> = [
+    "Red hair, going every way at once",
+    "Black hair, cut with a knife by the look of it",
+    "A shaved head and a magnificent mustache",
+    "Gray braids pinned up tightly",
+    "Hair gone white too early",
+    "Thinning hair combed with great hope",
+    "Freckles like spilled pepper, and sandy hair",
+    "Dark curls under a hat that's too small",
+]
+
+priv const BUILDS: Vec<str> = [
+    "Wiry",
+    "Broad-shouldered",
+    "Round and quick",
+    "Stooped",
+    "Very tall",
+    "Small and upright",
+    "Rake-thin",
+    "Heavy, and light on their feet",
+    "Lanky",
+    "Solid",
+]
+
+priv const CLOTHES: Vec<str> = [
+    "A coat made for somebody much larger",
+    "Spotless boots on a muddy day",
+    "Gloves, whatever the weather",
+    "Patched traveling clothes, mended with care",
+    "Good clothes, ten years out of fashion",
+    "An apron with something dark down the front",
+    "A soldier's cloak with the badge cut off",
+    "More scarves than anyone needs",
+    "Dressed for a funeral",
+    "Bright colors that don't go together",
+    "Everything buttoned up to the chin",
+    "A blanket worn as a cloak, pinned with a silver fork",
+]
+
+/// The one thing that players remember.
+priv const FEATURES: Vec<str> = [
+    "Ink on every finger",
+    "A burn scar shaped like a leaf",
+    "Two different eyes",
+    "A nose that was broken and set badly",
+    "Smells of oranges",
+    "Wears three rings on one finger",
+    "A missing front tooth and a wide grin",
+    "Leans on a cane that is clearly a sword",
+    "Carries a bird cage with no bird",
+    "A child's ribbon tied at the wrist",
+    "One sleeve that they keep pulling down",
+    "Rope burns on both palms",
+    "A mark on the neck that they say is a birthmark",
+    "Somebody else's name on their bag",
+    "Limps, and not always on the same side",
+    "Chews a twig that they never throw away",
+]
+
+priv const HABITS: Vec<str> = [
+    "Never sits with their back to a door",
+    "Counts the party, and then counts again",
+    "Offers food before a greeting",
+    "Stops talking whenever a bell rings",
+    "Touches wood, iron and then their own forehead",
+    "Keeps looking back down the road",
+    "Stands a little too close",
+    "Folds and unfolds the same bit of paper",
+    "Stares a moment too long, and then smiles",
+    "Shares their fire, and never their name until asked",
+    "Is always packing to leave",
+    "Apologizes to furniture",
+    "Whittles small birds and leaves them behind",
+    "Writes down whatever is said to them",
+    "Haggles over things that are free",
+    "Checks the sky every few minutes",
+]
+
+priv const VIRTUES: Vec<str> = [
+    "Generous with food",
+    "Brave when it counts",
+    "Patient with children and animals",
+    "Loyal to a fault",
+    "Quick to laugh",
+    "A good listener",
+    "Keeps every promise",
+    "Notices everything",
+    "Calm in a crisis",
+    "Stubbornly honest about money",
+    "Kind to anybody worse off",
+    "Clever with their hands",
+    "Hard to insult",
+    "Polite to everyone, even enemies",
+]
+
+priv const FAULTS: Vec<str> = [
+    "stingy with facts",
+    "holds a grudge for years",
+    "can't leave a locked door alone",
+    "drinks when it rains",
+    "lies about small things for no reason",
+    "trusts the wrong people",
+    "can't stand to be helped",
+    "always needs the last word",
+    "gives up just before the end",
+    "thinks everyone is talking about them",
+    "bets on everything",
+    "takes blame that isn't theirs",
+    "spends money the day it arrives",
+    "can't keep a secret that isn't their own",
+]
+
+priv const POCKETS: Vec<str> = [
+    "Seven copper pieces, a fishhook and a key to nothing nearby",
+    "A letter, opened and sealed again many times",
+    "Half a loaf, a good knife and a bad map",
+    "A wedding ring on a string, too small for them",
+    "Three teeth in a matchbox, none of them theirs",
+    "A stub of candle and a list of names, two of them crossed out",
+    "A pressed flower and eleven silver pieces",
+    "Loaded dice, and a holy symbol to go with them",
+    "A tiny painted portrait with the face scratched out",
+    "Dried apple, flint, and a toll receipt from yesterday",
+    "A whistle that makes no sound",
+    "Somebody's spectacles, cracked",
+    "A pawn ticket, a button and four gold pieces sewn into the lining",
+    "A bundle of herbs: two for fever, one that isn't",
+    "A child's drawing of a house",
+    "A seal ring, hidden in a heel of cheese",
+]

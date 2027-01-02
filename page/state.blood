@@ -446,6 +446,10 @@ pub enum Msg {
     Walk(str)
     Sort(str)
     KeepPerson
+    /// Somebody the party just ran into, at once.
+    MeetStranger
+    /// Rolls one line of a person again, and keeps the others.
+    Another(str)
     KeepMade
     MapKind(str)
     MapFor(str)

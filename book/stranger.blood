@@ -1,0 +1,109 @@
+/// The stranger on the road: somebody with a past, a face, a voice and a reason to be here, ready to be played at once.
+namespace book
+
+/// The lines that are one life. They are rolled together, because they are about the same things.
+pub const LIFE: Vec<str> = ["here", "want", "story", "fear", "secret", "pressed"]
+
+/// A number of its own for each line, so that holding one leaves the others as they would be.
+priv fn rng_for(seed: u64, line: u64) -> std.rand.Rng { std.rand.seeded(seed.wrapping_add(line.wrapping_mul(0x9e37_79b9_7f4a_7c15))) }
+
+/// Which life a held line is from, and the seed of the names in it. Its template is "life 12 345".
+priv fn held_life(keep: Vec<Part>) -> Option<(u64, u64)> {
+    for p in keep {
+        if !LIFE.contains(p.slot) { continue }
+        let bits = std.text.split(p.template, " ")
+        if bits.len() != 3 || bits[0] != "life" { continue }
+        return .Some((std.num.parse_u64(bits[1]) ?? 0, std.num.parse_u64(bits[2]) ?? 0))
+    }
+    .None
+}
+
+priv fn line_of(ask: PersonAsk, slot: str, text: str) -> Part {
+    if kept(ask.keep, slot) is .Some(p) { p } else { Part { slot: slot.clone(), text: text.clone() } }
+}
+
+/// Rolls a stranger. The same campaign, ask and seed always give the same one.
+pub fn Campaign.stranger(c: Campaign, ask: PersonAsk) -> Person {
+    // Who they are, where, and what ties them to the campaign is the same as for anybody.
+    let p = c.meet(ask)
+    let name = p.parts[0].clone()
+    let walks = rng_for(ask.seed, 1)
+    let walk = if folk.WALKS.contains(ask.walk) { ask.walk.clone() } else { folk.one_of(mut walks, folk.WALKS) }
+
+    // A held face has an age, and a held life may be too long for a young one.
+    let old = held_life(ask.keep)
+    let age: Option<u64> = .None
+    if kept(ask.keep, "look") is .Some(x) { for k in 0..folk.AGES.len() { if x.template == folk.AGES[k] { age = .Some(k) } } }
+    let grown = if old is .Some(l) { folk.life(l.0).grown } else { false }
+    let roles = rng_for(ask.seed, 2)
+    let role = kept(ask.keep, "role") ?? Part { slot: "role", text: folk.one_of(mut roles, folk.roles(walk)) }
+    for _ in 0..60 {
+        let span = folk.ages_of(role.text)
+        let fits = (!grown || span.1 > 0) && (if age is .Some(a) { a >= span.0 && a <= span.1 } else { true })
+        if fits || kept(ask.keep, "role") is .Some(_) { break }
+        role.text = folk.one_of(mut roles, folk.roles(walk))
+    }
+    let span = folk.ages_of(role.text)
+    let first = if grown && span.1 > 0 { std.num.max(span.0, 1) } else { span.0 }
+    let birthdays = rng_for(ask.seed, 3)
+    let years = age ?? first + birthdays.below(span.1 - first + 1)
+
+    let lives = rng_for(ask.seed, 4)
+    let which = old ?? (0, lives.below(1_000_000_000))
+    if old is .None {
+        // A held role says what kind of life it was, whatever is asked for now.
+        let was = walk.clone()
+        for w in folk.WALKS { if folk.roles(w).contains(role.text) { was = w.clone() } }
+        let pool: Vec<u64> = []
+        for n in 0..folk.LIVES { let l = folk.life(n); if l.suits(was) && (years > 0 || !l.grown) { pool.push(n) } }
+        which.0 = pool[lives.below(pool.len())]
+    }
+    let life = folk.life(which.0)
+    let others = std.rand.seeded(which.1)
+    let circle = folk.circle(mut others, name.text)
+    let from = "life ${which.0} ${which.1}"
+
+    let faces = rng_for(ask.seed, 5)
+    let voices = rng_for(ask.seed, 6)
+    let habits = rng_for(ask.seed, 7)
+    let tempers = rng_for(ask.seed, 8)
+    let bags = rng_for(ask.seed, 9)
+    let look = kept(ask.keep, "look") ?? Part { slot: "look", text: folk.face(mut faces, years), template: folk.AGES[years].clone() }
+    let parts: Vec<Part> = [
+        name.clone(),
+        move role,
+        move look,
+        line_of(ask, "voice", folk.talk(mut voices)),
+        line_of(ask, "manner", folk.habit(mut habits)),
+        Part { slot: "here", text: circle.fill(life.here), template: from.clone() },
+        Part { slot: "want", text: circle.fill(life.want), template: from.clone() },
+        Part { slot: "story", text: circle.fill(life.story), template: from.clone() },
+        line_of(ask, "trait", folk.temper(mut tempers)),
+        Part { slot: "fear", text: circle.fill(life.fear), template: from.clone() },
+        Part { slot: "secret", text: circle.fill(life.secret), template: from.clone() },
+        Part { slot: "pressed", text: circle.fill(life.pressed), template: from.clone() },
+        line_of(ask, "pockets", folk.pockets(mut bags)),
+    ]
+    for x in p.parts {
+        if x.slot == "haunt" { parts.push(x.clone()) }
+        if x.slot == "tie" {
+            // Where they grew up is in their story already.
+            parts.push(Part { text: x.text.replace("Grew up in", "Spent years in").replace(" in The ", " in the ").replace(" from The ", " from the ").replace(" for The ", " for the "), template: x.template.replace("Grew up in", "Spent years in"), ..x.clone() })
+        }
+    }
+    Person { name: name.text.clone(), parts }
+}
+
+/// A stranger as a notebook entry, with what is needed first at the top.
+pub fn Person.page(p: Person) -> Entry {
+    let role = ""
+    let look = ""
+    let body = ""
+    for x in p.parts {
+        if x.slot == "name" { continue }
+        if x.slot == "role" { role = x.text.clone(); continue }
+        if x.slot == "look" { look = std.text.split(x.text, ".")[0].clone() }
+        body.push("${slot_title(x.slot)}: ${x.text}\n\n")
+    }
+    Entry { kind: "npc", name: clip(p.name, 190), summary: "$role. $look.", body: body.trim(), status: "alive" }
+}
