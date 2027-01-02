@@ -60,8 +60,12 @@ priv fn front() -> http.Response needs { std.sys.Fs } {
     let status: u16 = try { let _ = open_book()?; 200 } catch { _ => 500 }
     let head = web.Head {
         title: "Lorebook",
+        icons: web.Icons { png32: "/icons/32.png", apple: "/icons/180.png" },
         styles: ["/fonts/fonts.css", "/style.css"],
-        more: [web.Head.Tag.script(web.runtime.boot_url())],
+        more: [
+            web.Head.Tag { kind: "link", attrs: [("rel", "icon"), ("type", "image/png"), ("sizes", "192x192"), ("href", "/icons/192.png")] },
+            web.Head.Tag.script(web.runtime.boot_url()),
+        ],
     }
     let html = web.page(head) { v => v.mount(page.app(), src: "/page.wasm", class: "mount") }
     http.Response.text(status, html).with_content_type("text/html; charset=utf-8").with_header("Cache-Control", "no-cache")
@@ -95,6 +99,11 @@ priv fn font(req: http.Request) -> http.Response needs { std.sys.Fs } {
     if name == "fonts.css" { return file("fonts/fonts.css", "text/css; charset=utf-8") }
     if !name.ends_with(".woff2") { return http.Response.status(404) }
     file("fonts/$name", "font/woff2")
+}
+
+priv fn icon(name: str) -> http.Response needs { std.sys.Fs } {
+    if name != "32.png" && name != "180.png" && name != "192.png" { return http.Response.status(404) }
+    file("icons/$name", "image/png")
 }
 
 priv fn answer(req: http.Request) -> http.Response
@@ -201,6 +210,7 @@ priv fn answer(req: http.Request) -> http.Response
             http.Response.json(200, added)
         },
         21u32 => http.Response.json(200, rules()).with_header("Cache-Control", "private, max-age=86400"),
+        22u32 => icon(req.param(0) ?? ""),
         _ => http.Response.status(404),
     }
 }
@@ -231,6 +241,7 @@ pub layer Lorebook: http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std
             http.get_route("/api/handout/{id}"),
             http.post_route("/api/bring-in"),
             http.get_route("/rules.json"),
+            http.get_route("/icons/{name}"),
         ]
         for i in 0..all.len() { b.add_endpoint(all[i], i.to_u32())? }
     }

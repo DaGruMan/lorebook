@@ -149,5 +149,10 @@ System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, avail
 SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at
 https://creativecommons.org/licenses/by/4.0/legalcode.
 
-The code is MIT, see `LICENSE`. The creatures and item names in `libs/srd` are not: they stay under CC BY 4.0. The fonts, Spectral and Cormorant Garamond, have their own license in `web/fonts/LICENSE.txt`. Blood and blood-web,
+The code is MIT, see `LICENSE`. The creatures and item names in `libs/srd` are not: they stay under CC BY 4.0. The fonts, Spectral and Cormorant Garamond, have their own license in `web/fonts/LICENSE.txt`.
+
+**The logo is not MIT licensed.** The pen nib with wings, in `web/icons` and `page/logo.blood`, was paid for and belongs to its owner, all rights reserved.
+Use your own in your own version. See `web/icons/LICENSE.txt`.
+
+Blood and blood-web,
 parts of which are in the built program and page, are MIT licensed too. `web/licenses.txt` has all the notices, and goes along with the demo.
