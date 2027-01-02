@@ -1,0 +1,69 @@
+namespace book
+
+fn url(address: str) -> str { let d = Ai { address: address.clone() }.door() catch { Refusal.Invalid(why) => return why, _ => return "?" }; d.url }
+
+fn text_of(p: Person, slot: str) -> str {
+    for x in p.parts { if x.slot == slot { return x.text.clone() } }
+    ""
+}
+
+test "an address can be a site, the start of an API or all of it" {
+    assert url("https://api.openai.com/v1") == "https://api.openai.com/v1/chat/completions"
+    assert url(" https://openrouter.ai/api/v1/ ") == "https://openrouter.ai/api/v1/chat/completions"
+    assert url("https://x.example/v1/chat/completions") == "https://x.example/v1/chat/completions"
+    assert url("api.anthropic.com") == "https://api.anthropic.com/v1/messages"
+    assert url("https://api.anthropic.com/v1/") == "https://api.anthropic.com/v1/messages"
+    assert url("localhost:11434") == "http://localhost:11434/v1/chat/completions"
+    assert url("http://127.0.0.1:1234/v1") == "http://127.0.0.1:1234/v1/chat/completions"
+}
+
+test "a key never goes out unprotected, or to something that isn't an address" {
+    for bad in ["", "http://api.openai.com/v1", "http://192.168.1.5:11434", "http://localhost.evil.example", "http://localhost@evil.example", "https://a b.example", "nonsense", "https://x.example/?q=1", "http://127.0.0.1.evil.example/v1"] {
+        assert !url(bad).starts_with("http")
+    }
+}
+
+test "each kind of AI is asked its own way" {
+    let a = Ai { address: "api.anthropic.com", model: " m ", key: "k" }
+    let d = a.door()?
+    assert d.anthropic && !d.near
+    assert a.body(d, "Hi").contains("\"max_tokens\":16000") && a.body(d, "Hi").contains("\"model\":\"m\"")
+    assert a.headers(d)[0] == ("x-api-key", "k")
+    let b = Ai { address: "localhost:11434", model: "m" }
+    let e = b.door()?
+    assert e.near && b.headers(e).is_empty() && b.body(e, "Hi").contains("\"stream\":false")
+}
+
+test "answers and troubles are read" {
+    let open = Door { url: "", anthropic: false, near: false }
+    let claude = Door { url: "", anthropic: true, near: false }
+    assert read_answer(open, "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\" Yes. \"},\"finish_reason\":\"stop\"}]}")? == "Yes."
+    assert read_answer(open, "{\"choices\":[{\"message\":{\"content\":\"Half\"},\"finish_reason\":\"length\"}]}")?.contains("too long")
+    assert read_answer(claude, "{\"content\":[{\"type\":\"thinking\",\"thinking\":\"\"},{\"type\":\"text\",\"text\":\"A\"},{\"type\":\"text\",\"text\":\"B\"}],\"stop_reason\":\"end_turn\"}")? == "AB"
+    for bad in ["<html>", "{}", "", "{\"choices\":[]}", "{\"choices\":[{\"message\":{\"content\":null}}]}", "{\"choices\":[{\"finish_reason\":\"content_filter\",\"message\":{\"content\":\"x\"}}]}"] {
+        assert !((try read_answer(open, bad)) is .Ok(_))
+    }
+    assert !((try read_answer(claude, "{\"content\":[],\"stop_reason\":\"refusal\"}")) is .Ok(_))
+    assert read_trouble(404, "{\"error\":{\"message\":\"no model x\"}}").contains("no model x")
+    assert read_trouble(400, "{\"error\":\"plain\"}").contains("plain")
+    assert !read_trouble(401, "{\"error\":{\"message\":\"bad key sk-123\"}}").contains("sk-123")
+    assert read_trouble(500, "oops").contains("trouble")
+}
+
+test "what an AI writes takes the place of what was rolled, except what is held" {
+    let c = Campaign { name: "T" }
+    let p = c.stranger(PersonAsk { seed: 7 })
+    let said = "Sure!\n**You notice:** Tall.\nWet boots.\n- How they talk: Slowly. “Well.”\nWhat they’re doing here: Waiting.\nWhat they want: Rest.\n# Their story: Long ago.\nWhat they're afraid of: Dogs.\nTheir secret: None.\nIf the party pushes: Leaves.\n"
+    let .Some(q) = p.written(said, ["want"]) else { assert false; return }
+    assert q.name == p.name && q.parts.len() == p.parts.len()
+    assert text_of(q, "look") == "Tall. Wet boots." && text_of(q, "here") == "Waiting." && text_of(q, "story") == "Long ago."
+    assert text_of(q, "want") != "Rest."
+    assert p.written("I can't help with that.", []) is .None
+    // Rolling one line again leaves the written ones be.
+    let keep: Vec<Part> = []
+    for x in q.parts { if x.slot != "pockets" { keep.push(x.clone()) } }
+    let r = c.stranger(PersonAsk { seed: 8, keep })
+    for i in 0..r.parts.len() { if r.parts[i].slot != "pockets" && r.parts[i].slot != "want" { assert r.parts[i] == q.parts[i] } }
+    let brief = p.brief(["want"])
+    assert brief.contains("Their story: (") && !brief.contains("What they want: (")
+}

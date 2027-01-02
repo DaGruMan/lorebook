@@ -102,7 +102,7 @@ pub fn draw_overview(s: State, mut v: web.View<Msg>) {
         }
         v.div(class: "foot") { v =>
             if !s.is_empty() { v.button("bring-open", "Bring in notes", .AskBring, class: "link") }
-            if !s.demo { v.button("files-open", "Export and backups", .AskFiles, class: "link") }
+            if !s.demo { v.button("files-open", "Export and backups", .AskFiles, class: "link"); v.button("ai-open", if s.has_ai() { "Your AI" } else { "Connect your own AI" }, .AskAi, class: "link") }
         }
     }
 }

@@ -26,7 +26,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
     }
     draw_new(s, mut v)
     draw_about(s, mut v)
-    if !s.demo { draw_files(s, mut v) }
+    if !s.demo { draw_files(s, mut v); draw_ai(s, mut v) }
     draw_dates(s, mut v)
     draw_bring(s, mut v)
     draw_sheet_box(s, mut v)
@@ -108,6 +108,9 @@ priv fn draw_home(s: State, mut v: web.View<Msg>) {
                     }
                 }
             }
+        }
+        if !s.demo {
+            v.div(class: "foot", key: "home-foot") { v => v.button("ai-open", if s.has_ai() { "Your AI" } else { "Connect your own AI" }, .AskAi, class: "link") }
         }
         v.details(key: "credit", class: "credit") { v =>
             v.summary { v => v.text("About the rules in Lorebook") }
@@ -310,7 +313,7 @@ priv fn draw_entry(s: State, e: book.Entry, mut v: web.View<Msg>) {
             v.aria(.Label("Connections"))
             if book.is_somebody(e.kind) { draw_bonds(s, e, mut v) }
             draw_links(s, mut v)
-            if s.claude { draw_check(s, e, mut v) }
+            if s.can_ask() { draw_check(s, e, mut v) }
             v.button("bin", if e.trashed { "Take out of the bin" } else { "Put in the bin" }, .Bin, class: "link")
         }
     }
@@ -553,7 +556,7 @@ priv fn draw_about(s: State, mut v: web.View<Msg>) {
                 v.text("Tone ")
                 v.field("a-tone", "", s.about.tone, autocomplete: "off", placeholder: "Grim but funny") { move t => .About(.Tone, t) }
             }
-            v.p(class: "note") { v => v.text("The party and tone are only used in what you send to Claude.") }
+            v.p(class: "note") { v => v.text("The party and tone are only used in what you send to an AI.") }
             draw_problem(s.about_note, mut v)
             draw_ends(if s.about.id.is_empty() { "Start it" } else { "Save" }, .About, mut v)
             if !s.about.id.is_empty() {
