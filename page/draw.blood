@@ -428,6 +428,7 @@ priv fn draw_editor(s: State, e: book.Entry, mut v: web.View<Msg>) {
         if s.shown is .Some(d) && d.recipe == e.map {
             v.div(key: "map-box", class: "map-box") { v =>
                 draw_map(s, d, mut v)
+                if world.seed_of(d.recipe) is .Some(_) { v.button("closer", "Look closer: towns, people and history", .LookCloser, class: "btn") }
                 v.button("drop-map", "Take the map off this page", .DropMap, class: "link")
             }
         }

@@ -177,6 +177,12 @@ textarea{resize:vertical;line-height:1.6}
 .map svg{display:block;width:100%;height:auto;stroke-linejoin:round;stroke-linecap:round}
 .map text{font-family:var(--display);font-weight:600;text-anchor:middle;fill:#3a2a1a;stroke:#ead9b8;stroke-width:4px;paint-order:stroke}
 .map-box{margin:4px 0 16px}
+.map-box .btn{margin:10px 16px 0 0}
+.land-go form{display:flex;align-items:end;gap:8px;margin:12px 0 20px}
+.land-go label{flex:1;max-width:240px}
+.land-go input{margin-bottom:0}
+#land-top section{margin-top:28px}
+#land-top .wide{margin-top:12px}
 .legend b{color:var(--gilt)}
 .story{min-height:280px}
 .answer{border-top:1px solid var(--line);padding:12px 0}
@@ -228,6 +234,8 @@ dialog::backdrop{background:rgba(8,6,3,.7)}
 .regions button.on{background:var(--ink4);border-color:var(--line2);color:var(--vellum)}
 .ways{margin:-14px 0 28px}
 .choose{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line2)}
+.choose.makings{grid-template-columns:repeat(5,1fr)}
+@media (max-width:699px){.choose.makings{grid-template-columns:repeat(3,1fr)}.choose.makings button:last-child{grid-column:1/-1}}
 .choose.two{grid-template-columns:1fr 1fr;max-width:320px}
 .choose button{background:var(--ink);min-width:0}
 .choose button+button{border-left:0}

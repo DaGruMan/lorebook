@@ -1,0 +1,10 @@
+/// A whole region grown from one number: its land, its towns, a century of history and the people it left behind.
+Package {
+    name: "world"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "folk" }
+        Dep { name: "atlas" }
+    ]
+}

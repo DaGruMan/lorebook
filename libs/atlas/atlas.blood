@@ -47,6 +47,10 @@ pub struct Spot {
     pub note: str = "",
 }
 
+/// What the land is like where a town of a region stands.
+@derive(Copy, Eq)
+pub struct Site { pub x: i64, pub y: i64, pub harbor: bool, pub river: bool, pub hills: bool, pub wood: bool }
+
 @derive(Eq)
 pub struct Map {
     pub kind: str,
@@ -56,6 +60,8 @@ pub struct Map {
     pub shapes: Vec<Shape> = [],
     pub labels: Vec<Label> = [],
     pub spots: Vec<Spot> = [],
+    /// For a region: where its towns are. The first spots are those towns, in the same order.
+    pub sites: Vec<Site> = [],
 }
 
 /// The short text that stands for a map: "town1:42".

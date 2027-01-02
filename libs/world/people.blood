@@ -1,0 +1,248 @@
+/// Who lives there. Nobody is stored. Person 4 of a town is the same whenever somebody looks, and whatever they are to
+/// person 7, person 7 is to them.
+namespace world
+
+/// How many people of a town know each other.
+pub const CIRCLE: u64 = 12
+
+/// What one is to another: one of the ways in which people can be tied, and what there is between them.
+pub struct Bond {
+    /// Which person of the same town it is.
+    pub to: u64,
+    /// "loves", "trusts", "is family of", "serves", "owes", "wants something from", "distrusts", "fears" or "hates".
+    pub how: str,
+    pub line: str,
+}
+
+pub struct Person {
+    pub town: u64,
+    pub n: u64,
+    pub name: str,
+    pub role: str,
+    pub age: i64,
+    pub look: str,
+    pub voice: str,
+    pub manner: str,
+    pub temper: str,
+    pub pockets: str,
+    /// The event their life turned on.
+    pub event: Option<u64>,
+    pub story: str,
+    pub here: str,
+    pub want: str,
+    pub fear: str,
+    pub secret: str,
+    pub pressed: str,
+    pub bonds: Vec<Bond>,
+    /// The power they lead, if they do.
+    pub leads: Option<u64>,
+}
+
+/// What can be known of somebody without knowing anyone else.
+priv struct Basics {
+    name: str,
+    role: str,
+    age: i64,
+    she: bool,
+    /// The house they live in, what sort of family that is, and which of its three they are.
+    home: u64,
+    sort: u64,
+    seat: u64,
+    leads: Option<u64>,
+}
+
+/// The powers whose heads live in `town`. They are its first people.
+priv fn World.heads(w: World, town: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..w.powers.len() { if w.powers[i].seat == town && out.len() < 4 { out.push(i) } }
+    out
+}
+
+priv fn World.basics(w: World, town: u64, n: u64) -> Basics {
+    let rng = rng_of(w.seed, 100 + town, n)
+    let heads = w.heads(town)
+    let she = rng.below(2) == 0
+    if n < heads.len() {
+        let p = w.powers[heads[n]]
+        let role = match p.kind { "house" => "Head of ${p.name}", "guild" => "Master of ${low(p.name)}", "faith" => "Voice of ${low(p.name)}", "band" => "Captain of ${low(p.name)}", _ => "Speaker of ${low(p.name)}" }
+        return Basics { name: p.head.clone(), role, age: 38 + rng.below(35).to_i64(), she, home: 1_000_000 + n, sort: 0, seat: 0, leads: .Some(heads[n]) }
+    }
+    // Three to a house, and one name between them.
+    let home = (n - heads.len()) / 3
+    let hearth = rng_of(w.seed, 100 + town, 5000 + home)
+    let style = folk.one_of(mut hearth, folk.STYLES)
+    let last = folk.surname(mut hearth)
+    // A couple with a child, somebody with two children, or three who grew up together.
+    let sort = hearth.below(3)
+    let seat = (n - heads.len()) % 3
+    let elder = 46 + hearth.below(24)
+    let age = if sort == 2 { elder - 14 + seat * 4 } else if seat == 0 { elder } else if seat == 1 { elder - 24 - hearth.below(4) } else if sort == 0 { elder - 3 } else { elder - 29 }
+    // Most people do what the town does.
+    let role = if rng.below(5) < 3 { folk.one_of(mut rng, w.towns[town].living.jobs) } else { folk.one_of(mut rng, folk.roles(folk.one_of(mut rng, folk.WALKS))) }
+    for _ in 0..30 {
+        let span = folk.ages_of(role)
+        if (span.0 == 0 || age >= 60) && (span.1 > 0 || age < 25) { break }
+        role = folk.one_of(mut rng, folk.roles(folk.one_of(mut rng, folk.WALKS)))
+    }
+    Basics { name: "${folk.first_name(mut rng, style)} $last", role, age: age.to_i64(), she, home, sort, seat, leads: .None }
+}
+
+/// The power that person `n` of a town leads, if they do.
+pub fn World.leads(w: World, town: u64, n: u64) -> Option<u64> {
+    let heads = w.heads(town)
+    if n < heads.len() { .Some(heads[n]) } else { .None }
+}
+
+/// A name as it stands in the middle of a sentence: "the Salt Guild".
+pub fn mid(name: str) -> str { low(name) }
+
+priv fn low(name: str) -> str { if name.starts_with("The ") { "the ${name[4..name.len()]}" } else { name.clone() } }
+
+/// What `b` is to `a`, who lives in the same house.
+priv fn kin_word(a: Basics, b: Basics) -> str {
+    let child = a.sort != 2 && b.seat > 0 && !(a.sort == 0 && b.seat == 2)
+    let parent = a.sort != 2 && a.seat > 0 && !(a.sort == 0 && a.seat == 2)
+    if a.sort == 0 && !child && !parent { return if b.she { "wife" } else { "husband" } }
+    if child && !parent { return if b.she { "daughter" } else { "son" } }
+    if parent && !child { return if b.she { "mother" } else { "father" } }
+    if b.she { "sister" } else { "brother" }
+}
+
+/// What can be between two people who aren't family: how the first feels and why, and then the second. {a} and {b} are
+/// their first names.
+priv fn between() -> Vec<(str, str, str, str)> {
+    [
+        ("owes", "Borrowed money from {b} for a funeral, and has been crossing the street ever since.", "wants something from", "Lent {a} money for a funeral, and has heard that there was no funeral."),
+        ("loves", "Is in love with {b}, and everybody knows apart from {b}.", "trusts", "Thinks of {a} as a good friend, and a bit odd lately."),
+        ("loves", "Meets {b} on Thursdays, at the back of the chapel.", "loves", "Meets {a} on Thursdays, and would like it to be every day."),
+        ("hates", "Hasn't forgiven {b} over a boundary wall. It's a very low wall.", "distrusts", "Moves the boundary wall a little whenever {a} is away."),
+        ("fears", "Was seen by {b}, once, where they shouldn't have been.", "wants something from", "Saw {a} somewhere interesting, and is waiting to find out what that's worth."),
+        ("serves", "Works for {b}, and does most of {b}'s thinking.", "trusts", "Employs {a}, and takes the credit."),
+        ("distrusts", "Is sure that {b} waters the beer, and is gathering proof.", "distrusts", "Has noticed {a} writing things down."),
+        ("trusts", "Would leave a house key with {b}, and has.", "trusts", "Keeps {a}'s spare key, and has copied it, just in case."),
+        ("wants something from", "Wants {b} to sell a field. {b} won't say why not.", "fears", "Can't sell the field to {a}, because of what is buried in it."),
+        ("hates", "Lost a post to {b}, who had better references. The references were {a}'s.", "distrusts", "Got a post with {a}'s references, and hopes that it never comes up."),
+        ("trusts", "Plays cards with {b} every night, for matches. They're up eleven thousand.", "owes", "Owes {a} eleven thousand matches, and is starting to worry that it's serious."),
+        ("owes", "Was pulled out of the water by {b}, and can't find a way to be even.", "distrusts", "Pulled {a} out of the water, and has been followed around with gifts ever since."),
+        ("is family of", "Is raising {b}'s child, and has been asked not to mention it.", "fears", "Left a child with {a}, and watches it through the fence."),
+        ("wants something from", "Is trying to marry a cousin to {b}.", "fears", "Hides when {a} comes up the path with that cousin."),
+        ("distrusts", "Thinks that {b} isn't who they say they are.", "fears", "Has a different name in another town, and {a} is from there."),
+        ("loves", "Was married to {b} for a year, and it was nobody's fault.", "loves", "Was married to {a} for a year, and it was {a}'s fault."),
+        ("serves", "Carries {b}'s letters, and has started to read them.", "trusts", "Sends letters by {a}, and has started to write them with that in mind."),
+        ("hates", "Testified against {b}, and would do it again.", "hates", "Did two years because of {a}. The testimony was true."),
+        ("trusts", "Learned the trade from {b}, and is better at it now.", "distrusts", "Taught {a} everything, apart from one thing."),
+        ("fears", "Dreams about {b}, always the same dream, and it ends badly.", "distrusts", "Wishes {a} would stop staring."),
+    ]
+}
+
+/// Whether two people of a town have something between them, and which of [[between]] it is. Turned around, it reads from
+/// the other side.
+priv fn World.matter(w: World, town: u64, a: u64, b: u64) -> Option<(u64, bool)> {
+    let first = std.num.min(a, b)
+    let second = std.num.max(a, b)
+    let rng = rng_of(w.seed, 200 + town, first * 1000 + second)
+    if rng.below(9) >= 2 { return .None }
+    let which = rng.below(between().len())
+    let turned = rng.below(2) == 0
+    .Some((which, (a == first) != turned))
+}
+
+/// Whoever is the friend in the story of `n`, if their story has one: somebody of about their age.
+priv fn World.friend_of(w: World, town: u64, n: u64) -> Option<u64> {
+    let me = w.basics(town, n)
+    let best: Option<u64> = .None
+    let least: i64 = 1000
+    for k in 0..CIRCLE {
+        if k == n { continue }
+        let b = w.basics(town, k)
+        if b.home == me.home { continue }
+        let gap = if b.age > me.age { b.age - me.age } else { me.age - b.age }
+        if gap < least { least = gap; best = .Some(k) }
+    }
+    best
+}
+
+/// A number for [[folk.woven]] that picks deed `n`.
+priv fn code_for(mut rng: std.rand.Rng, n: u64) -> u64 { rng.below(1_000_000_000_000) * 120 + (n + n / 6) % 6 * 20 }
+
+/// The life of person `n`, which event it turned on, and who else is in it.
+priv fn World.lived(w: World, town: u64, n: u64) -> (folk.Life, Option<u64>, Option<u64>, Option<u64>) {
+    let me = w.basics(town, n)
+    let rng = rng_of(w.seed, 300 + town, n)
+    let pool: Vec<u64> = []
+    // What they were there for, in their own town. Most people stay where they were born.
+    for i in 0..w.events.len() {
+        let e = w.events[i]
+        if e.town == town && e.year >= w.now - me.age + 9 && e.year < w.now { pool.push(i) }
+    }
+    if pool.is_empty() || rng.below(6) == 0 {
+        for i in 0..w.events.len() { let e = w.events[i]; if e.town != town && e.year >= w.now - me.age + 9 && e.year < w.now { pool.push(i) } }
+    }
+    if pool.is_empty() { return (folk.woven(rng.below(1_000_000_000_000_000), ""), .None, .None, .None) }
+    // Everybody in turn, so that no one year has the whole town in it.
+    let turn = rng_of(w.seed, 600, town)
+    let at = pool[(turn.below(1000) + n) % pool.len()]
+    let then = w.events[at].year - (w.now - me.age)
+    let kin: Option<u64> = .None
+    for k in 0..CIRCLE { if k != n && w.basics(town, k).home == me.home { kin = .Some(k); if rng.below(2) == 0 { break } } }
+    let friend = w.friend_of(town, n)
+    // Neighbors were in the same trouble, but not one of them did what the next one did.
+    let life = folk.woven(code_for(mut rng, n), w.events[at].trouble)
+    for x in 0..80 {
+        let alone = (life.with == "k" && kin is .None) || (life.with == "f" && friend is .None)
+        // Somebody else has to have been old enough as well.
+        let small = match life.with {
+            "k" => if kin is .Some(k) { w.basics(town, k).age < me.age - then + 8 } else { true },
+            "f" => if friend is .Some(k) { w.basics(town, k).age < me.age - then + 8 } else { true },
+            _ => false,
+        }
+        if (!life.grown || then >= 16) && (!life.child || then <= 14) && !alone && !small { break }
+        life = folk.woven(code_for(mut rng, n + x + 1), w.events[at].trouble)
+    }
+    let with_friend: Option<u64> = if life.with == "f" { friend } else { .None }
+    let with_kin: Option<u64> = if life.with == "k" { kin } else { .None }
+    (life, .Some(at), with_friend, with_kin)
+}
+
+priv fn first_of(name: str) -> str { std.text.split(name, " ")[0].clone() }
+
+/// Person `n` of a town, from 0. The first [[CIRCLE]] know each other.
+pub fn World.person(w: World, town: u64, n: u64) -> Person {
+    let me = w.basics(town, n)
+    let rng = rng_of(w.seed, 400 + town, n)
+    let (life, event, friend, kin) = w.lived(town, n)
+    let others = folk.circle(mut rng, me.name)
+    let home = if event is .Some(i) { w.towns[w.events[i].town].name.clone() } else { others.home.clone() }
+    let mate = if friend is .Some(k) { first_of(w.basics(town, k).name) } else { others.friend.clone() }
+    let relative = if kin is .Some(k) { kin_word(me, w.basics(town, k)) } else { others.kin.clone() }
+    let c = folk.Circle { first: others.first.clone(), friend: mate, kin: relative, home }
+    let hearth = rng_of(w.seed, 500 + town, me.home)
+    let people = folk.kind_of_folk(mut hearth)
+    let told = c.fill(life.story)
+    let here = c.fill(life.here)
+    let p = Person {
+        town, n, name: me.name.clone(), role: me.role.clone(), age: me.age, leads: me.leads,
+        look: folk.face_of(mut rng, people, "${me.age} years old"), voice: folk.talk(mut rng), manner: folk.habit(mut rng), temper: folk.temper(mut rng), pockets: folk.pockets(mut rng),
+        event, story: told, here, want: c.fill(life.want), fear: c.fill(life.fear), secret: c.fill(life.secret), pressed: c.fill(life.pressed), bonds: [],
+    }
+    if n >= CIRCLE { return p }
+    if friend is .Some(k) { p.bonds.push(Bond { to: k, how: "trusts", line: "${first_of(w.basics(town, k).name)} is the one in their story." }) }
+    for k in 0..CIRCLE {
+        if k == n { continue }
+        let b = w.basics(town, k)
+        if b.home == me.home { p.bonds.push(Bond { to: k, how: "is family of", line: "Their ${kin_word(me, b)}." }); continue }
+        let (_l, _e, theirs, _k) = w.lived(town, k)
+        if theirs is .Some(x) {
+            if x == n && !(friend is .Some(y) && y == k) { p.bonds.push(Bond { to: k, how: "distrusts", line: "${first_of(b.name)} has told a story with them in it. They remember it differently." }); continue }
+        }
+        if friend is .Some(y) { if y == k { continue } }
+        if w.matter(town, n, k) is .Some(m) {
+            let all = between()
+            let row = all[m.0].clone()
+            let mine = if m.1 { (row.0.clone(), row.1.clone()) } else { (row.2.clone(), row.3.clone()) }
+            let (a, z) = if m.1 { (me.name.clone(), b.name.clone()) } else { (b.name.clone(), me.name.clone()) }
+            p.bonds.push(Bond { to: k, how: mine.0, line: mine.1.replace("{a}", first_of(a)).replace("{b}", first_of(z)) })
+        }
+    }
+    p
+}

@@ -190,9 +190,14 @@ pub fn draw_web(s: State, mut v: web.View<Msg>) {
         }
         let pairs: Vec<(u64, u64)> = []
         for x in all { pairs.push((x.from, x.to)) }
-        let at = weave.layout(knots.len(), pairs, WEB_WIDTH, WEB_HEIGHT, 70)
+        // More names need more room.
+        let tall = WEB_HEIGHT + 22 * (std.num.clamp(knots.len(), 14, 60) - 14)
+        let at = weave.layout(knots.len(), pairs, WEB_WIDTH, tall, 70)
+        let half: Vec<i64> = []
+        for k in knots { half.push((std.num.min(k.name.len(), 24) * 8).to_i64()) }
+        weave.settle(mut at, half, 54, tall, 50)
         v.el("svg", class: "web") { v =>
-            v.attr("viewBox", "0 0 $WEB_WIDTH $WEB_HEIGHT")
+            v.attr("viewBox", "0 0 $WEB_WIDTH $tall")
             v.attr("role", "img")
             v.attr("aria-label", "A web of ${knots.len()} names. The list below says the same in words.")
             for x in all {
