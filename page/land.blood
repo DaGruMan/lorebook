@@ -1,0 +1,286 @@
+/// A grown world to look around in: the land, then a town, then somebody who lives there. Nothing of it is in the notes
+/// until it is kept.
+namespace page
+
+pub struct Land {
+    pub w: world.World,
+    pub town: Option<u64> = .None,
+    pub person: Option<u64> = .None,
+    /// Who can be met in the open town.
+    pub circle: Vec<world.Person> = [],
+}
+
+/// What was sent off, for when the new pages have their ids.
+pub struct Landing { pub campaign: str, pub seed: u64, pub now: i64, pub bits: Vec<book.Bit> }
+
+priv const TOP: str = "#land-top"
+
+pub fn State.to_top(s: State, mut c: web.Cmds<Msg>) {
+    c.scroll_into_view(.Select(TOP), web.ScrollIntoViewOptions { block: .Start })
+}
+
+pub fn State.grow_land(mut s: State, seed: u64, year: i64) {
+    s.making = .World
+    s.forge_note = Note {}
+    s.land_number = "$seed"
+    s.land = .Some(Land { w: world.grow(seed, year) })
+}
+
+/// Any other land, or the one whose number was typed.
+pub fn State.another_land(mut s: State, typed: bool) {
+    if typed {
+        let n = std.num.parse_u64(s.land_number.trim()) catch { _ => { s.forge_note = wrong("A land's number has only digits, like 3281."); return } }
+        if n >= 4_294_967_296 { s.forge_note = wrong("That number is too big. They go up to 4294967295."); return }
+        let year = s.shelf.campaign(s.here).year_now()
+        s.grow_land(n, year)
+        return
+    }
+    s.seed = s.seed.wrapping_add(0x9e37_79b9_7f4a_7c15)
+    let year = s.shelf.campaign(s.here).year_now()
+    s.grow_land(s.seed % 4_294_967_296, year)
+}
+
+/// Opens the land, a town in it or one of its people.
+pub fn State.look_at(mut s: State, town: Option<u64>, person: Option<u64>) {
+    let .Some(l) = s.land.take() else { return }
+    let at: Option<u64> = if town is .Some(t) && t < l.w.towns.len() { .Some(t) } else { .None }
+    if l.town != at {
+        l.circle = []
+        if at is .Some(t) { for n in 0..world.CIRCLE { l.circle.push(l.w.person(t, n)) } }
+    }
+    l.town = at
+    l.person = if at is .None { .None } else { person }
+    s.land = .Some(move l)
+}
+
+/// Opens the world that the open place's map belongs to.
+pub fn State.look_closer(mut s: State, mut c: web.Cmds<Msg>) {
+    let .Some(i) = s.open_at() else { return }
+    let .Some(w) = s.shelf.campaign(s.here).land_of(s.shelf.entries[i]) else { return }
+    // A map from before there were worlds has no year yet, and must go on having this one.
+    if s.shelf.entries[i].detail("year").is_empty() {
+        s.shelf.entries[i].set_detail("year", "${w.now}")
+        s.reread()
+        s.saves.touch(s.current.clone())
+        s.keep_copy(mut c)
+    }
+    s.making = .World
+    s.forge_note = Note {}
+    s.land_number = "${w.seed}"
+    s.land = .Some(Land { w })
+    s.show(.Tools(.Forge))
+    s.to_top(mut c)
+}
+
+pub fn State.keep_bits(mut s: State, bits: Vec<book.Bit>, mut c: web.Cmds<Msg>) {
+    if s.landing is .Some(_) { return }
+    let .Some(l) = s.land else { return }
+    let fresh = s.shelf.campaign(s.here).missing(l.w, bits)
+    let all: Vec<book.Entry> = []
+    for b in fresh { all.push(book.Entry { campaign: s.here.clone(), ..book.bit_entry(l.w, b) }) }
+    if all.is_empty() { return }
+    s.landing = .Some(Landing { campaign: s.here.clone(), seed: l.w.seed, now: l.w.now, bits: fresh })
+    s.forge_note = Note {}
+    s.send(.LandIn, web.Request.post_json("/api/bring-in", all), mut c)
+}
+
+/// The pages are there, and now they can point at each other.
+pub fn State.landed(mut s: State, added: Vec<book.Entry>, mut c: web.Cmds<Msg>) {
+    let .Some(job) = s.landing.take() else { return }
+    for e in added { s.shelf.entries.push(e.clone()) }
+    let camp = s.shelf.campaign(job.campaign)
+    for t in camp.ties_for(world.grow(job.seed, job.now), job.bits) {
+        let id = camp.entries[t.0].id.clone()
+        let .Some(i) = s.shelf.index_of(id) else { continue }
+        s.shelf.entries[i].ties.push(t.1.clone())
+        s.saves.touch(id)
+    }
+    s.saves.hurry()
+    s.keep_copy(mut c)
+    s.reread()
+    s.forge_note = said(if added.len() == 1 { "“${added[0].name}” is in your notes now" } else { "${added.len()} pages are in your notes now" })
+}
+
+// ── What it looks like ───────────────────────────────────────────────────────
+
+pub fn draw_world(s: State, mut v: web.View<Msg>) {
+    v.div(key: "world", id: "land-top") { v =>
+        if s.land is .Some(l) {
+            if l.town is .Some(t) {
+                if l.person is .Some(n) { draw_local(s, l, t, n, mut v) } else { draw_town(s, l, t, mut v) }
+                return
+            }
+        }
+        v.p(class: "note") { v => v.text("A whole land from one number: its towns, who runs them, 120 years of history in which one thing leads to another, and the people it left behind. Nothing goes into your notes until you keep it.") }
+        v.button("grow", if s.land is .Some(_) { "Grow another land" } else { "Grow a land" }, .GrowLand, class: "btn gold wide")
+        v.div(class: "land-go") { v => v.form("land-go", "", { move _f => .GoLand }) { v =>
+            v.field("land-number", "Or open land number", s.land_number, inputmode: "numeric", autocomplete: "off", placeholder: "Or type a land's number", attrs: [("maxlength", "10")]) { move t => .LandNumber(t) }
+            v.submit("Open", class: "btn")
+        } }
+        if s.land is .Some(l) { draw_land(s, l, mut v) }
+    }
+}
+
+/// A button for keeping, or a way to the page if it is kept.
+priv fn draw_keep(s: State, w: world.World, b: book.Bit, label: str, mut v: web.View<Msg>) {
+    if s.campaign.holds(w, b) is .Some(i) {
+        v.button("kept", "Open the page in your notes", .Open(s.campaign.entries[i].id.clone()), class: "btn")
+    } else {
+        let busy = s.landing is .Some(_)
+        v.button("keep", if busy { "Saving…" } else { label }, .KeepBit(b), class: "btn gold", disabled: busy)
+    }
+}
+
+priv fn draw_land(s: State, l: Land, mut v: web.View<Msg>) {
+    let w = l.w
+    let left = s.campaign.missing(w, book.whole_land(w)).len()
+    let busy = s.landing is .Some(_)
+    v.h3 { v => v.text("${w.name}, year ${w.now}") }
+    v.p { v => v.text(w.about) }
+    let recipe = world.recipe(w.seed)
+    if atlas.from_recipe(recipe) is .Some(map) { draw_map(s, Drawn { recipe, map: map.clone() }, mut v) }
+    if left > 0 {
+        v.button("keep-land", if busy { "Saving…" } else { "Keep this land (${counted(left, "page", "pages")})" }, .KeepLand, class: "btn gold wide", disabled: busy)
+        v.p(class: "note") { v => v.text("That's the map, the towns, the powers and their leaders, the history and what's coming, tied to each other. Keep other people one at a time, as your party meets them.") }
+    } else {
+        v.p(class: "note") { v => v.text("This land is in your notes. Look around in it whenever you need somebody.") }
+    }
+    v.section(key: "towns") { v =>
+        v.h3 { v => v.text("Towns") }
+        for i in 0..w.towns.len() {
+            v.button_with("t$i", .LookAt(.Some(i), .None), class: "ref") { v =>
+                v.text(w.towns[i].name)
+                v.small { v => v.text("${w.mood(i)} Known for ${w.towns[i].living.goods}.") }
+            }
+        }
+    }
+    v.section(key: "omens") { v =>
+        v.h3 { v => v.text("What's coming") }
+        v.ul(class: "parts") { v =>
+            for i in 0..w.omens.len() {
+                let key = "o$i"
+                v.li(key: key) { v =>
+                    v.p { v => v.text(w.omens[i].text) }
+                    draw_cause(w, w.omens[i].because, mut v)
+                }
+            }
+        }
+    }
+    v.section(key: "powers") { v =>
+        v.h3 { v => v.text("Who wants what") }
+        v.ul(class: "parts") { v =>
+            for i in 0..w.powers.len() {
+                let p = w.powers[i]
+                let key = "p$i"
+                v.li(key: key) { v =>
+                    v.el("b") { v => v.text(p.name) }
+                    v.p { v => v.text(w.aim(i)) }
+                    for x in w.stances(i) { let to = "s${x.to}"; v.p(class: "stance", key: to) { v => v.small { v => v.text("${capital(x.how)} ${world.mid(w.powers[x.to].name)}, since “${w.events[x.event].title}”.") } } }
+                    if book.leader(w, i) is .Some(.Person(t, n)) { v.button("lead", "${p.head} leads it, from ${w.towns[t].name}", .LookAt(.Some(t), .Some(n)), class: "link") }
+                }
+            }
+        }
+    }
+    v.section(key: "past") { v =>
+        v.h3 { v => v.text("How it got like this") }
+        v.ol(class: "parts") { v => for i in 0..w.events.len() { draw_event(w, i, true, mut v) } }
+    }
+}
+
+priv fn capital(t: str) -> str { if t.is_empty() { "" } else { "${std.text.upper(t[0..1])}${t[1..t.len()]}" } }
+
+priv fn draw_cause(w: world.World, because: Option<u64>, mut v: web.View<Msg>) {
+    if because is .Some(i) { v.small { v => v.text("Goes back to “${w.events[i].title}” in ${w.events[i].year}.") } }
+}
+
+priv fn draw_event(w: world.World, i: u64, place: bool, mut v: web.View<Msg>) {
+    let e = w.events[i]
+    let key = "e$i"
+    v.li(key: key) { v =>
+        v.el("b") { v => v.text("${e.year}: ${e.title}") }
+        v.p { v => v.text(e.text) }
+        draw_cause(w, e.because, mut v)
+        if place { v.button("town", w.towns[e.town].name, .LookAt(.Some(e.town), .None), class: "link") }
+    }
+}
+
+priv fn draw_town(s: State, l: Land, t: u64, mut v: web.View<Msg>) {
+    let w = l.w
+    let town = w.towns[t]
+    v.button("to-land", "‹ ${w.name}", .LookAt(.None, .None), class: "link")
+    v.h3 { v => v.text(town.name) }
+    v.p { v => v.text(w.mood(t)) }
+    v.p { v => v.text("Known for ${town.living.goods}. ${town.living.line} Run by ${world.mid(w.powers[town.ruler].name)}.") }
+    v.div(class: "row") { v =>
+        draw_keep(s, w, .Town(t), "Keep ${town.name}", mut v)
+        v.button("local", "Meet somebody here", .MeetLocal(t), class: "btn")
+    }
+    v.section(key: "folk") { v =>
+        v.h3 { v => v.text("People who know each other") }
+        for p in l.circle { draw_who_link(t, p, "${p.role}, ${p.age}", mut v) }
+    }
+    v.section(key: "past") { v =>
+        v.h3 { v => v.text("What happened here") }
+        let past = w.past_of(t)
+        if past.is_empty() { v.p(class: "note") { v => v.text("Nothing that anybody wrote down.") } }
+        v.ol(class: "parts") { v => for i in past { draw_event(w, i, false, mut v) } }
+    }
+}
+
+priv fn draw_who_link(town: u64, p: world.Person, detail: str, mut v: web.View<Msg>) {
+    v.button_with("n${p.n}", .LookAt(.Some(town), .Some(p.n)), class: "ref") { v =>
+        v.text(p.name)
+        v.small { v => v.text(detail) }
+    }
+}
+
+priv fn draw_local(s: State, l: Land, t: u64, n: u64, mut v: web.View<Msg>) {
+    let w = l.w
+    let p = w.person(t, n)
+    v.button("to-town", "‹ ${w.towns[t].name}", .LookAt(.Some(t), .None), class: "link")
+    v.h3 { v => v.text(p.name) }
+    v.p { v => v.text("${p.role} in ${w.towns[t].name}, ${p.age} years old.") }
+    v.div(class: "row") { v =>
+        draw_keep(s, w, .Person(t, n), "Keep ${p.name}", mut v)
+        v.button("local", "Meet somebody else here", .MeetLocal(t), class: "btn")
+    }
+    v.ol(class: "parts") { v =>
+        for x in book.person_lines(w, p) {
+            v.li(key: x.0) { v =>
+                v.el("b") { v => v.text(book.slot_title(x.0)) }
+                v.p { v => v.text(x.1) }
+                if x.0 == "story" { draw_cause(w, p.event, mut v) }
+            }
+        }
+    }
+    if !p.bonds.is_empty() {
+        v.section(key: "bonds") { v =>
+            v.h3 { v => v.text("Who they know") }
+            for b in p.bonds { if b.to < l.circle.len() { draw_who_link(t, l.circle[b.to], if b.how == "is family of" { b.line.clone() } else { "${capital(b.how)}. ${b.line}" }, mut v) } }
+        }
+    }
+}
+
+// ── Its address ──────────────────────────────────────────────────────────────
+
+/// "land-3281-612-1-4": the land's number, its year, a town and somebody there.
+pub fn Land.address(l: Land) -> str {
+    let out = "land-${l.w.seed}-${l.w.now}"
+    if l.town is .Some(t) { out.push("-$t") }
+    if l.person is .Some(n) { out.push("-$n") }
+    out
+}
+
+/// Opens the land at an address, if it is one.
+pub fn State.land_at(mut s: State, at: str) -> bool {
+    let n: Vec<u64> = []
+    for part in std.text.split(at, "-")[1..] { n.push(std.num.parse_u64(part) catch { _ => return false }) }
+    if n.len() < 2 || n.len() > 4 || n[0] >= 4_294_967_296 || n[1] > 1_000_000 { return false }
+    if n.len() == 4 { if n[3] > 10_000_000 { return false } }
+    let same = if s.land is .Some(l) { l.w.seed == n[0] && l.w.now == n[1].to_i64() } else { false }
+    if !same { s.grow_land(n[0], n[1].to_i64()) }
+    s.making = .World
+    s.look_at(if n.len() > 2 { .Some(n[2]) } else { .None }, if n.len() > 3 { .Some(n[3]) } else { .None })
+    s.show(.Tools(.Forge))
+    true
+}

@@ -61,7 +61,7 @@ pub fn draw_links(s: State, mut v: web.View<Msg>) {
 // ── The forge ────────────────────────────────────────────────────────────────
 
 priv const MAKINGS: Vec<(Making, str)> = [
-    (.Fight, "Encounter"), (.Encounter, "Scene"), (.Person, "Person"), (.Map, "Map"), (.Item, "Item"),
+    (.Fight, "Encounter"), (.Encounter, "Scene"), (.Person, "Person"), (.Map, "Map"), (.World, "Land"), (.Item, "Item"),
     (.Treasure, "Treasure"), (.Tavern, "Tavern"), (.Rumor, "Rumor"), (.Plot, "Plot"),
 ]
 
@@ -73,7 +73,7 @@ pub fn make_of(m: Making) -> str {
 pub fn draw_forge(s: State, mut v: web.View<Msg>) {
     v.div(key: "forge", id: "pane-forge", class: "page scroll") { v =>
         v.h2 { v => v.text("Generate") }
-        v.div(class: "choose", role: "group") { v =>
+        v.div(class: "choose makings", role: "group") { v =>
             v.aria(.Label("What to generate"))
             for m in MAKINGS {
                 v.button_with(m.1, .Make(m.0), class: if s.making == m.0 { "on" } else { "" }) { v =>
@@ -87,6 +87,7 @@ pub fn draw_forge(s: State, mut v: web.View<Msg>) {
             .Encounter => draw_encounter(s, mut v),
             .Person => draw_person(s, mut v),
             .Map => draw_map_maker(s, mut v),
+            .World => draw_world(s, mut v),
             .Treasure => { draw_make(s, "treasure", mut v); draw_loot(s, mut v) },
             _ => draw_make(s, make_of(s.making), mut v),
         }

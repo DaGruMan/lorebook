@@ -13,14 +13,18 @@ priv struct Deed {
     with: str,
     /// Nobody very young can have done it.
     grown: bool,
+    /// Only a child can have.
+    child: bool,
     did: str,
     secret: str,
     fear: str,
 }
 
 priv fn deed(with: str, grown: bool, did: str, secret: str, fear: str) -> Deed {
-    Deed { with: with.clone(), grown, did: did.clone(), secret: secret.clone(), fear: fear.clone() }
+    Deed { with: with.clone(), grown, child: false, did: did.clone(), secret: secret.clone(), fear: fear.clone() }
 }
+
+priv fn child(with: str, did: str, secret: str, fear: str) -> Deed { Deed { child: true, ..deed(with, false, did, secret, fear) } }
 
 /// How a trouble came to {home}. Any of them goes with any deed.
 priv fn openings(trouble: str) -> Vec<str> {
@@ -87,7 +91,7 @@ priv fn deeds(trouble: str) -> Vec<Deed> {
             deed("", true, "{first} had gone to sleep with a pipe in the next room, and has never said so.", "They let the candlemaker take the blame.", "The smell of smoke on somebody else's clothes."),
             deed("F", true, "{first} heard {friend} behind the door, and had the key, and the handle was too hot.", "The handle wasn't that hot.", "Keys."),
             deed("", true, "{first} ran back in for the town's records, and came out with only some of them.", "They chose which ones to leave.", "Anyone who wants to check an old deed."),
-            deed("k", false, "{first} and their {kin} set it, as children, for a dare. It was meant to be a haystack.", "Their {kin} has been writing it all down.", "Children with tinder."),
+            child("k", "{first} and their {kin} set it, as children, for a dare. It was meant to be a haystack.", "Their {kin} has been writing it all down.", "Children with tinder."),
             deed("", true, "{first} was paid to burn one house, empty, on a still night. Then the wind got up.", "The house wasn't empty either.", "The person who paid."),
             deed("f", false, "{first} woke the whole street by ringing a bell, and {friend} told everyone how brave it was.", "They rang it an hour late, because they'd been stealing it.", "{friend} finding out what the bell was worth."),
         ],
@@ -95,7 +99,7 @@ priv fn deeds(trouble: str) -> Vec<Deed> {
             deed("F", true, "{first} swapped shifts with {friend} that morning, over nothing, a hangover.", "{friend} had asked twice if they were sure.", "Knocking, from anywhere."),
             deed("", true, "{first} had sold the good timber and propped the east tunnel with pine.", "The foreman has known all along, and sends for money each winter.", "The sound of wood settling."),
             deed("", true, "{first} was the one who told them to stop digging for survivors.", "They still heard knocking when they said it.", "Silence after a question."),
-            deed("K", false, "{first} was small enough to go in through the crack. Their {kin} was on the other side, and the crack was too small for both.", "Their {kin} told them to lie about it, and what to say.", "Tight places, and being told to go first."),
+            child("K", "{first} was small enough to go in through the crack. Their {kin} was on the other side, and the crack was too small for both.", "Their {kin} told them to lie about it, and what to say.", "Tight places, and being told to go first."),
             deed("f", true, "{first} and {friend} came out by another way after nine days, and wouldn't say what they'd followed.", "It had a lamp, and it knew their names.", "Following a light."),
             deed("", false, "{first} found a silver seam the night before, and hoped nobody else would go down.", "They said a prayer that it would close.", "Getting what they pray for."),
         ],
@@ -117,7 +121,7 @@ priv fn deeds(trouble: str) -> Vec<Deed> {
         ],
         "trial" => [
             deed("F", true, "{first} gave evidence. It was true, every word, and it was {friend} who was in the dock.", "They'd been promised that nothing would happen to {friend}.", "Being asked to swear to something."),
-            deed("", false, "{first} was eleven the first time they pointed at somebody, and everyone listened so nicely.", "They did it three more times.", "Children who are good at telling stories."),
+            child("", "{first} was eleven the first time they pointed at somebody, and everyone listened so nicely.", "They did it three more times.", "Children who are good at telling stories."),
             deed("", true, "{first} was on the jury, and had a cold, and wanted to go home.", "The vote was one short until they changed theirs.", "Being the last to speak."),
             deed("k", true, "{first} broke their {kin} out the night before, and left the cell looking as if magic had done it.", "So they hanged two more for it.", "The word \"proof\"."),
             deed("", true, "{first} built the scaffold, and built it well, because it was that or stand on it.", "They left one bolt loose, and nobody noticed in time.", "Being asked what they used to make."),
@@ -127,7 +131,7 @@ priv fn deeds(trouble: str) -> Vec<Deed> {
             deed("K", true, "{first} brought their {kin} along, to cheer them up. Their {kin} went further in than anyone.", "They were given a reward for each person they brought.", "Gentle voices."),
             deed("f", true, "{first} and {friend} got out together, by a window, and agreed never to say what the last step was.", "{first} had already taken it.", "{friend} remembering more than they do."),
             deed("", true, "{first} was the one who called the soldiers, and had asked them to be careful.", "There were children in the cellar, and they'd forgotten to say so.", "Cellar doors."),
-            deed("", false, "{first} was born on the day the preacher had named, and was carried about on a cushion until they were nine.", "Some of it worked.", "Somebody kneeling."),
+            child("", "{first} was born on the day the preacher had named, and was carried about on a cushion until they were nine.", "Some of it worked.", "Somebody kneeling."),
             deed("", true, "{first} kept the accounts, and thought it was a charity, for rather a long time.", "They moved the money before the end, and it's still where they put it.", "Believers who have learned to count."),
             deed("F", true, "{first} only joined to get {friend} out. By the time {friend} wanted to leave, {first} didn't.", "{friend} went back in to fetch them.", "Feeling certain."),
         ],
@@ -160,7 +164,7 @@ priv fn deeds(trouble: str) -> Vec<Deed> {
             deed("k", true, "{first} paid what they owed with seven years of their {kin}'s work.", "It was only supposed to be one, and they've stopped asking.", "Their {kin}, at the end of the seven years."),
             deed("", true, "{first} did the collecting. They were polite, and always took the cooking pot first.", "They own forty cooking pots, and can't give them back.", "An empty hearth."),
             deed("f", true, "{first} and {friend} stole the ledger, and everyone was free, and nobody could prove who owned anything.", "{first} tore out their own page first.", "{friend} noticing the gap."),
-            deed("", false, "{first} was left at the counting house as surety when they were six, and nobody came.", "Somebody did come, and {first} hid.", "Being collected."),
+            child("", "{first} was left at the counting house as surety when they were six, and nobody came.", "Somebody did come, and {first} hid.", "Being collected."),
             deed("F", true, "{friend} went to the lender to beg for more time on {first}'s behalf, and was found in the river.", "{first} had the money by then, and had spent it.", "Being vouched for."),
         ],
         "feud" => [
@@ -183,7 +187,7 @@ priv fn deeds(trouble: str) -> Vec<Deed> {
             deed("f", true, "It was {first}'s own, and {friend} was waiting at the altar, and the kitchen window was open.", "They watched from the hill until everybody had gone home.", "{friend} being understanding about it."),
             deed("", true, "{first} carried the cup to the high table, and was told to smile.", "They didn't ask what was in it until afterward.", "Toasts."),
             deed("k", true, "It was their {kin}'s wedding, and {first} stood up when the priest asked if anybody objected.", "The reason they gave was a lie, and the true one was worse.", "An invitation."),
-            deed("", false, "{first} was the flower child, and is the only one who came out from under the table.", "They saw who barred the door.", "Lilies."),
+            child("", "{first} was the flower child, and is the only one who came out from under the table.", "They saw who barred the door.", "Lilies."),
             deed("F", true, "{first} was meant to be the witness and sent {friend} instead.", "They'd had a warning, and never passed it on.", "A letter with no name on it."),
             deed("", true, "{first} played the fiddle, and was told to keep playing, whatever they heard.", "They kept playing.", "Requests."),
         ],
@@ -208,7 +212,7 @@ priv fn deeds(trouble: str) -> Vec<Deed> {
             deed("", true, "{first} sold the same plot of land to nine people, all of whom built on it.", "It was never theirs in the first place.", "Anybody from that street."),
             deed("K", true, "{first} struck it rich and sent for their {kin}, who was robbed and killed on the road there.", "The letter said how much money to bring.", "Good news."),
             deed("", true, "{first} ran the gambling tent, and the house always won, until it won a boy's life savings.", "They won it with a marked card.", "Young men with nothing left to lose."),
-            deed("", false, "{first} grew up with three nurses and a pony, and was fourteen on the day it all went.", "Some of it is still hidden in the chimney of a house that somebody else lives in.", "Being seen counting coins."),
+            child("", "{first} grew up with three nurses and a pony, and was fourteen on the day it all went.", "Some of it is still hidden in the chimney of a house that somebody else lives in.", "Being seen counting coins."),
             deed("", true, "{first} was the one who knew it was running out, and sold up a week before telling anybody.", "They told one person, who sold up too, and who still writes.", "A former neighbor in rags."),
         ],
     }

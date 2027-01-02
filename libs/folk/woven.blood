@@ -213,5 +213,7 @@ pub fn woven(move code: u64, trouble: str) -> Life {
         fear: d.fear.clone(),
         secret: d.secret.clone(),
         pressed: PRESSED[digit(mut code, PRESSED.len())].clone(),
+        with: d.with.clone(),
+        child: d.child,
     }
 }

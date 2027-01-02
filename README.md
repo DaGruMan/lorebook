@@ -37,6 +37,9 @@ by reading the text, and rolls encounters, items and plots out of them. Initiati
 - **Generate** rolls scenes, people, maps, items, treasure, loot by the rules, taverns, rumors and villain plots. A person comes with a face, a
   voice and something to say, a past, what they want, fear and hide, and a tie to something already in your notes. **Who did
   they just meet?** on the Overview rolls one at once. Any line can be rolled again by itself. Maps are of a dungeon, a town or a region, and come with what is in each room or town. Keep what you like.
+- **Land**, under Generate, grows a whole region from one number: towns that live on what the land gives, 120 years in which one thing
+  leads to another, the powers that came out of it, and people whose lives turned on those events. Open a town, then somebody in it. Keep
+  one person or the whole land, and go back in from the region's page with **Look closer**.
 - **Random tables** of your own roll from the same page. Number the lines to make some likelier, and put the name of
   another table in {braces} to roll on that one too.
 - **Bring in notes** reads text or Markdown you already have and suggests what each part is. You check it before it's added.
@@ -99,6 +102,7 @@ Everything is Blood, including the page, which runs in the browser as WebAssembl
 | `libs/mentions` | Library: finds known names in a text, and names nobody has recorded yet |
 | `libs/recall` | Library: answers a question with the passages that best fit it, allowing for other words, typos and time |
 | `libs/folk` | Library: names for people, towns and inns, and quick characters, from a seed |
+| `libs/world` | Library: a region's history, powers, towns and people, grown from a seed on an `atlas` map |
 | `libs/atlas` | Library: maps of dungeons, towns and regions as SVG, from a seed |
 | `libs/trove` | Library: items, treasure, tavern and villain details, from a seed |
 | `libs/rolls` | Library: random tables written as plain lines, with ranges and tables inside tables |
