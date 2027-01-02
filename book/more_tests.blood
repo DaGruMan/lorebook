@@ -183,3 +183,18 @@ test "what is held stays when the rest is rolled again" {
         }
     }
 }
+
+test "holding where a rolled thing is keeps the place, for a tavern too" {
+    let c = Campaign { entries: [
+        Entry { id: "e1", kind: "place", name: "Cray Harbor" }, Entry { id: "e2", kind: "place", name: "The Mill" },
+        Entry { id: "e3", kind: "place", name: "The Quay" }, Entry { id: "e4", kind: "place", name: "The Chapel" },
+    ] }
+    for what in [("tavern", "near"), ("item", "spot")] {
+        let first = c.make(MakeAsk { what: what.0.clone(), place: "", sort: "any", keep: [], seed: 7 })
+        let .Some(held) = first.parts.find({ p => p.slot == what.1 }) else { assert false; return }
+        for seed in 20..40u64 {
+            let next = c.make(MakeAsk { what: what.0.clone(), place: "", sort: "any", keep: [held.clone()], seed })
+            assert next.parts.any({ p => p.slot == what.1 && p.text == held.text })
+        }
+    }
+}

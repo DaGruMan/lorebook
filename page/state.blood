@@ -75,6 +75,8 @@ pub struct State {
     pub home: bool
     /// The address the browser shows, or "" before there is one.
     pub address: str
+    /// The title the browser shows.
+    pub titled: str
     /// The address the page was opened at.
     pub arrived: str
     /// The campaign that was open last time.
@@ -196,7 +198,7 @@ pub struct State {
 
 pub fn blank(move _p: ()) -> State {
     State {
-        demo: false, stand_in: book.Shelf {}, phase: .Loading, trouble: "", shelf: book.Shelf {}, here: "", home: true, address: "", arrived: "", before: "", campaign: book.Campaign {}, links: [], strangers: [], claude: false,
+        demo: false, stand_in: book.Shelf {}, phase: .Loading, trouble: "", shelf: book.Shelf {}, here: "", home: true, address: "", titled: "", arrived: "", before: "", campaign: book.Campaign {}, links: [], strangers: [], claude: false,
         current: "", panel: .Overview, side: .Ask, search: "", folded: [], timeline: false, calendar: false, day: almanac.Day {}, portion: "",
         saves: drafts.Queue.new(), saved: Note {}, rescued: [], waiting: [],
         new_kind: "npc", new_name: "", new_owner: "", new_place: "", new_session: 0, new_date: "", new_note: "", about: book.Title {}, about_note: "", files_note: "", dates: CalendarText {}, dates_note: "", tie: NewTie {}, prep_note: Note {},

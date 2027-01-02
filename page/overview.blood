@@ -74,6 +74,7 @@ pub fn draw_menu(s: State, phone: bool, mut v: web.View<Msg>) {
 pub fn draw_overview(s: State, mut v: web.View<Msg>) {
     let c = s.campaign
     v.div(key: "overview", id: "overview", class: "page scroll") { v =>
+        v.attr("tabindex", "-1")
         v.div(class: "home-head") { v =>
             v.h2 { v => v.text("Overview") }
             v.button("about-open", "Campaign details", .AskTitle(s.here.clone()), class: "link")

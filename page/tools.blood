@@ -266,7 +266,7 @@ priv fn draw_encounter(s: State, mut v: web.View<Msg>) {
                 }
             }
         }
-        v.button("roll", if s.encounter is .Some(_) { "Roll again" } else { "Roll an encounter" }, .Roll, class: "btn gold wide")
+        v.button("roll", if s.encounter is .Some(_) { "Roll again" } else { "Roll a scene" }, .Roll, class: "btn gold wide")
         if s.encounter is .Some(enc) {
             v.ol(class: "parts") { v =>
                 for p in enc.parts { draw_part(s, p, mut v) }
