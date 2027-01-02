@@ -34,8 +34,9 @@ by reading the text, and rolls encounters, items and plots out of them. Initiati
   timeline.
 - **Handouts** are letters and pictures for the players. Show one on the screen with nothing else around it, or save it as a
   file to send. Players have no login of their own.
-- **Generate** rolls scenes, people, maps, items, treasure, loot by the rules, taverns, rumors and villain plots. People come with a look, a wish, a secret and a tie to something already in
-  your notes. Maps are of a dungeon, a town or a region, and come with what is in each room or town. Keep what you like.
+- **Generate** rolls scenes, people, maps, items, treasure, loot by the rules, taverns, rumors and villain plots. A person comes with a face, a
+  voice and something to say, a past, what they want, fear and hide, and a tie to something already in your notes. **Who did
+  they just meet?** on the Overview rolls one at once. Any line can be rolled again by itself. Maps are of a dungeon, a town or a region, and come with what is in each room or town. Keep what you like.
 - **Random tables** of your own roll from the same page. Number the lines to make some likelier, and put the name of
   another table in {braces} to roll on that one too.
 - **Bring in notes** reads text or Markdown you already have and suggests what each part is. You check it before it's added.

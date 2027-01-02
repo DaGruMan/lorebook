@@ -888,7 +888,7 @@ priv fn State.roll(mut s: State) {
         .Person => {
             let keep = if s.person is .Some(p) { held_of(p.parts, s.held) } else { [] }
             let ask = book.PersonAsk { place: s.place.clone(), walk: s.walk.clone(), keep, seed: s.seed }
-            s.person = .Some(s.shelf.campaign(s.here).meet(ask))
+            s.person = .Some(s.shelf.campaign(s.here).stranger(ask))
             return
         },
         .Map => {
@@ -1448,6 +1448,24 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             let e = m.to_entry()
             e.campaign = s.here.clone()
             s.send(.KeepMade, web.Request.post_json("/api/entries", e), mut c)
+        },
+        .MeetStranger => {
+            s.making = .Person
+            s.place = ""
+            s.walk = "any"
+            s.held = []
+            s.show(.Tools(.Forge))
+            s.roll()
+            // On a phone the choices above would hide them.
+            c.scroll_into_view(.Select("#pane-forge .parts"), web.ScrollIntoViewOptions { block: .Start })
+        },
+        .Another(slot) => {
+            let .Some(p) = s.person.clone() else { return }
+            s.seed = s.seed.wrapping_add(0x9e37_79b9_7f4a_7c15)
+            let keep: Vec<book.Part> = []
+            for x in p.parts { if x.slot != slot && !(slot == "story" && book.LIFE.contains(x.slot)) { keep.push(x.clone()) } }
+            let ask = book.PersonAsk { place: s.place.clone(), walk: s.walk.clone(), keep, seed: s.seed }
+            s.person = .Some(s.shelf.campaign(s.here).stranger(ask))
         },
         .KeepPerson => {
             let .Some(p) = s.person.clone() else { return }

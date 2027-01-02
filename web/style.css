@@ -161,7 +161,8 @@ textarea{resize:vertical;line-height:1.6}
 .parts{list-style:none;margin:16px 0;padding:0}
 .parts li{padding:10px 0;border-top:1px solid var(--line)}
 .parts li.held{background:linear-gradient(90deg,rgba(198,166,82,.12),transparent)}
-.part-top{display:flex;justify-content:space-between;align-items:center}
+.part-top{display:flex;align-items:center;gap:8px}
+.part-top b{margin-right:auto}
 .part-top b{font:600 19px/1.2 var(--display);color:var(--gilt)}
 .hold{background:none;border:1px solid var(--line2);border-radius:22px;padding:3px 15px;min-height:44px;font-size:14px;color:var(--parch)}
 .hold[aria-pressed=true]{background:var(--gilt);border-color:var(--gilt);color:#1a140a}

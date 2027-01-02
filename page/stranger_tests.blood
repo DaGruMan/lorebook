@@ -1,0 +1,15 @@
+namespace page
+
+test "a stranger is there at once, and one line can be rolled again" {
+    let t = moving_page()?
+    t.send(.MeetStranger)
+    let .Some(p) = t.state().person.clone() else { assert false; return }
+    assert t.render_html().contains("How they talk")
+    t.send(.Another("voice"))
+    t.send(.Another("pockets"))
+    let .Some(q) = t.state().person.clone() else { assert false; return }
+    for i in 0..p.parts.len() { if p.parts[i].slot != "voice" && p.parts[i].slot != "pockets" { assert q.parts[i] == p.parts[i] } }
+    t.send(.Another("story"))
+    let .Some(r) = t.state().person.clone() else { assert false; return }
+    assert r.name == p.name && r != q
+}

@@ -1,0 +1,29 @@
+namespace folk
+
+test "every life is whole, and every walk has some for the young and the old" {
+    for n in 0..LIVES {
+        let l = life(n)
+        let rng = std.rand.seeded(n)
+        let c = circle(mut rng, "Mara Vell")
+        assert c.first == "Mara" && c.friend != "Mara"
+        for line in [l.story.clone(), l.here.clone(), l.want.clone(), l.fear.clone(), l.secret.clone(), l.pressed.clone()] {
+            let t = c.fill(line)
+            assert t.len() > 5 && !t.contains("{") && !t.contains("}") && t.ends_with(".")
+        }
+        assert l.story.contains("{first}")
+    }
+    for w in WALKS {
+        let young: u64 = 0
+        let all: u64 = 0
+        for n in 0..LIVES { let l = life(n); if l.suits(w) { all += 1; if !l.grown { young += 1 } } }
+        assert all >= 8 && young >= 1
+    }
+}
+
+test "faces and voices are never half written" {
+    let rng = std.rand.seeded(3)
+    for i in 0..400 {
+        for t in [face(mut rng, i % 6), talk(mut rng), temper(mut rng), habit(mut rng), pockets(mut rng)] { assert t.len() > 8 && !t.contains("..  ") && !t.contains("{") }
+    }
+    assert ages_of("Orphan who runs errands") == (0, 0) && ages_of("Retired sailor") == (3, 4) && ages_of("Judge") == (0, 4)
+}
