@@ -1,0 +1,228 @@
+/// What factions and villains did while the party was busy. A clock takes its next step, and whoever has a grudge, a fear
+/// or a hand in what just happened does something about it. All of it is a suggestion, rolled from the notes.
+namespace book
+
+/// Something somebody did between two sessions.
+@derive(Eq, Show)
+pub struct Move {
+    /// Who did it: an entry's id.
+    pub who: str,
+    pub name: str,
+    pub text: str,
+    /// What the party could notice of it. "" for a clock's step.
+    pub sign: str = "",
+    /// Why it was suggested.
+    pub why: str = "",
+    /// The clock this is the next step of, or "".
+    pub clock: str = "",
+    pub want: bool = true,
+}
+
+priv const MOST_MOVES: u64 = 5
+
+priv const REACT: Vec<str> = [
+    "{who} worked out who was behind “{event}”, and sent somebody to ask questions.",
+    "{who} told everybody their own version of “{event}”.",
+    "{who} offered a reward to anyone who saw “{event}”.",
+    "{who} made {other} pay for “{event}”.",
+    "{who} used “{event}” to win {other} over.",
+    "{who} went back to where “{event}” happened, and took something away.",
+]
+priv const AGAINST: Vec<str> = [
+    "{who} had {target} followed for three days.",
+    "{who} found out something {target} would rather keep quiet.",
+    "{who} turned {other} against {target}.",
+    "{who} cost {target} money, and made it look like bad luck.",
+    "{who} sent {target} a warning that nobody signed.",
+]
+priv const AFRAID: Vec<str> = [
+    "{who} left {target} a gift, and hoped it was enough.",
+    "{who} stopped sleeping at home, because of {target}.",
+    "{who} told {target} more than was wise.",
+    "{who} asked {other} for protection from {target}.",
+]
+priv const WANTING: Vec<str> = [
+    "{who} made {target} an offer, with a day to answer by.",
+    "{who} went through {target}'s things, and put them back almost right.",
+    "{who} asked {other} what {target} would sell for.",
+]
+priv const OWING: Vec<str> = [
+    "{who} paid {target} back in part, with something that wasn't theirs.",
+    "{who} did a job for {target}, and won't talk about it.",
+    "{who} asked {target} for more time, and was given very little.",
+]
+priv const FONDLY: Vec<str> = [
+    "{who} did {target} a favor that will be hard to hide.",
+    "{who} lied to {other} to keep {target} out of trouble.",
+    "{who} took on a debt that was {target}'s.",
+]
+priv const HOSTILE: Vec<str> = [
+    "{who} paid somebody at {place} to report on the party.",
+    "{who} spread a story about the party, and half of it is true.",
+    "{who} got to somebody the party trusts.",
+    "{who} closed a door the party was counting on.",
+]
+priv const KINDLY: Vec<str> = [
+    "{who} put in a good word for the party at {place}.",
+    "{who} did the party a favor, and expects one back.",
+    "{who} learned something the party should hear, and is looking for them.",
+]
+priv const ANYBODY: Vec<str> = [
+    "{who} met somebody at {place} after dark, and paid in advance.",
+    "{who} bought something at {place}, and nobody knows what for.",
+    "{who} lost somebody they relied on, and is looking for a replacement.",
+    "{who} struck a bargain with {other}.",
+    "{who} started asking about “{thread}”.",
+    "{who} moved something valuable out of {place} by night.",
+]
+priv const SIGNS: Vec<str> = [
+    "Somebody at {place} stops talking when they come in.",
+    "{other} brings it up, as if everybody knew.",
+    "A notice has been nailed up at {place}, and half torn down.",
+    "{other} won't say what they saw, but saw something.",
+    "There is a new lock on a door at {place}.",
+    "Strangers at {place} are spending money.",
+    "Two people tell it, and their stories don't match.",
+    "Somebody has left town in a hurry.",
+]
+
+/// A phrase that would suit, who it is done to, and why.
+priv struct Chance { template: str, target: str = "", event: str = "", why: str }
+
+priv fn up(all: Vec<str>, target: str, event: str, why: str, times: u64, mut out: Vec<Chance>) {
+    for t in all { for _ in 0..times { out.push(Chance { template: t.clone(), target: target.clone(), event: event.clone(), why: why.clone() }) } }
+}
+
+/// What entry `i` has reasons to do. What happened in the last session counts for most.
+priv fn chances(c: Campaign, links: Vec<Link>, i: u64) -> Vec<Chance> {
+    let e = c.entries[i]
+    let out: Vec<Chance> = []
+    let latest = c.latest_session()
+    for l in links {
+        if l.to != e.id { continue }
+        let .Some(k) = c.index_of(l.source) else { continue }
+        let x = c.entries[k]
+        // What was made up here last time isn't news to them.
+        if x.kind != "event" || x.session != latest || latest == 0 || x.body.starts_with(BETWEEN) { continue }
+        up(REACT, "", x.name, "“${clip(x.name, 120)}” happened in session $latest.", 4, mut out)
+    }
+    for t in e.ties {
+        let target = c.called(t.to)
+        let gone = if c.index_of(t.to) is .Some(k) { c.entries[k].trashed || c.entries[k].status == "dead" } else { true }
+        if target.is_empty() || gone { continue }
+        let rows = match t.how {
+            "hates" | "distrusts" => AGAINST,
+            "fears" => AFRAID,
+            "wants something from" => WANTING,
+            "owes" | "serves" => OWING,
+            _ => FONDLY,
+        }
+        up(rows, target, "", "${e.name} ${t.how} ${in_the_middle(target)}.", 3, mut out)
+    }
+    if e.kind == "faction" {
+        if e.status == "hostile" || e.status == "wary" { up(HOSTILE, "", "", "How they feel about the party: ${e.status}.", 3, mut out) }
+        if e.status == "friendly" || e.status == "allied" { up(KINDLY, "", "", "How they feel about the party: ${e.status}.", 3, mut out) }
+    }
+    up(ANYBODY, "", "", "A plain roll. Nothing in your notes pointed anywhere else.", 1, mut out)
+    out
+}
+
+/// What the event of a move starts with, by which the next round knows it.
+priv const BETWEEN: str = "Between sessions: "
+
+/// Somebody alive to be talked about, other than `skip`.
+priv fn bystander(c: Campaign, mut rng: std.rand.Rng, r: Relevance, skip: Vec<str>) -> str {
+    let pool: Vec<u64> = []
+    for k in pool_of(c, ["npc"], []) { if c.entries[k].status != "missing" && !skip.contains(c.entries[k].name) { pool.push(k) } }
+    match pick_weighted(mut rng, pool, r.score) { .Some(k) => c.entries[k].name.clone(), .None => "" }
+}
+
+priv fn fill_in(template: str, pairs: Vec<(str, str)>) -> Option<str> {
+    let out = template.clone()
+    for p in pairs {
+        if !template.contains(p.0) { continue }
+        if p.1.is_empty() { return .None }
+        out = out.replace(p.0, if p.0 == "{event}" || p.0 == "{thread}" { p.1.clone() } else { in_the_middle(p.1) })
+    }
+    .Some(upper_first(out))
+}
+
+/// Something for entry `i` to do that isn't in `taken`. The same seed gives the same.
+priv fn roll_move(c: Campaign, links: Vec<Link>, i: u64, seed: u64, taken: Vec<str>) -> Move {
+    let rng = std.rand.seeded(seed)
+    let e = c.entries[i]
+    let near = relevance(c, links, .Some(i))
+    let all = chances(c, links, i)
+    let place = match pick_weighted(mut rng, pool_of(c, ["place"], []), near.score) { .Some(k) => c.entries[k].name.clone(), .None => "" }
+    let thread = match pick_weighted(mut rng, pool_of(c, ["thread"], []), near.score) { .Some(k) => c.entries[k].name.clone(), .None => "" }
+    let out = Move { who: e.id.clone(), name: e.name.clone(), text: "${upper_first(e.name)} kept quiet, and that isn't like them.", why: "Everything else has been said already." }
+    for _ in 0..40 {
+        let x = all[rng.below(all.len())]
+        let other = bystander(c, mut rng, near, [e.name.clone(), x.target.clone()])
+        let text = fill_in(x.template, [("{who}", e.name.clone()), ("{target}", x.target.clone()), ("{event}", x.event.clone()), ("{other}", other), ("{place}", place.clone()), ("{thread}", thread.clone())])
+        let .Some(t) = text else { continue }
+        if t.len() > 200 || taken.contains(t) { continue }
+        out.text = t
+        out.why = x.why.clone()
+        break
+    }
+    let other = bystander(c, mut rng, near, [e.name.clone()])
+    for _ in 0..20 {
+        let .Some(t) = fill_in(SIGNS[rng.below(SIGNS.len())], [("{place}", place.clone()), ("{other}", other.clone())]) else { continue }
+        out.sign = t
+        break
+    }
+    out
+}
+
+/// Everything that has been written as having happened, and what is suggested in `now`.
+priv fn said_before(c: Campaign, now: Vec<Move>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in c.entries { if e.kind == "event" && !e.trashed { out.push(e.name.clone()) } }
+    for m in now { out.push(m.text.clone()) }
+    out
+}
+
+/// What happened while the party was busy. Running clocks come first, each with its next step.
+pub fn Campaign.moves(c: Campaign, seed: u64) -> Vec<Move> {
+    let out: Vec<Move> = []
+    let busy: Vec<str> = []
+    for e in c.entries {
+        if e.trashed || e.kind != "clock" || !(e.status == "running" || e.status.is_empty()) || e.next_step().is_empty() { continue }
+        if out.len() == MOST_MOVES { break }
+        let who = c.called(e.who)
+        out.push(Move { who: e.who.clone(), name: if who.is_empty() { e.name.clone() } else { who }, text: e.next_step(), why: "The next step of “${e.name}”.", clock: e.id.clone() })
+        busy.push(e.who.clone())
+    }
+    let links = c.links()
+    let r = relevance(c, links, .None)
+    let pool: Vec<u64> = []
+    for i in pool_of(c, ["faction", "npc", "god", "monster"], []) {
+        let e = c.entries[i]
+        let grudge = false
+        for t in e.ties { if among(" hates distrusts fears owes ", t.how) || t.how == "wants something from" { grudge = true } }
+        if (e.kind == "faction" || grudge) && !busy.contains(e.id) { pool.push(i) }
+    }
+    pool.sort_by { (a: u64, b: u64) -> Ordering => (r.score[b] + if c.entries[b].kind == "faction" { 4 } else { 0 }).cmp(r.score[a] + if c.entries[a].kind == "faction" { 4 } else { 0 }) }
+    for i in pool {
+        if out.len() >= MOST_MOVES { break }
+        out.push(roll_move(c, links, i, seed.wrapping_add(out.len()), said_before(c, out)))
+    }
+    out
+}
+
+/// Something else for the same one to do. A clock's step becomes something its villain does instead.
+pub fn Campaign.another_move(c: Campaign, now: Vec<Move>, at: u64, seed: u64) -> Option<Move> {
+    if at >= now.len() { return .None }
+    let .Some(i) = c.index_of(now[at].who) else { return .None }
+    .Some(roll_move(c, c.links(), i, seed, said_before(c, now)))
+}
+
+/// A move as an event of the session it came after. A clock keeps its own steps.
+pub fn Move.to_entry(m: Move, here: str, session: u64) -> Entry {
+    Entry {
+        kind: "event", name: clip(m.text.trim(), 190), session, campaign: here.clone(),
+        summary: if m.sign.trim().is_empty() { "" } else { "The party may notice: ${m.sign.trim()}" },
+        body: "$BETWEEN${if session > 0 { "after session $session" } else { "before the first session" }}, while the party was busy.",
+    }
+}

@@ -1,0 +1,70 @@
+namespace book
+
+fn busy_world() -> Campaign {
+    Campaign { entries: [
+        Entry { id: "e1", kind: "faction", name: "The Lamplighters", status: "hostile" },
+        Entry { id: "e2", kind: "npc", name: "Mara Vell", status: "alive", ties: [Tie { to: "e1", how: "hates" }] },
+        Entry { id: "e3", kind: "npc", name: "Brother Osk", status: "alive" },
+        Entry { id: "e4", kind: "npc", name: "Old Tam", status: "dead", ties: [Tie { to: "e1", how: "hates" }] },
+        Entry { id: "e5", kind: "clock", name: "The fog", status: "running", details: [Detail { key: "steps", text: "It comes in\nIt stays" }], ticks: [1] },
+        Entry { id: "e6", kind: "event", name: "The ledger burned", session: 2, body: "It was the Lamplighters' ledger." },
+        Entry { id: "e7", kind: "place", name: "The Salt Crown" },
+    ] }
+}
+
+test "clocks step on, and those with a reason do something" {
+    let all = busy_world().moves(7)
+    assert all.len() == 3
+    assert all[0].clock == "e5" && all[0].text == "It stays" && all[0].name == "The fog"
+    assert all[1].who == "e1" && all[2].who == "e2"
+    for m in all { assert !m.text.contains("{") && !m.sign.contains("{") && !m.why.is_empty() }
+    assert busy_world().moves(7) == all
+    assert Campaign {}.moves(1).is_empty()
+}
+
+test "moves come from the notes" {
+    let why: Set<str> = Set.new<str>()
+    let c = busy_world()
+    for seed in 0..60 {
+        for m in c.moves(seed) {
+            let _ = why.insert(m.why.clone())
+            assert !m.text.contains("Old Tam") && !m.sign.contains("Old Tam")
+        }
+    }
+    assert why.contains("“The ledger burned” happened in session 2.")
+    assert why.contains("Mara Vell hates the Lamplighters.")
+    assert why.contains("How they feel about the party: hostile.")
+}
+
+test "a clock with somebody behind it speaks for them, and can be swapped for something else" {
+    let c = busy_world()
+    c.entries[4].who = "e1"
+    let all = c.moves(3)
+    assert all.len() == 2 && all[0].name == "The Lamplighters" && all[0].clock == "e5"
+    let .Some(m) = c.another_move(all, 0, 9) else { assert false; return }
+    assert m.who == "e1" && m.clock.is_empty() && m.text != "It stays"
+    // Nobody is behind this one.
+    assert busy_world().another_move(busy_world().moves(3), 0, 9) is .None
+    assert c.another_move(all, 9, 9) is .None
+}
+
+test "nothing is said twice, and a move isn't a reason for the next" {
+    let c = busy_world()
+    for round in 0..12 {
+        for m in c.moves(round) {
+            if !m.clock.is_empty() { continue }
+            for e in c.entries { assert e.name != m.text || m.text.contains("kept quiet") }
+            let e = m.to_entry("", 2)
+            e.id = "m${c.entries.len()}"
+            c.entries.push(e)
+        }
+    }
+    for m in c.moves(99) { assert !m.why.contains("happened in session") || m.why.contains("The ledger burned") }
+}
+
+test "a kept move is an event after the last session" {
+    let m = Move { who: "e1", name: "The Lamplighters", text: " They left. ", sign: "An empty house" }
+    let e = m.to_entry("c1", 2)
+    assert e.name == "They left." && e.kind == "event" && e.session == 2 && e.campaign == "c1"
+    assert e.summary == "The party may notice: An empty house"
+}
