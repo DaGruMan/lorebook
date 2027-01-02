@@ -1,0 +1,282 @@
+/// Wrapping up a session: rough notes go in, and what they seem to change comes out to be checked. New entries are
+/// sent first. Once they have their ids, the changes to what is there already go the way of anything that is typed.
+namespace page
+
+priv fn State.wrap_at(s: State) -> Option<u64> {
+    for i in 0..s.wraps.len() { if s.wraps[i].campaign == s.here { return .Some(i) } }
+    .None
+}
+
+/// The notes for this campaign. They go with its latest session until somebody says otherwise.
+pub fn State.wrap_now(s: State) -> WrapText {
+    let new = WrapText { campaign: s.here.clone(), session: if s.latest_entry() is .Some(i) { s.shelf.entries[i].id.clone() } else { "" } }
+    let .Some(k) = s.wrap_at() else { return new }
+    let w = s.wraps[k].clone()
+    // The session may have been thrown away since.
+    if !w.session.is_empty() {
+        let there = if s.shelf.index_of(w.session) is .Some(i) { !s.shelf.entries[i].trashed } else { false }
+        if !there { w.session = new.session }
+    }
+    w
+}
+
+pub fn State.start_wrap(mut s: State) {
+    s.wrap_note = Note {}
+    s.show(.Wrap)
+}
+
+pub fn State.wrap(mut s: State, mut c: web.Cmds<Msg>, f: (mut WrapText) -> ()) {
+    let w = s.wrap_now()
+    f(mut w)
+    s.wrap_read = false
+    s.wrap_note = Note {}
+    if s.wrap_at() is .Some(k) { s.wraps[k] = move w } else { s.wraps.push(move w) }
+    s.keep_wraps(mut c)
+}
+
+/// Long notes shouldn't be lost to a reload.
+priv fn State.keep_wraps(s: State, mut c: web.Cmds<Msg>) {
+    if s.demo { return }
+    let full: Vec<WrapText> = []
+    for w in s.wraps { if !w.text.trim().is_empty() { full.push(w.clone()) } }
+    if full.is_empty() { c.storage_remove(WRAPS) } else { c.storage_set(WRAPS, std.json.encode(full)) }
+}
+
+/// What is read: what the session has already, and then what was typed.
+priv fn State.wrap_whole(s: State) -> str {
+    let w = s.wrap_now()
+    let old = if s.shelf.index_of(w.session) is .Some(i) { s.shelf.entries[i].body.trim() } else { "" }
+    if old.is_empty() { w.text.trim() } else { "$old\n${w.text.trim()}" }
+}
+
+pub fn State.read_wrap(mut s: State) {
+    let text = s.wrap_whole()
+    if text.trim().is_empty() {
+        s.wrap_note = Note { text: "Write a few lines about the session first.", bad: true }
+        return
+    }
+    s.hints = s.campaign.wrap_up(text)
+    s.wrap_read = true
+    s.wrap_note = Note {}
+}
+
+priv fn State.wanted(s: State) -> u64 {
+    let n: u64 = 0
+    for h in s.hints { if h.want { n += 1 } }
+    n
+}
+
+pub fn State.wrap_up(mut s: State, mut c: web.Cmds<Msg>) {
+    if s.wrapping is .Some(_) || !s.wrap_read { return }
+    for h in s.hints {
+        if h.want && h.act == book.Act.Add && h.name.trim().is_empty() {
+            s.wrap_note = Note { text: "One of the new entries has no name. Give it one, or untick it.", bad: true }
+            return
+        }
+    }
+    let w = s.wrap_now()
+    let number = s.campaign.latest_session() + 1
+    if s.shelf.index_of(w.session) is .Some(i) { number = s.shelf.entries[i].session }
+    let job = Wrapping { campaign: s.here.clone(), session: w.session.clone(), number, text: w.text.trim(), hints: s.hints.clone(), places: [] }
+    let all: Vec<book.Entry> = []
+    for i in 0..s.hints.len() {
+        if !s.hints[i].want || s.hints[i].act != book.Act.Add { continue }
+        job.places.push(i)
+        all.push(s.hints[i].to_entry(s.here))
+    }
+    if w.session.is_empty() {
+        all.push(book.Entry { kind: "session", name: "Session $number", session: number, campaign: s.here.clone(), body: w.text.trim() })
+    }
+    s.wrap_note = Note {}
+    s.wrapping = .Some(move job)
+    if all.is_empty() {
+        s.wrapped([], mut c)
+    } else {
+        s.saves.hurry()
+        s.send(.WrapIn, web.Request.post_json("/api/bring-in", all), mut c)
+    }
+}
+
+/// The id a hint points at, now that the new entries have theirs. "" if that one was left out.
+priv fn Wrapping.found(job: Wrapping, to: str, added: Vec<book.Entry>) -> str {
+    if !to.starts_with("#") { return to.clone() }
+    let n = std.num.parse_u64(to[1..to.len()]) ?? 0
+    for k in 0..job.places.len() { if job.places[k] == n && k < added.len() { return added[k].id.clone() } }
+    ""
+}
+
+/// The new entries are there, and the rest follows.
+pub fn State.wrapped(mut s: State, added: Vec<book.Entry>, mut c: web.Cmds<Msg>) {
+    let .Some(job) = s.wrapping.take() else { return }
+    for e in added { s.shelf.entries.push(e.clone()) }
+    let changed: u64 = 0
+    for h in job.hints {
+        if !h.want { continue }
+        let .Some(i) = s.shelf.index_of(h.id) else { continue }
+        let to = if h.act == book.Act.Hand { job.found(h.to, added) } else { "" }
+        // Somebody left out can't be given anything, and neither can a thing.
+        if h.act == book.Act.Hand && !s.can_hold(to) { continue }
+        let was = s.shelf.entries[i].clone()
+        s.shelf.entries[i].take_hint(h, to, job.number)
+        if s.shelf.entries[i] != was { s.saves.touch(h.id); changed += 1 }
+    }
+    for k in 0..job.places.len() {
+        let h = job.hints[job.places[k]]
+        if h.who.is_empty() || k >= added.len() { continue }
+        let who = job.found(h.who, added)
+        let .Some(w) = s.shelf.index_of(who) else { continue }
+        if added[k].kind != "quest" || !book.is_somebody(s.shelf.entries[w].kind) { continue }
+        if s.shelf.index_of(added[k].id) is .Some(i) { s.shelf.entries[i].who = who; s.saves.touch(added[k].id) }
+    }
+    let session = job.session.clone()
+    if s.shelf.index_of(job.session) is .Some(i) {
+        if !job.text.is_empty() {
+            let old = s.shelf.entries[i].body.trim_end()
+            s.shelf.entries[i].body = if old.is_empty() { job.text.clone() } else { "$old\n${job.text}" }
+            s.saves.touch(job.session)
+        }
+    } else if !added.is_empty() {
+        session = added[added.len() - 1].id.clone()
+    }
+    s.saves.hurry()
+    s.wraps.retain({ w => w.campaign != job.campaign })
+    s.keep_wraps(mut c)
+    s.keep_copy(mut c)
+    // Somebody may have gone to another campaign in the meantime, and isn't called back.
+    if s.here != job.campaign || s.home { s.reread(); return }
+    s.hints = []
+    s.wrap_read = false
+    let parts: Vec<str> = []
+    if !job.places.is_empty() { parts.push("${job.places.len()} added") }
+    if changed > 0 { parts.push("$changed updated") }
+    let moved = if parts.is_empty() { "" } else { ": ${std.text.join(parts, ", ")}" }
+    s.open(session)
+    s.saved = Note { text: "Session ${job.number} is wrapped up$moved" }
+}
+
+priv fn State.can_hold(s: State, id: str) -> bool {
+    let .Some(i) = s.shelf.index_of(id) else { return false }
+    let kind = s.shelf.entries[i].kind
+    book.is_somebody(kind) || kind == "place"
+}
+
+// ── What it looks like ───────────────────────────────────────────────────────
+
+pub fn draw_wrap(s: State, mut v: web.View<Msg>) {
+    let c = s.campaign
+    let w = s.wrap_now()
+    let busy = s.wrapping is .Some(_)
+    v.div(key: "wrap", id: "wrap", class: "page scroll") { v =>
+        v.button("to-overview", "‹ Overview", .Go(.Overview), class: "link")
+        v.h2 { v => v.text("Wrap up a session") }
+        v.p { v => v.text("Write what happened, as roughly as you like. Lorebook then suggests what to update: new people and places, who died, quests and secrets, and who has what now. Nothing changes until you say so.") }
+        v.el("fieldset", class: "wrap-form") { v =>
+            v.aria(.Label("Your notes"))
+            if busy { v.attr("disabled", "") }
+            v.label { v =>
+                v.text("Which session")
+                v.select(key: "wrap-session") { v =>
+                    v.on_change { move t => .WrapSession(t) }
+                    v.option("", "Session ${c.latest_session() + 1}, a new one", w.session.is_empty())
+                    for i in latest_first(c) { v.option(c.entries[i].id, "Add to ${c.entries[i].name}", c.entries[i].id == w.session) }
+                }
+            }
+            v.field("wrap-text", "What happened", w.text, kind: .Area, attrs: [("id", "wrap-text"), ("rows", "9")], placeholder: "Met a ferryman called Pell in Dunford. Pell gave Adda the compass. They found the Captain alive.") { move t => .WrapText(t) }
+            if c.index_of(w.session) is .Some(i) {
+                if !c.entries[i].body.trim().is_empty() { v.p(class: "note") { v => v.text("What ${c.entries[i].name} says already is read too, and stays as it is.") } }
+            }
+        }
+        v.div(class: "row") { v =>
+            v.button("read-wrap", if s.wrap_read { "Read it again" } else { "Suggest updates" }, .ReadWrap, class: if s.wrap_read { "btn quiet" } else { "btn gold" }, disabled: busy)
+        }
+        if s.wrap_read { draw_hints(s, busy, mut v) }
+        draw_note("wrap-note", s.wrap_note, mut v)
+    }
+}
+
+priv fn latest_first(c: book.Campaign) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..c.entries.len() { if c.entries[i].kind == "session" && !c.entries[i].trashed { out.push(i) } }
+    out.sort_by { (a: u64, b: u64) -> Ordering => c.entries[b].session.cmp(c.entries[a].session) }
+    out
+}
+
+priv fn draw_hints(s: State, busy: bool, mut v: web.View<Msg>) {
+    let n = s.wanted()
+    v.section(key: "hints", label: "Suggested updates") { v =>
+        v.h3 { v => v.text("Suggested updates") }
+        if s.hints.is_empty() {
+            v.p { v => v.text("Nothing new stood out. You can save the notes as they are.") }
+        } else {
+            v.p(class: "note") { v => v.text("These are guesses from the words you used. Put right what's wrong, and untick what you don't want.") }
+            v.el("fieldset", class: "plain") { v =>
+                v.aria(.Label("Suggested updates"))
+                if busy { v.attr("disabled", "") }
+                v.ul(class: "drafts hints") { v =>
+                    for i in 0..s.hints.len() { draw_hint(s, i, mut v) }
+                }
+            }
+        }
+        let label = if n == 0 { "Save the notes" } else { "Save the notes and ${counted(n, "update", "updates")}" }
+        v.button("wrap-up", if busy { "Saving…" } else { label }, .WrapUp, class: "btn gold", disabled: busy)
+    }
+}
+
+priv fn says(h: book.Hint) -> str {
+    match h.act {
+        .Add => "New",
+        .Tick => "${h.name}: this happens",
+        .Hand => "${h.name} goes to",
+        .Status => if h.kind == "faction" { "${h.name}, toward the party:" } else if h.kind == "npc" || h.kind == "character" || h.kind == "item" { "${h.name} is now" } else { "${book.kind_name(h.kind)} “${h.name}” is now" },
+    }
+}
+
+priv fn draw_hint(s: State, i: u64, mut v: web.View<Msg>) {
+    let h = s.hints[i]
+    let key = "h$i"
+    v.li(key: key, class: if h.want { "" } else { "out" }) { v =>
+        v.label(class: "tick") { v =>
+            v.checkbox("want", "", h.want) { on => .HintWant(i, on) }
+            v.span { v => v.text(if h.act == book.Act.Add { "Add ${h.name}" } else { "${says(h)} ${h.to}" }) }
+        }
+        match h.act {
+            .Add => {
+                v.field("name", "Name", h.name, autocomplete: "off", attrs: [("maxlength", "200")]) { move t => .HintName(i, t) }
+                v.select(key: "kind") { v =>
+                    v.aria(.Label("What ${h.name} is"))
+                    v.on_change { move t => .HintKind(i, t) }
+                    for k in ORDER { if k != "session" { v.option(k, "New ${std.text.lower(book.kind_name(k))}", k == h.kind) } }
+                }
+            },
+            .Status => {
+                v.p(class: "what") { v => v.text(says(h)) }
+                v.select(key: "to") { v =>
+                    v.aria(.Label(says(h)))
+                    v.on_change { move t => .HintTo(i, t) }
+                    for k in book.statuses(h.kind) { v.option(k, k, k == h.to) }
+                }
+            },
+            .Hand => {
+                v.p(class: "what") { v => v.text(says(h)) }
+                v.select(key: "to") { v =>
+                    v.aria(.Label(says(h)))
+                    v.on_change { move t => .HintTo(i, t) }
+                    for k in 0..s.hints.len() {
+                        let x = s.hints[k]
+                        let id = "#$k"
+                        if x.act == book.Act.Add && (x.want || id == h.to) && (book.is_somebody(x.kind) || x.kind == "place") { v.option(id, x.name, id == h.to) }
+                    }
+                    for e in s.campaign.entries { if !e.trashed && (book.is_somebody(e.kind) || e.kind == "place") { v.option(e.id, e.name, e.id == h.to) } }
+                }
+            },
+            .Tick => v.p(class: "what wide") { v => v.text("${h.name}: “${h.to}” happens") },
+        }
+        v.p(class: "note") { v => v.text("${added_as(h)}“${book.clip(h.why, 220)}”") }
+    }
+}
+
+/// Says so when a new entry won't start out as most of its kind do.
+priv fn added_as(h: book.Hint) -> str {
+    let choices = book.statuses(h.kind)
+    if h.act != book.Act.Add || choices.is_empty() || h.to == choices[0] || !choices.contains(h.to) { "" } else { "Added as ${h.to}. " }
+}

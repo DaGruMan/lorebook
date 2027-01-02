@@ -28,7 +28,7 @@ pub fn State.root(s: State) -> str { if s.demo { DEMO.clone() } else { "/" } }
 pub fn State.whereabouts(s: State) -> Address {
     if s.home { return Address { text: s.root() } }
     let at = match s.section() {
-        .Overview => if s.panel == Panel.Prep { "prep" } else if s.panel == Panel.Web { "web" } else { "overview" },
+        .Overview => if s.panel == Panel.Prep { "prep" } else if s.panel == Panel.Wrap { "wrap" } else if s.panel == Panel.Web { "web" } else { "overview" },
         .Timeline => if s.calendar { "calendar" } else { "timeline" },
         .Ask => "ask",
         .Generate => "generate",

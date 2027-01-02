@@ -1,0 +1,527 @@
+/// Reading rough notes of a session for what they change: who is new, who died, what is settled, and what changed
+/// hands. It goes by plain patterns of words, so everything it finds is only a suggestion with the line it came from.
+namespace book
+
+@derive(Copy, Eq, Show)
+pub enum Act { Add, Status, Hand, Tick }
+
+/// One suggestion.
+@derive(Eq, Show)
+pub struct Hint {
+    pub act: Act,
+    /// The entry it changes, or "" for a new one.
+    pub id: str = "",
+    /// What that is called, or what the new one will be called.
+    pub name: str,
+    pub kind: str,
+    /// The new status, or who gets the item: an entry's id, or "#2" for the new one that hint 2 adds.
+    pub to: str = "",
+    /// For a new quest: who gave it, written the same way.
+    pub who: str = "",
+    /// What the notes say about it.
+    pub why: str = "",
+    pub want: bool = true,
+}
+
+/// More than this is no longer a help.
+priv const MOST_HINTS: u64 = 40
+
+priv const TITLES: str = " brother sister captain lady lord old young king queen father mother sir master doctor the of and saint baron count prince princess uncle aunt "
+priv const HEDGES: str = " no not never didn don doesn wasn isn couldn can won wouldn hasn haven nobody almost nearly tried try trying tries want wants wanted would will shall should if might may could must plan plans planned hope hopes hoped unless until before pretended thought threatened threatens to failed refused wondered whether whoever "
+priv const KILLS: str = " killed slew slain murdered executed assassinated beheaded kill "
+priv const LEARNS: str = " learned learnt discovered realized realised revealed confessed admitted proved proven explained figured worked know knows uncovered deduced "
+priv const ENDS: str = " finished completed complete done solved fulfilled accomplished resolved settled answered ended paid "
+priv const GIVES: str = " gave give gives given handed hands returned sold traded lent passed delivered entrusted offered "
+priv const TAKES: str = " took takes taken stole steals grabbed has have got gets kept keeps carries carried wears picked found pocketed bought received won claimed holds pockets "
+priv const ASKS: str = " asked asks hired hires begged begs told wants wanted sent ordered orders offered needs paid promised "
+priv const HIM: str = " him her them it "
+/// Words with a capital that aren't a name by themselves.
+priv const PLAIN: str = " session dm gm npc npcs pc pcs dc hp ac xp they there then this that these those the she her his him our we you it its and but when after before while everyone everybody nobody somebody party god gods common elvish dwarvish orcish infernal abyssal celestial draconic sylvan undercommon monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december perception stealth insight persuasion arcana history religion investigation athletics acrobatics survival medicine nature deception intimidation performance strength dexterity constitution intelligence wisdom charisma initiative elf elves dwarf dwarves human humans orc orcs goblin goblins halfling gnome tiefling dragonborn fighter wizard cleric rogue bard ranger paladin druid monk warlock sorcerer barbarian today tomorrow yesterday tonight also meanwhile later finally next however instead "
+/// Words that say nothing about which quest or secret is meant.
+priv const EMPTY: str = " a an the and or but of to in on at by for from with about into out up down off over under back is are was were be been has have had do does did who what where when why how which whose that this it its his her their he she they them him s t not no one all some any "
+/// Verbs whose past doesn't end in -ed, each with its past.
+priv const PAST: Vec<str> = [
+    "bring brought", "find found", "get got", "steal stole", "kill slew", "take took", "give gave", "win won", "break broke", "catch caught",
+    "sink sank", "light lit", "meet met", "make made", "keep kept", "buy bought", "sell sold", "lead led", "drive drove", "hide hid", "tell told",
+]
+
+priv fn among(list: str, word: str) -> bool { !word.is_empty() && list.contains(" $word ") }
+
+/// Who or what is named at some words of a sentence. `of` counts through the entries, and then the newcomers.
+@derive(Copy, Eq)
+priv struct Span { at: u64, end: u64, of: u64 }
+
+priv struct Line {
+    text: str
+    words: Vec<str>
+    spans: Vec<Span>
+}
+
+/// Somebody new, and the lines they are in.
+priv struct Newcomer { name: str, lines: Vec<str>, place: bool }
+
+priv fn bare_name(name: str) -> Vec<str> {
+    let words = mentions.words_of(name)
+    if words.len() > 1 && words[0] == "the" { words.slice(1, words.len()) } else { words }
+}
+
+/// Every name to look for, as words, and whose it is. People also go by one part of their name, unless two share it.
+priv fn names_for(c: Campaign, fresh: Vec<Newcomer>) -> Vec<(Vec<str>, u64, bool)> {
+    let out: Vec<(Vec<str>, u64, bool)> = []
+    let parts: Vec<(str, u64)> = []
+    for i in 0..c.entries.len() + fresh.len() {
+        let all: Vec<str> = []
+        let person = true
+        if i < c.entries.len() {
+            let e = c.entries[i]
+            if e.trashed || among(" session note rule table lore ", e.kind) { continue }
+            person = e.kind == "npc" || e.kind == "character"
+            all.push(e.name.clone())
+            for other in e.aka.split(",") { all.push(other.clone()) }
+        } else {
+            all.push(fresh[i - c.entries.len()].name.clone())
+            person = !fresh[i - c.entries.len()].place
+        }
+        for name in all {
+            let words = bare_name(name)
+            if words.is_empty() || (words.len() == 1 && words[0].len() < 3) { continue }
+            if person && words.len() > 1 { for w in words { if w.len() > 2 && !among(TITLES, w) { parts.push((w.clone(), i)) } } }
+            out.push((words, i, false))
+        }
+    }
+    for p in parts {
+        let shared = false
+        for q in parts { if q.0 == p.0 && q.1 != p.1 { shared = true } }
+        for o in out { if o.1 != p.1 && !o.2 && o.0.len() == 1 && o.0[0] == p.0 { shared = true } }
+        if !shared { out.push(([p.0.clone()], p.1, true)) }
+    }
+    out
+}
+
+/// `word` stands in `text` with a capital.
+priv fn capital(text: str, word: str) -> bool { text.contains(upper_first(word)) }
+
+priv fn read_line(text: str, names: Vec<(Vec<str>, u64, bool)>) -> Line {
+    let words = mentions.words_of(text)
+    let spans: Vec<Span> = []
+    let at: u64 = 0
+    while at < words.len() {
+        let best: Option<Span> = .None
+        for n in names {
+            if !mentions.matches_at(words, at, n.0) { continue }
+            // Half a name, such as Flint or Rose, has to look like a name.
+            if n.2 && !capital(text, n.0[0]) { continue }
+            let long = if best is .Some(b) { n.0.len() > b.end - b.at } else { true }
+            if long { best = .Some(Span { at, end: at + n.0.len(), of: n.1 }) }
+        }
+        if best is .Some(b) {
+            at = b.end
+            spans.push(b)
+        } else {
+            at += 1
+        }
+    }
+    Line { text: text.clone(), words, spans }
+}
+
+priv fn Line.word(l: Line, i: u64) -> str { if i < l.words.len() { l.words[i].clone() } else { "" } }
+
+/// "Mara's" something, rather than Mara.
+priv fn Line.owns(l: Line, x: Span) -> bool { l.word(x.end) == "s" }
+
+/// Whether word `at` only might have happened.
+priv fn Line.hedged(l: Line, at: u64) -> bool {
+    let from = if at > 5 { at - 5 } else { 0 }
+    for i in from..at { if among(HEDGES, l.words[i]) { return true } }
+    false
+}
+
+priv fn Line.any(l: Line, list: str) -> Option<u64> {
+    for i in 0..l.words.len() { if among(list, l.words[i]) && !l.hedged(i) { return .Some(i) } }
+    .None
+}
+
+priv fn telling(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in mentions.words_of(text) {
+        if among(EMPTY, w) { continue }
+        let s = recall.stem(w)
+        if !out.contains(s) { out.push(s) }
+    }
+    out
+}
+
+/// A verb as a quest's name has it, from its past. "" if `word` isn't in the past.
+priv fn present(word: str) -> str {
+    for pair in PAST { if pair.ends_with(" $word") { return std.text.split(pair, " ")[0].clone() } }
+    if word.len() > 4 && word.ends_with("ed") { recall.stem(word) } else { "" }
+}
+
+/// Whether the line is about something called `name`: all of it, or most of the words that matter.
+priv fn Line.about(l: Line, of: u64, name: str) -> bool {
+    for x in l.spans { if x.of == of { return true } }
+    let wanted = telling(name)
+    let here: Vec<str> = []
+    for w in l.words { here.push(recall.stem(w)); let p = present(w); if !p.is_empty() { here.push(recall.stem(p)) } }
+    let hits: u64 = 0
+    for w in wanted { if here.contains(w) { hits += 1 } }
+    hits >= 2 && hits * 2 >= wanted.len()
+}
+
+/// "They brought the Captain back" does what "Bring back the Captain" asks.
+priv fn Line.does(l: Line, name: str) -> bool {
+    let wanted = telling(name)
+    if wanted.len() < 2 { return false }
+    let done = false
+    for i in 0..l.words.len() {
+        let p = present(l.words[i])
+        if !p.is_empty() && recall.stem(p) == wanted[0] && !l.hedged(i) { done = true }
+    }
+    if !done { return false }
+    let here: Vec<str> = []
+    for w in l.words { here.push(recall.stem(w)) }
+    let hits: u64 = 0
+    for k in 1..wanted.len() { if here.contains(wanted[k]) { hits += 1 } }
+    hits > 0 && hits * 2 >= wanted.len() - 1
+}
+
+// ── Newcomers ────────────────────────────────────────────────────────────────
+
+/// Words of one line that look like names and aren't known. `line` loses nothing: names keep how they were written.
+priv fn lone_names(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let first = true
+    let quoted = false
+    for piece in std.text.split(line, " ") {
+        let starts = first || quoted
+        quoted = piece.ends_with(":") || piece.ends_with(".")
+        first = false
+        let words = mentions.words_of(piece)
+        if words.is_empty() { first = starts; continue }
+        let w = words[0].clone()
+        let big = upper_first(w)
+        if w.len() < 3 || starts || among(PLAIN, w) || among(TITLES, w) || !piece.contains(big) { continue }
+        out.push(big)
+    }
+    out
+}
+
+priv fn find_newcomers(c: Campaign, lines: Vec<str>) -> Vec<Newcomer> {
+    let known: Vec<str> = []
+    let parts: Set<str> = Set.new<str>()
+    for e in c.entries {
+        for name in [e.name.clone(), e.aka.clone()].to_vec() {
+            for one in name.split(",") { known.push(one.clone()) }
+            for w in mentions.words_of(name) { let _ = parts.insert(w.clone()) }
+        }
+    }
+    for w in mentions.words_of("${c.name} ${c.party}") { let _ = parts.insert(w.clone()) }
+    for m in c.almanac.months { for w in mentions.words_of(m.name) { let _ = parts.insert(w.clone()) } }
+    let out: Vec<Newcomer> = []
+    for line in lines {
+        let found = mentions.unknown(line, known, 8)
+        for name in found {
+            let fresh = false
+            for w in mentions.words_of(name) { if !parts.contains(w) && !among(TITLES, w) && !among(PLAIN, w) { fresh = true } }
+            if !fresh { continue }
+            let old = false
+            for n in out { if std.text.lower(n.name) == std.text.lower(name) { old = true } }
+            if !old { out.push(Newcomer { name: name.clone(), lines: [], place: false }) }
+        }
+    }
+    for line in lines {
+        for name in lone_names(line) {
+            let low = std.text.lower(name)
+            if parts.contains(low) { continue }
+            let old = false
+            for n in out { if mentions.words_of(n.name).contains(low) { old = true } }
+            if !old { out.push(Newcomer { name: name.clone(), lines: [], place: false }) }
+        }
+    }
+    // Where a name stands after says whether it's a place.
+    for n in mut out {
+        let words = bare_name(n.name)
+        for line in lines {
+            let all = mentions.words_of(line)
+            let here = false
+            for i in 0..all.len() {
+                if !mentions.matches_at(all, i, words) { continue }
+                here = true
+                let k = if i > 0 && all[i - 1] == "the" { i - 1 } else { i }
+                if k > 0 && among(" in at near reached toward towards into outside inside entered visited ", all[k - 1]) { n.place = true }
+            }
+            if here { n.lines.push(line.clone()) }
+        }
+        let kind = guess(n.name, "")
+        if !kind.is_empty() { n.place = kind == "place" }
+    }
+    out
+}
+
+/// "Ilse asked them to find the boat, for 50 gold" gives "Find the boat".
+priv fn errand_in(line: str) -> str {
+    let low = std.text.lower(line)
+    if low.len() != line.len() { return "" }
+    for mark in [" them to ", " us to ", " the party to ", " everyone to "] {
+        let spot: Option<u64> = try low.find(mark)
+        let .Some(at) = spot else { continue }
+        let asked = false
+        for w in mentions.words_of(line[0..at]) { if among(ASKS, w) { asked = true } }
+        if !asked { continue }
+        let rest = line[at + mark.len()..line.len()].trim()
+        for stop in [",", ";", ".", "!", "?", " for ", " before ", " because ", " and "] {
+            let cut: Option<u64> = try rest.find(stop)
+            if cut is .Some(k) { rest = rest[0..k].trim() }
+        }
+        if mentions.words_of(rest).len() < 2 { return "" }
+        return upper_first(clip(rest, 80))
+    }
+    ""
+}
+
+// ── All together ─────────────────────────────────────────────────────────────
+
+priv fn put(mut out: Vec<Hint>, move h: Hint) {
+    for o in mut out {
+        // What was written last is how it stands now.
+        if o.act == h.act && o.id == h.id && !h.id.is_empty() { o.to = h.to.clone(); o.why = h.why.clone(); return }
+    }
+    if out.len() < MOST_HINTS { out.push(move h) }
+}
+
+/// Everything `text` seems to change. Hints that add somebody come first.
+pub fn Campaign.wrap_up(c: Campaign, text: str) -> Vec<Hint> {
+    let lines = recall.sentences(text)
+    let fresh = find_newcomers(c, lines)
+    fresh.truncate(MOST_HINTS / 2)
+    let many = c.entries.len()
+    let out: Vec<Hint> = []
+    for n in fresh {
+        let kind = guess(n.name, "")
+        if kind.is_empty() { kind = if n.place { "place" } else { "npc" } }
+        let choices = statuses(kind)
+        out.push(Hint { act: .Add, name: n.name.clone(), kind, to: if choices.is_empty() { "" } else { choices[0].clone() }, why: std.text.join(n.lines.slice(0, std.num.min(n.lines.len(), 3)), " ") })
+    }
+    let names = names_for(c, fresh)
+    for raw in lines {
+        let l = read_line(raw, names)
+        read_fates(c, l, mut out)
+        read_hands(c, l, mut out)
+        read_ends(c, l, mut out)
+        let errand = errand_in(raw)
+        if errand.is_empty() { continue }
+        let told = false
+        for i in 0..many { if c.entries[i].kind == "quest" && !c.entries[i].trashed && telling(c.entries[i].name) == telling(errand) { told = true } }
+        for o in out { if o.act == Act.Add && o.name == errand { told = true } }
+        if told || out.len() >= MOST_HINTS { continue }
+        let giver = ""
+        if !l.spans.is_empty() && !l.owns(l.spans[0]) { giver = somebody(c, l.spans[0].of, out) }
+        out.push(Hint { act: .Add, name: errand, kind: "quest", to: "open", who: giver, why: raw.clone() })
+    }
+    // New entries first, so that the others can point at them by number.
+    let sorted: Vec<Hint> = []
+    for o in out { if o.act == Act.Add { sorted.push(o.clone()) } }
+    for o in out { if o.act != Act.Add { sorted.push(o.clone()) } }
+    sorted
+}
+
+/// How a hint points at whoever a span names, or "" if that is nobody.
+priv fn somebody(c: Campaign, of: u64, out: Vec<Hint>) -> str {
+    if of < c.entries.len() { return if is_somebody(c.entries[of].kind) { c.entries[of].id.clone() } else { "" } }
+    let k = of - c.entries.len()
+    if k < out.len() && is_somebody(out[k].kind) { "#$k" } else { "" }
+}
+
+/// Gives whoever a span names a new status.
+priv fn fate(c: Campaign, l: Line, x: Span, status: str, mut out: Vec<Hint>) {
+    if x.of >= c.entries.len() {
+        let k = x.of - c.entries.len()
+        if out[k].kind == "npc" { out[k].to = status.clone() }
+        return
+    }
+    let e = c.entries[x.of]
+    if !statuses(e.kind).contains(status) { return }
+    if e.status == status { out.retain({ o => o.act != Act.Status || o.id != e.id }); return }
+    put(mut out, Hint { act: .Status, id: e.id.clone(), name: e.name.clone(), kind: e.kind.clone(), to: status.clone(), why: l.text.clone() })
+}
+
+priv fn now_is(c: Campaign, of: u64, out: Vec<Hint>) -> str {
+    if of >= c.entries.len() { return "" }
+    for o in out { if o.act == Act.Status && o.id == c.entries[of].id { return o.to.clone() } }
+    c.entries[of].status.clone()
+}
+
+/// Who died, went missing or came back, and how factions feel now.
+priv fn read_fates(c: Campaign, l: Line, mut out: Vec<Hint>) {
+    for n in 0..l.spans.len() {
+        let x = l.spans[n]
+        let kind = if x.of < c.entries.len() { c.entries[x.of].kind.clone() } else { out[x.of - c.entries.len()].kind.clone() }
+        if l.owns(x) { continue }
+        if kind == "faction" {
+            for i in 0..l.words.len() {
+                if l.hedged(i) { continue }
+                let how = match l.words[i] {
+                    "allied" | "allies" | "ally" | "alliance" | "joined" => "allied",
+                    "hostile" | "enemy" | "enemies" => "hostile",
+                    "friendly" => "friendly",
+                    "wary" => "wary",
+                    _ => "",
+                }
+                if !how.is_empty() { fate(c, l, x, how, mut out) }
+            }
+            continue
+        }
+        if kind != "npc" && kind != "character" { continue }
+        // Up to the next name, or a few words on.
+        let stop = std.num.min(l.words.len(), x.end + 4)
+        if n + 1 < l.spans.len() { stop = std.num.min(stop, l.spans[n + 1].at) }
+        for i in x.end..stop {
+            let w = l.words[i]
+            if l.hedged(i) { continue }
+            let be = i > x.end && among(" is was were are got been lies s now found went ", l.words[i - 1])
+            if among(" died perished drowned ", w) || (be && among(" killed slain murdered executed assassinated beheaded dead ", w)) { fate(c, l, x, "dead", mut out); break }
+            if kind == "npc" && (among(" vanished disappeared ", w) || (be && among(" missing taken kidnapped captured abducted ", w))) { fate(c, l, x, "missing", mut out); break }
+            let was = now_is(c, x.of, out)
+            if (was == "missing" && among(" returned escaped reappeared alive ", w)) || (was == "dead" && among(" alive resurrected revived ", w)) {
+                fate(c, l, x, if kind == "npc" { "alive" } else { "active" }, mut out)
+                break
+            }
+        }
+        // What somebody else did to them.
+        let from = if x.at > 3 { x.at - 3 } else { 0 }
+        if n > 0 { from = std.num.max(from, l.spans[n - 1].end) }
+        for i in from..x.at {
+            let w = l.words[i]
+            if l.hedged(i) || l.word(i + 1) == "by" || l.word(i + 1) == "for" || l.word(i + 1) == "with" { continue }
+            if i > 0 && among(" was were is been got ", l.words[i - 1]) { continue }
+            if among(KILLS, w) { fate(c, l, x, "dead", mut out) }
+            if kind == "npc" && among(" kidnapped abducted captured ", w) { fate(c, l, x, "missing", mut out) }
+            if now_is(c, x.of, out) == "missing" && among(" found rescued freed saved brought ", w) { fate(c, l, x, "alive", mut out) }
+        }
+    }
+    // "They cornered Osk and killed him."
+    for i in 1..l.words.len() {
+        if !among(" him her ", l.words[i]) || !among(KILLS, l.words[i - 1]) || l.hedged(i - 1) { continue }
+        // Her brother is somebody else.
+        if l.words[i] == "her" && i + 1 < l.words.len() && !among(" and but in with at before after then while when ", l.words[i + 1]) { continue }
+        let last: Option<Span> = .None
+        for x in l.spans {
+            if x.end > i { break }
+            let person = if x.of < c.entries.len() { c.entries[x.of].kind == "npc" } else { true }
+            if person && !l.owns(x) { last = .Some(x) }
+        }
+        if last is .Some(x) { fate(c, l, x, "dead", mut out) }
+    }
+}
+
+/// Items that change hands, get lost or break.
+priv fn read_hands(c: Campaign, l: Line, mut out: Vec<Hint>) {
+    for n in 0..l.spans.len() {
+        let x = l.spans[n]
+        if x.of >= c.entries.len() || c.entries[x.of].kind != "item" || l.owns(x) { continue }
+        let e = c.entries[x.of]
+        let next = l.word(x.end)
+        let after = l.word(x.end + 1)
+        let passive = among(" was is got were ", next)
+        let broke = among(" broke shattered ", next) || (passive && among(" destroyed shattered broken smashed melted burned ", after))
+        let gone = passive && among(" lost stolen ", after)
+        let from = if x.at > 5 { x.at - 5 } else { 0 }
+        let verb: Option<u64> = .None
+        for i in from..x.at { if among(" $SMASHES $LOSES $LEAVES ", l.words[i]) || among(GIVES, l.words[i]) || among(TAKES, l.words[i]) { verb = .Some(i) } }
+        if broke || gone {
+            if !l.hedged(x.end + 1) { fate(c, l, x, if broke { "destroyed" } else { "lost" }, mut out) }
+            continue
+        }
+        let .Some(v) = verb else { continue }
+        if l.hedged(v) { continue }
+        let w = l.words[v].clone()
+        if among(" $SMASHES ", w) { fate(c, l, x, "destroyed", mut out); continue }
+        if among(" $LOSES ", w) { fate(c, l, x, "lost", mut out); continue }
+        let to = ""
+        if among(GIVES, w) || among(" $LEAVES ", w) {
+            for y in l.spans {
+                if y.at > v && y.end <= x.at && !l.owns(y) { to = somebody(c, y.of, out) }
+                if y.at >= x.end && y.at <= x.end + 4 && to.is_empty() && !l.owns(y) {
+                    let before = l.words[y.at - 1].clone()
+                    if before == "the" && y.at > 1 { before = l.words[y.at - 2].clone() }
+                    if before == "to" || before == "with" { to = somebody(c, y.of, out) }
+                    if among(" at in with near ", before) && among(" $LEAVES ", w) && y.of < c.entries.len() && c.entries[y.of].kind == "place" { to = c.entries[y.of].id.clone() }
+                }
+            }
+        } else {
+            // Whoever is named last before the taking did it.
+            for y in l.spans { if y.end <= v && v - y.end <= 2 && !l.owns(y) { to = somebody(c, y.of, out) } }
+        }
+        if to.is_empty() { continue }
+        if to == e.who { out.retain({ o => o.act != Act.Hand || o.id != e.id }); continue }
+        put(mut out, Hint { act: .Hand, id: e.id.clone(), name: e.name.clone(), kind: "item", to, why: l.text.clone() })
+    }
+}
+
+priv const SMASHES: str = "destroyed smashed shattered broke melted"
+priv const LOSES: str = "lost dropped"
+priv const LEAVES: str = "left hid buried"
+
+/// Quests, threads, secrets, clocks, encounters and handouts that moved on.
+priv fn read_ends(c: Campaign, l: Line, mut out: Vec<Hint>) {
+    for i in 0..c.entries.len() {
+        let e = c.entries[i]
+        if e.trashed { continue }
+        let x = Span { at: 0, end: 0, of: i }
+        match e.kind {
+            "quest" => {
+                if e.status != "open" && !e.status.is_empty() { continue }
+                if l.about(i, e.name) && l.says(" failed abandoned refused ") { fate(c, l, x, "failed", mut out) }
+                else if l.does(e.name) || (l.about(i, e.name) && l.any(ENDS) is .Some(_)) { fate(c, l, x, "done", mut out) }
+            },
+            "thread" => if e.status != "resolved" && l.about(i, e.name) && (l.any(ENDS) is .Some(_) || (e.name.trim().ends_with("?") && l.any(LEARNS) is .Some(_))) { fate(c, l, x, "resolved", mut out) },
+            "secret" => if e.status != "revealed" && (l.about(i, e.name) || l.about(i, e.summary)) && (l.any(LEARNS) is .Some(_) || l.found_out() || l.any(" told ") is .Some(_)) { fate(c, l, x, "revealed", mut out) },
+            "encounter" => if e.status == "planned" && l.named(i) { fate(c, l, x, "played", mut out) },
+            "handout" => if e.status != "shown" && l.named(i) && l.any(" read gave showed shown found handed saw got ") is .Some(_) { fate(c, l, x, "shown", mut out) },
+            "clock" => {
+                if e.status != "running" && !e.status.is_empty() { continue }
+                let next = e.next_step()
+                if l.about(i, e.name) && l.any(" stopped ended foiled prevented thwarted ") is .Some(_) { fate(c, l, x, "stopped", mut out) }
+                else if !next.is_empty() && l.about(c.entries.len() + MOST_HINTS, next) { put(mut out, Hint { act: .Tick, id: e.id.clone(), name: e.name.clone(), kind: "clock", to: next, why: l.text.clone() }) }
+            },
+            _ => (),
+        }
+    }
+}
+
+priv fn Line.named(l: Line, of: u64) -> bool {
+    for x in l.spans { if x.of == of { return true } }
+    false
+}
+
+priv fn Line.says(l: Line, list: str) -> bool {
+    for w in l.words { if among(list, w) { return true } }
+    false
+}
+
+priv fn Line.found_out(l: Line) -> bool {
+    for i in 1..l.words.len() { if l.words[i] == "out" && among(" found figured worked ", l.words[i - 1]) && !l.hedged(i - 1) { return true } }
+    false
+}
+
+/// The entry a hint adds to campaign `here`.
+pub fn Hint.to_entry(h: Hint, here: str) -> Entry {
+    let choices = statuses(h.kind)
+    let hero = h.kind == "character"
+    Entry {
+        kind: h.kind.clone(), name: h.name.trim(), body: h.why.clone(),
+        status: if choices.contains(h.to) { h.to.clone() } else if choices.is_empty() { "" } else { choices[0].clone() },
+        campaign: if hero { "" } else { here.clone() },
+        plays: if hero { [here.clone()] } else { [] },
+    }
+}
+
+/// Does what a hint says to the entry it is about, in `session`. `to` is who it points at, once everybody has an id.
+pub fn Entry.take_hint(mut e: Entry, h: Hint, to: str, session: u64) {
+    match h.act {
+        .Status => if statuses(e.kind).contains(h.to) { e.status = h.to.clone() },
+        .Hand => if !to.is_empty() { e.hand_to(to.clone()) },
+        .Tick => if e.next_step() == h.to { e.tick(session) },
+        .Add => (),
+    }
+}

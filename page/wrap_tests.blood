@@ -1,0 +1,133 @@
+namespace page
+
+fn book_of() -> book.Shelf {
+    book.Shelf {
+        campaigns: [book.Title { id: "c1", name: "Test" }, book.Title { id: "c2", name: "Other" }],
+        next_id: 7,
+        entries: [
+            book.Entry { id: "e1", kind: "npc", name: "Mara Vell", campaign: "c1", status: "alive", rev: 1 },
+            book.Entry { id: "e2", kind: "npc", name: "Brother Osk", campaign: "c1", status: "alive", rev: 1 },
+            book.Entry { id: "e3", kind: "session", name: "Session 1", campaign: "c1", session: 1, body: "Osk died.", rev: 1 },
+            book.Entry { id: "e4", kind: "item", name: "The Glove", campaign: "c1", status: "in play", who: "e1", rev: 1 },
+            book.Entry { id: "e5", kind: "session", name: "Session 1", campaign: "c2", session: 1, rev: 1 },
+        ],
+    }
+}
+
+fn begun() -> web.TestApp<State, Msg> fails { std.NotFound } {
+    let t = web.TestApp.new(app(), ())?
+    t.reply_json(t.pending_fetches()[0].0, 200, book.Notebook { shelf: book_of(), claude: false })
+    t.send(.Enter("c1"))
+    t.send(.AskWrap)
+    t
+}
+
+fn text_of(r: web.Request) -> str { match r.body { .Json(t) => t.clone(), _ => "" } }
+
+test "nothing is sent or changed until the suggestions are approved" {
+    let t = begun()?
+    t.send(.WrapUp)
+    t.send(.WrapText("Mara gave the Glove to Pell Marrow."))
+    t.send(.WrapUp)
+    t.send(.ReadWrap)
+    assert t.pending_fetches().is_empty()
+    let s = t.state()
+    assert s.shelf == book_of()
+    // What the session said already is read as well.
+    assert s.hints.len() == 3
+    let html = t.render_html()
+    assert html.contains("Brother Osk is now") && html.contains("The Glove goes to") && html.contains("Save the notes and 3 updates")
+    // Typing more means reading it again.
+    t.send(.WrapText("Nothing."))
+    assert !t.render_html().contains("Save the notes and")
+}
+
+test "new entries are added first, and the rest follows with their ids" {
+    let t = begun()?
+    t.send(.WrapText("Mara gave the Glove to Pell Marrow."))
+    t.send(.ReadWrap)
+    t.send(.HintName(0, "Pell the Ferryman"))
+    t.send(.WrapUp)
+    let sent = t.pending_fetches()
+    assert sent.len() == 1 && sent[0].1.url == "/api/bring-in"
+    let all = std.json.decode<Vec<book.Entry>>(text_of(sent[0].1))?
+    assert all.len() == 1 && all[0].name == "Pell the Ferryman" && all[0].campaign == "c1"
+    assert t.state().shelf == book_of()
+    // A second press doesn't add anybody twice.
+    t.send(.WrapUp)
+    assert t.pending_fetches().len() == 1
+    t.reply_json(sent[0].0, 200, [book.Entry { id: "e7", rev: 1, ..all[0].clone() }].to_vec())
+    let s = t.state()
+    assert s.shelf.entries[3].who == "e7" && s.shelf.entries[3].past == ["e1"]
+    assert s.shelf.entries[1].status == "dead"
+    assert s.shelf.entries[2].body == "Osk died.\nMara gave the Glove to Pell Marrow."
+    assert s.wraps.is_empty() && s.hints.is_empty() && s.current == "e3"
+    assert s.saved.text == "Session 1 is wrapped up: 1 added, 2 updated"
+    assert t.pending_fetches().len() == 1 && t.pending_fetches()[0].1.url.starts_with("/api/entries/")
+}
+
+test "what is unticked stays as it was, and a thing meant for somebody left out doesn't move" {
+    let t = begun()?
+    t.send(.WrapText("Mara gave the Glove to Pell Marrow."))
+    t.send(.ReadWrap)
+    t.send(.HintWant(0, false))
+    t.send(.HintWant(1, false))
+    t.send(.WrapUp)
+    let s = t.state()
+    assert s.shelf.entries[1].status == "alive" && s.shelf.entries[3].who == "e1"
+    assert s.shelf.entries[2].body.ends_with("Pell Marrow.")
+}
+
+test "a new session gets the notes" {
+    let t = begun()?
+    t.send(.WrapSession(""))
+    t.send(.WrapText("They rested."))
+    t.send(.ReadWrap)
+    assert t.state().hints.is_empty()
+    t.send(.WrapUp)
+    let sent = t.pending_fetches()
+    let all = std.json.decode<Vec<book.Entry>>(text_of(sent[0].1))?
+    assert all.len() == 1 && all[0].kind == "session" && all[0].session == 2 && all[0].body == "They rested."
+    t.reply_json(sent[0].0, 200, [book.Entry { id: "e7", rev: 1, ..all[0].clone() }].to_vec())
+    assert t.state().current == "e7"
+    assert t.state().shelf.entries[2].body == "Osk died."
+}
+
+test "a refusal keeps the notes and the choices" {
+    let t = begun()?
+    t.send(.WrapText("They met Pell Marrow."))
+    t.send(.ReadWrap)
+    t.send(.WrapUp)
+    t.reply_json(t.pending_fetches()[0].0, 400, book.Problem { message: "That name is too long." })
+    let s = t.state()
+    assert s.wrap_note.text == "That name is too long." && s.hints.len() == 2 && s.wrapping is .None
+    assert s.shelf == book_of()
+    t.send(.HintName(0, " "))
+    t.send(.WrapUp)
+    assert t.pending_fetches().is_empty() && t.state().wrap_note.bad
+}
+
+test "each campaign has its own notes to wrap up" {
+    let t = begun()?
+    t.send(.WrapText("They met Pell Marrow."))
+    t.send(.ReadWrap)
+    t.send(.Enter("c2"))
+    t.send(.AskWrap)
+    assert t.state().wrap_now().text.is_empty() && t.state().hints.is_empty() && !t.state().wrap_read
+    t.send(.Enter("c1"))
+    t.send(.AskWrap)
+    assert t.state().wrap_now().text == "They met Pell Marrow."
+}
+
+test "an answer that comes after going elsewhere still reaches its own campaign" {
+    let t = begun()?
+    t.send(.WrapText("They met Pell Marrow."))
+    t.send(.ReadWrap)
+    t.send(.WrapUp)
+    let sent = t.pending_fetches()
+    let all = std.json.decode<Vec<book.Entry>>(text_of(sent[0].1))?
+    t.send(.Enter("c2"))
+    t.reply_json(sent[0].0, 200, [book.Entry { id: "e7", rev: 1, ..all[0].clone() }].to_vec())
+    let s = t.state()
+    assert s.here == "c2" && s.shelf.entries[1].status == "dead" && s.shelf.entries[4].body.is_empty()
+}

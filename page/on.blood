@@ -8,6 +8,8 @@ priv const UNSAVED: str = "lorebook-unsaved-2"
 priv const UNSAVED_HERE: str = "lorebook-unsaved-tab"
 /// Which campaign to open next time.
 priv const HERE: str = "lorebook-here"
+/// Notes of a session that weren't saved yet.
+pub const WRAPS: str = "lorebook-wraps"
 pub const PICKER: str = "restore-file"
 pub const PICTURE: str = "picture-file"
 pub const NOTES: str = "notes-file"
@@ -22,6 +24,7 @@ pub fn on_mount(mut s: State, env: web.Env, mut c: web.Cmds<Msg>) {
     c.storage_get(UNSAVED_HERE, kind: .Session)
     c.storage_get(UNSAVED)
     c.storage_get(HERE)
+    c.storage_get(WRAPS)
     s.send(.Load, web.Request.get("/api/shelf"), mut c)
 }
 
@@ -30,6 +33,7 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
     sub.responses { id, move r => .Replied(id, move r) }
     sub.storage(UNSAVED) { move text => .Rescued(move text) }
     sub.storage(UNSAVED_HERE) { move text => .Rescued(move text) }
+    sub.storage(WRAPS) { move text => .Unsaid(move text) }
     sub.storage(HERE) { move id => .Remembered(move id) }
     sub.clipboard("prompt") { ok => .Copied(ok) }
     sub.clipboard("prep") { ok => .PrepCopied(ok) }
@@ -57,6 +61,7 @@ priv fn once(why: Why) -> str {
         .Create | .SheetIn | .BringIn => "add",
         .KeepStory | .KeepMade | .KeepFight => "keep",
         .KeepAnswer(i) => "answer $i",
+        .WrapIn => "wrap",
         .Sample | .TakeIn => "sample",
         .Restore => "restore",
         _ => "",
@@ -64,7 +69,7 @@ priv fn once(why: Why) -> str {
 }
 
 /// Every change carries a header that no other site's page is allowed to send.
-priv fn State.send(mut s: State, move why: Why, move req: web.Request, mut c: web.Cmds<Msg>) {
+pub fn State.send(mut s: State, move why: Why, move req: web.Request, mut c: web.Cmds<Msg>) {
     // A second press while the first is on its way would add the same thing twice.
     let key = once(why)
     if !key.is_empty() { for w in s.waiting { if once(w.1) == key { return } } }
@@ -157,7 +162,7 @@ priv fn State.meet(mut s: State) {
 
 // ── Steps several messages share ─────────────────────────────────────────────
 
-priv fn State.show(mut s: State, panel: Panel) {
+pub fn State.show(mut s: State, panel: Panel) {
     s.panel = panel
     if panel is .Tools(side) { s.side = side }
     if panel != Panel.Write { s.timeline = false }
@@ -190,9 +195,12 @@ priv fn State.leave_behind(mut s: State) {
     s.jot = ""
     s.jot_note = Note {}
     s.drawn = .None
+    s.hints = []
+    s.wrap_read = false
+    s.wrap_note = Note {}
 }
 
-priv fn State.open(mut s: State, id: str) {
+pub fn State.open(mut s: State, id: str) {
     if id != s.current {
         s.saves.hurry()
         s.tie = NewTie {}
@@ -264,6 +272,7 @@ priv fn State.page_title(s: State) -> str {
         .Write => if s.timeline { if s.calendar { "Calendar" } else { "Timeline" } } else if s.open_at() is .Some(i) { s.shelf.entries[i].name.trim() } else { "" },
         .Show => if s.open_at() is .Some(i) { s.shelf.entries[i].name.trim() } else { "" },
         .Prep => "Prepare",
+        .Wrap => "Wrap up",
         .Web => "Relationships",
         .Tools(side) => if side == Side.Ask { "Ask" } else { "Generate" },
     }
@@ -274,7 +283,7 @@ priv fn State.page_title(s: State) -> str {
 }
 
 /// Leaves whatever isn't saved yet with the browser, in case the page goes away first.
-priv fn State.keep_copy(mut s: State, mut c: web.Cmds<Msg>) {
+pub fn State.keep_copy(mut s: State, mut c: web.Cmds<Msg>) {
     if s.demo { return }
     let loose: Vec<Kept> = []
     for e in s.shelf.entries {
@@ -559,6 +568,7 @@ pub fn State.failed(mut s: State, why: Why, text: str) {
         },
         .SaveCalendar => { s.title_lost(); s.dates_note = text.clone(); s.saved = wrong(text) },
         .BringIn => s.bring_note = text.clone(),
+        .WrapIn => { s.wrapping = .None; s.wrap_note = wrong(text) },
         .Picture(_) => s.saved = wrong(text),
         .SheetIn => s.sheet_note = text.clone(),
         .Sample => if s.phase == Phase.Loading { s.phase = .Broken; s.trouble = text.clone() } else { s.saved = wrong(text) },
@@ -634,6 +644,7 @@ pub fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web.
             s.show(.List)
             s.saved = said("Added ${counted(added.len(), "entry", "entries")}")
         },
+        .WrapIn => s.wrapped(res.json<Vec<book.Entry>>()?, mut c),
         .Picture(id) => {
             let name = res.json<book.Saved>()?.name
             s.saved = Note {}
@@ -820,6 +831,7 @@ priv fn State.land(mut s: State, a: Address, mut c: web.Cmds<Msg>) {
         "timeline" => s.show_timeline(mut c),
         "calendar" => s.show_calendar(),
         "prep" => s.show(.Prep),
+        "wrap" => s.show(.Wrap),
         "web" => s.show(.Web),
         "ask" => s.show(.Tools(.Ask)),
         "generate" => s.show(.Tools(.Forge)),
@@ -1156,6 +1168,24 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             s.keep_copy(mut c)
             s.reread()
             c.focus_target(.Select("#jot"))
+        },
+        .AskWrap => { s.start_wrap(); c.focus_target(.Select("#wrap-text")) },
+        .WrapSession(id) => { s.wrap(mut c) { mut w: WrapText => w.session = id.clone() } },
+        .WrapText(text) => { s.wrap(mut c) { mut w: WrapText => w.text = text.clone() } },
+        .ReadWrap => s.read_wrap(),
+        .HintWant(i, want) => if i < s.hints.len() { s.hints[i].want = want },
+        .HintName(i, name) => if i < s.hints.len() { s.hints[i].name = move name },
+        .HintKind(i, kind) => if i < s.hints.len() {
+            let choices = book.statuses(kind)
+            if !choices.contains(s.hints[i].to) { s.hints[i].to = if choices.is_empty() { "" } else { choices[0].clone() } }
+            s.hints[i].kind = move kind
+        },
+        .HintTo(i, to) => if i < s.hints.len() { s.hints[i].to = move to },
+        .WrapUp => s.wrap_up(mut c),
+        .Unsaid(text) => {
+            let .Some(t) = text else { c.skip_draw(); return }
+            let none: Vec<WrapText> = []
+            if s.wraps.is_empty() { s.wraps = std.json.decode<Vec<WrapText>>(t) ?? none }
         },
         .AskBring => {
             s.saves.hurry()

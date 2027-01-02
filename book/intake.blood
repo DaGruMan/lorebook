@@ -53,7 +53,7 @@ priv fn has_word(text: str, words: Vec<str>) -> bool {
 }
 
 /// What a name and a few words about it sound like. "" when they don't say.
-priv fn guess(name: str, body: str) -> str {
+pub fn guess(name: str, body: str) -> str {
     if session_number(name) > 0 { return "session" }
     let start = clip(body, 160)
     if has_word(name, ["inn", "tavern", "tower", "keep", "castle", "harbor", "harbour", "city", "town", "village", "forest", "woods", "temple", "chapel", "island", "isle", "river", "mountain", "mountains", "cave", "caves", "mine", "mines", "ruins", "road", "bridge", "valley", "swamp", "bay", "dungeon", "crypt"]) { return "place" }
