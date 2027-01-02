@@ -157,11 +157,12 @@ pub fn Shelf.added_but(s: Shelf, move e: Entry, taken: Vec<u64>) -> Option<u64> 
 pub fn Shelf.update(mut s: Shelf, move e: Entry) -> u64 fails { Refusal } {
     let .Some(i) = s.index_of(e.id) else { fail .Missing }
     let was = s.entries[i].rev
-    if was != e.rev && was != e.rev + 1 { fail .Stale }
+    let resent = was > 0 && was - 1 == e.rev
+    if was != e.rev && !resent { fail .Stale }
     e.kind = s.entries[i].kind.clone()
     e.owner = s.entries[i].owner.clone()
     if e.owner.is_empty() { e.campaign = s.entries[i].campaign.clone() }
-    if was == e.rev + 1 {
+    if resent {
         e.rev = was
         try { s.place(mut e)? } catch { _ => fail .Stale }
         if s.entries[i] != e { fail .Stale }
@@ -191,7 +192,7 @@ pub fn Shelf.entitle(mut s: Shelf, move t: Title) -> u64 fails { Refusal } {
     }
     let .Some(i) = s.title_at(t.id) else { fail .Missing }
     let was = s.campaigns[i].rev
-    if was == t.rev + 1 && s.campaigns[i] == (Title { rev: was, ..t.clone() }) { return i }
+    if was > 0 && was - 1 == t.rev && s.campaigns[i] == (Title { rev: was, ..t.clone() }) { return i }
     if was != t.rev { fail .Stale }
     t.rev += 1
     s.campaigns[i] = move t

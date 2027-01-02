@@ -143,3 +143,26 @@ test "unsaved text has every box of a sheet and every relationship's note" {
     for w in ["Common, Elvish", "Dash", "7", "Fire Bolt", "1d10", "sets things alight", "Hears everything", "trusts", "since the fire"] { assert words.contains(w) }
     assert !words.contains("Old")
 }
+
+test "what was changed in rows that look alike, or taken off, is told too" {
+    let was = tabletop.Sheet {
+        slots: [tabletop.Slots { level: 1, total: 4 }, tabletop.Slots { level: 2, total: 2 }],
+        saves: [.Str, .Dex],
+        items: [tabletop.Item { name: "Potion" }, tabletop.Item { name: "Potion", weight: "2 lb." }],
+    }
+    let now = Entry { id: "e1", kind: "character", name: "Adda", sheet: .Some(was.clone()) }
+    let typed = was.clone()
+    typed.slots[1].total = 4
+    typed.saves = [.Str]
+    typed.items[0].weight = "2 lb."
+    let words = unsaved_words(Entry { sheet: .Some(typed), ..now.clone() }, .Some(now))
+    assert words.contains("slots, level 2, total: 4") && words.contains("No longer there: saves") && words.contains("items, Potion, weight: 2 lb.")
+}
+
+test "a number of saves that can't be is refused, not added to" {
+    let s = shelf()?
+    let at = s.add(Entry { kind: "npc", name: "Osk", campaign: "c1" })?
+    let top = 18446744073709551615u64
+    assert (try { s.update(Entry { rev: top, ..s.entries[at].clone() })? } catch { _ => 99 }) == 99
+    assert (try { s.entitle(Title { rev: top, ..s.campaigns[0].clone() })? } catch { _ => 99 }) == 99
+}

@@ -121,6 +121,8 @@ pub struct State {
     pub copied: bool
     /// Text the browser kept because it was never saved.
     pub rescued: Vec<Kept>
+    /// A copy is being put back in the place of all notes, so nothing of these may be saved over it.
+    pub restoring: bool
     /// What the last save of a campaign's title held, for when its answer doesn't come, and what to save after that.
     pub title_sent: Option<book.Title>
     pub title_next: Option<book.Title>
@@ -222,7 +224,7 @@ pub fn blank(move _p: ()) -> State {
     State {
         demo: false, stand_in: book.Shelf {}, phase: .Loading, trouble: "", shelf: book.Shelf {}, here: "", home: true, address: "", titled: "", arrived: "", before: "", campaign: book.Campaign {}, links: [], strangers: [], claude: false,
         current: "", panel: .Overview, side: .Ask, search: "", folded: [], timeline: false, calendar: false, day: almanac.Day {}, portion: "",
-        saves: drafts.Queue.new(), saved: Note {}, sent: .None, resent: false, unsure: [], copied: false, rescued: [], title_sent: .None, title_next: .None, waiting: [], doubts: [], picture_for: "",
+        saves: drafts.Queue.new(), saved: Note {}, sent: .None, resent: false, unsure: [], copied: false, rescued: [], restoring: false, title_sent: .None, title_next: .None, waiting: [], doubts: [], picture_for: "",
         new_kind: "npc", new_name: "", new_owner: "", new_place: "", new_session: 0, new_date: "", new_note: "", about: book.Title {}, about_note: "", files_note: "", dates: CalendarText {}, dates_note: "", tie: NewTie {}, prep_note: Note {},
         jot: "", jot_note: Note {}, bring: "", drafts: [], left_out: [], bring_note: "", table: "", drawn: .None,
         sheet_found: .None, sheet_for: "", sheet_note: "", sheet_open: false, amount: "", sheet_before: .None,

@@ -132,6 +132,7 @@ priv fn explain_status(code: u16, body: str) -> str {
 /// Sends the saves that are due, one after the other.
 priv fn State.push_saves(mut s: State, mut c: web.Cmds<Msg>) {
     if s.demo { s.keep_here(); return }
+    if s.restoring { return }
     let .Some(key) = s.saves.next() else { return }
     let .Some(i) = s.shelf.index_of(key) else { return }
     let e = s.shelf.entries[i].clone()
@@ -287,8 +288,9 @@ priv fn State.keep_copy(mut s: State, mut c: web.Cmds<Msg>) {
     if s.demo { return }
     let loose: Vec<Kept> = []
     for e in s.shelf.entries {
-        if s.saves.holds(e.id) { loose.push(Kept { entry: e.clone() }) }
+        if s.saves.holds(e.id) { loose.push(Kept { entry: e.clone(), set_aside: s.restoring }) }
     }
+    for k in s.rescued { loose.push(k.clone()) }
     for a in s.answers { if !a.kept { if a.stray is .Some(e) { loose.push(Kept { entry: e.clone(), set_aside: true }) } } }
     if !loose.is_empty() {
         c.storage_set(UNSAVED_HERE, std.json.encode(loose), kind: .Session)
@@ -347,7 +349,8 @@ priv fn State.hold_back(mut s: State, set_aside: bool) {
 
 /// Starts over from what the server has.
 priv fn State.receive(mut s: State, move n: book.Notebook, mut c: web.Cmds<Msg>) {
-    s.hold_back(false)
+    s.hold_back(s.restoring)
+    s.restoring = false
     s.shelf = move n.shelf
     s.claude = n.claude
     s.phase = .Open
@@ -553,8 +556,8 @@ pub fn State.failed(mut s: State, why: Why, text: str) {
         .KeepAnswer(_) => s.ask_note = wrong(text),
         .SaveTitle => {
             s.about_note = text.clone()
-            // Bringing a campaign back has no box to show it in.
-            if s.about.id.is_empty() && s.about.name.is_empty() { s.saved = wrong(text) }
+            // The dialog may be closed, and bringing a campaign back has none.
+            s.saved = wrong(text)
         },
         .SaveCalendar => s.dates_note = text.clone(),
         .BringIn => s.bring_note = text.clone(),
@@ -562,6 +565,7 @@ pub fn State.failed(mut s: State, why: Why, text: str) {
         .SheetIn => s.sheet_note = text.clone(),
         .Sample => if s.phase == Phase.Loading { s.phase = .Broken; s.trouble = text.clone() } else { s.saved = wrong(text) },
         .TakeIn | .Restore => {
+            s.restoring = false
             s.files_note = text.clone()
             s.saved = wrong(text)
         },
@@ -631,6 +635,8 @@ pub fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web.
                 return .Ok(())
             }
             let away = t.away
+            // Opened again meanwhile, and not changed yet.
+            if !here { if s.shelf.title_at(id) is .Some(i) { if s.about == s.shelf.campaigns[i] { s.about = t.clone() } } }
             if here { c.close_dialog(box_id(.About)) }
             s.saved = Note {}
             match s.shelf.title_at(id) {
@@ -683,8 +689,8 @@ pub fn State.replied(mut s: State, move why: Why, res: web.Response, mut c: web.
             s.send(.Load, web.Request.get("/api/shelf"), mut c)
         },
         .Restore => {
-            // These belong to the notes that were just replaced.
-            s.hold_back(true)
+            // What isn't saved yet belongs to the notes that were just replaced, and is set aside once the others are here.
+            s.keep_copy(mut c)
             c.close_dialog(box_id(.Files))
             s.send(.Load, web.Request.get("/api/shelf"), mut c)
         },
@@ -1300,7 +1306,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
                     // A copy of everything replaces everything. A single campaign, from before
                     // there could be several, joins the others.
                     if version_of(t) == 2 {
-                        s.send(.Restore, web.Request.post("/api/restore", .Json(t)), mut c)
+                        s.restoring = !s.demo; s.send(.Restore, web.Request.post("/api/restore", .Json(t)), mut c)
                     } else if version_of(t) == 1 {
                         s.send(.TakeIn, web.Request.post("/api/take-in", .Json(t)), mut c)
                     } else {

@@ -136,6 +136,8 @@ pub fn Queue.step(mut q: Queue, move ev: Event) -> Outcome {
                 if !q.dirty.contains(key) { return .Waiting }
                 return .Failed { key, why: .Status(status, move body) }
             }
+            // It got there, so the rest needn't wait either.
+            q.failing = false
             // Anything typed since then is still worth sending.
             if !q.dirty.contains(key) {
                 if q.dropped { return .Waiting }

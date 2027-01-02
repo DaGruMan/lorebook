@@ -224,3 +224,33 @@ test "the answer about one campaign leaves another one's dialog alone" {
     t.reply_json(only(t).0, 200, book.Title { id: "c9", name: "Ash", rev: 1 })
     assert t.state().about == was && t.pending_fetches().is_empty()
 }
+
+test "nothing that is typed while a copy is being put back is saved over it, or lost" {
+    let t = opened(sample())?
+    t.send(.Open("e2"))
+    let text = std.json.encode(sample())
+    t.send(.FileRead(.Ok([web.FileData { name: "a.json", mime: "", size: text.len(), last_modified_ms: 0, bytes: std.bytes.of_str(text) }])))
+    t.send(.Edit(.Body, "typed over old notes"))
+    t.send(.Visible(false))
+    t.reply_json(only(t).0, 200, "")
+    t.send(.Visible(false))
+    assert t.state().copied && t.state().saves.unsaved()
+    let shelf = sample()
+    shelf.entries[1].body = "as it was"
+    t.reply_json(only(t).0, 200, book.Notebook { shelf, claude: false })
+    assert t.state().shelf.entries[1].body == "as it was" && !t.state().saves.unsaved() && t.pending_fetches().is_empty()
+    assert t.state().answers.len() == 1 && t.state().answers[0].text == "typed over old notes" && t.state().copied
+}
+
+test "a dialog that was opened again during its own save gets the new number" {
+    let t = opened(sample())?
+    t.send(.AskTitle("c1"))
+    t.send(.About(.Tone, "Grim"))
+    t.send(.SaveTitle)
+    let first = only(t)
+    t.send(.AskTitle("c1"))
+    let done = std.json.decode<book.Title>(body_of(first.1))?
+    done.rev += 1
+    t.reply_json(first.0, 200, done.clone())
+    assert t.state().about == done
+}

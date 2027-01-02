@@ -87,5 +87,10 @@ test "a name next to an emoji, a sign or a quotation mark is found" {
 test "a name with a hyphen stays whole" {
     assert unknown("I met Anne-Marie Smith and the ex-Captain Renn Ash.", [], 8) == ["Anne-Marie Smith", "Captain Renn Ash"]
     assert unknown("I met Anne-Marie Smith.", ["Anne-Marie Smith"], 8).is_empty()
-    assert unknown("Lady Ash- and Lord Tam-", [], 8) == ["Lady Ash", "Lord Tam"]
+    assert unknown("Lady Ash- and Lord Tam-owned mills", [], 8) == ["Lady Ash", "Lord Tam"]
+}
+
+test "a name whose first word ends in an apostrophe stays whole" {
+    assert unknown("We drank at Silas' Rest. We met in St James' Park.", [], 8) == ["Silas' Rest", "St James' Park"]
+    assert unknown("It was the Reed Sisters’ Tavern, 'Lord Silas' said.", [], 8) == ["Reed Sisters’ Tavern", "Lord Silas"]
 }

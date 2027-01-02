@@ -62,15 +62,25 @@ priv fn typed_boxes(s: tabletop.Sheet, was: tabletop.Sheet) -> str {
     boxes(was.to_json(), mut old)
     boxes(s.to_json(), mut now)
     let out: Vec<str> = ["On the character sheet:"]
-    let had = Set.new<str>()
-    for b in old { had.insert("${b.0}: ${b.1}") }
-    let has = Set.new<str>()
+    // Each of the old lines stands for one of the new ones, because two items may look the same.
+    let left = Map.new<str, u64>()
+    for b in old { let line = "${b.0}: ${b.1}"; left.insert(line.clone(), (left.get(line) ?? 0) + 1) }
+    let told = Set.new<str>()
     for b in now {
         let line = "${b.0}: ${b.1}"
-        if !had.contains(line) { out.push(if b.1.is_empty() { "${b.0} was emptied" } else { line.clone() }) }
-        has.insert(move line)
+        let n = left.get(line) ?? 0
+        if n > 0 { left.insert(move line, n - 1); continue }
+        told.insert(b.0.clone())
+        out.push(if b.1.is_empty() { "${b.0} was emptied" } else { move line })
     }
-    for b in old { if b.0.ends_with(", name") && !has.contains("${b.0}: ${b.1}") { out.push("${b.0}: ${b.1} was taken off or renamed") } }
+    for b in old {
+        let line = "${b.0}: ${b.1}"
+        let n = left.get(line) ?? 0
+        if n == 0 { continue }
+        left.insert(line.clone(), n - 1)
+        // The new text of a box says enough. What has none was taken off.
+        if !told.contains(b.0) && !b.1.is_empty() { out.push("No longer there: $line") }
+    }
     std.text.join(out, "\n")
 }
 
@@ -89,7 +99,10 @@ priv fn walk(v: std.json.Value, label: str, mut out: Vec<(str, str)>) {
             // By its name rather than its place, so that one more on top doesn't make all of them new.
             let name = ""
             if items[i] is .Object { keys, values } {
-                for k in 0..keys.len() { if keys[k] == "name" || keys[k] == "title" { if values[k] is .Str { value } { name = value.clone() } } }
+                for k in 0..keys.len() { 
+                    if keys[k] == "name" || keys[k] == "title" || keys[k] == "class" { if values[k] is .Str { value } { name = value.clone() } }
+                    if keys[k] == "level" && name.is_empty() { name = "level ${values[k]}" }
+                }
             }
             walk(items[i], if name.is_empty() { label.clone() } else { "$label, $name" }, mut out)
         },

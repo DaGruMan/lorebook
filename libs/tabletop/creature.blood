@@ -104,9 +104,26 @@ priv const TITLES: Vec<str> = ["Traits", "Actions", "Bonus Actions", "Reactions"
 
 /// The line without the marks that Markdown puts around words, and with plain dashes.
 priv fn plain(line: str) -> str {
-    let s = line.replace("*", "").replace("\u{2212}", "-").replace("\u{2013}", "-").replace("\u{2019}", "'").replace("\r", "")
+    let s = line.replace("*", "").replace("\u{2212}", "-").replace("\u{2013}", "-").replace("\u{2019}", "'").replace("\r", "").replace("_", "").replace("\u{a0}", " ").replace("\u{feff}", "")
     let at = s.skip_bytes(0, |b: u8| -> bool { b == '#' || b == '>' || b == ' ' || b == '\t' })
-    if at == 0 { s } else { s[at..s.len()].trim().clone() }
+    let out = if at == 0 { s } else { s[at..s.len()].trim().clone() }
+    for dot in ["- ", "+ ", "• "] { if out.starts_with(dot) { out = out[dot.len()..out.len()].trim().clone() } }
+    out
+}
+
+priv fn starts_with_number(s: str) -> bool {
+    let at = s.skip_bytes(0, |b: u8| -> bool { b == ' ' || b == ':' })
+    at < s.len() && is_digit(s.byte(at))
+}
+
+/// The number that stands with "XP", on either side of it: "XP 1,800; PB +3" or "1,800 XP".
+priv fn beside_xp(s: str) -> Option<i64> {
+    let .Some(at) = position(s, "XP", 0) else { return .None }
+    if next_number(s, at) is .Some(n) { if starts_with_number(s[at + 2..s.len()]) { return .Some(n.0) } }
+    let last: Option<i64> = .None
+    let from: u64 = 0
+    while next_number(s[0..at], from) is .Some(n) { last = .Some(n.0); from = n.1 }
+    last
 }
 
 /// What follows `label` at the start of the line.
@@ -332,7 +349,7 @@ pub fn read_creature(text: str) -> Creature fails { NotACreature } {
                 let end = rating.find(" ") ?? rating.len()
                 c.cr = Cr.read(rating[0..end]) ?? Cr {}
                 c.xp = c.cr.xp()
-                if next_number(rating, end) is .Some(n) { c.xp = std.num.max(n.0, 0).to_u64() }
+                if beside_xp(rating[end..rating.len()]) is .Some(n) { c.xp = std.num.max(n, 0).to_u64() }
                 if position(rating, " in lair", 0) is .Some(at) {
                     let from = rating.find(" or ") ?? 0
                     if from < at { c.xp_lair = std.num.max(first_number(rating[from..at].clone(), 0), 0).to_u64() }

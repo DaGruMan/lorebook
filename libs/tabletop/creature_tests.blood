@@ -75,3 +75,16 @@ test "numbers no book would have don't stop the program" {
     assert hoard.gold() == top
     assert Creature { name: "Odd", initiative: 9223372036854775807 }.to_text().contains("Odd")
 }
+
+test "lists, underscores and pasted spaces are read as well" {
+    for text in ["Ape\n_Large Beast, Unaligned_\n- **AC** 12\n- **HP** 19", "\u{feff}Ape\nLarge Beast, Unaligned\n__AC__ 12\n__HP__ 19", "Ape\nLarge Beast, Unaligned\nAC\u{a0}12\nHP\u{a0}19"] {
+        let c = read_creature(text)?
+        assert c.name == "Ape" && c.size == "Large" && c.alignment == "Unaligned" && c.ac == 12 && c.hp == 19
+    }
+}
+
+test "the proficiency bonus isn't taken for experience" {
+    for end in ["CR 5 (PB +3)", "CR 5 (PB +3; XP 1,800)", "CR 5 (XP 1,800; PB +3)", "Challenge 5 (1,800 XP)", "Challenge 5 Proficiency Bonus +3", "Challenge 5 (1,800 XP) Proficiency Bonus +3"] {
+        assert read_creature("Ape\nLarge Beast, Unaligned\nAC 12\nHP 19\n$end")?.xp == 1800
+    }
+}
