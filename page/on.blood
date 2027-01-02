@@ -339,6 +339,7 @@ priv fn State.hold_back(mut s: State, set_aside: bool) {
 
 /// Starts over from what the server has.
 priv fn State.receive(mut s: State, move n: book.Notebook, mut c: web.Cmds<Msg>) {
+    s.again = .No
     s.hold_back(s.restoring)
     if s.restoring { s.title_sent = .None; s.title_queue = []; s.title_unsure = [] }
     s.restoring = false
@@ -411,7 +412,7 @@ priv fn State.put_back(mut s: State, e: book.Entry, set_aside: bool) {
     let room = s.room_of(e)
     s.add_answer("Unsaved text from ${e.name}", book.unsaved_words(e, now), room)
     s.answers[0].stray = .Some(e.clone())
-    s.saved = wrong("Some unsaved text didn't match the newer notes. It's under Ask.")
+    s.saved = wrong("Some unsaved text didn't match the notes as they are now. It's under Ask.")
 }
 
 priv fn State.start_new(mut s: State, kind: str, name: str) {
@@ -540,7 +541,7 @@ pub fn State.failed(mut s: State, why: Why, text: str) {
         .Load => {
             if s.restoring {
                 s.again = .Load
-                s.saved = wrong("The notes that were put back can't be fetched yet. What you typed is kept, and this is tried again by itself.")
+                s.saved = wrong("The notes can't be fetched right now. What you typed is kept, and this is tried again by itself.")
                 return
             }
             s.phase = .Broken
@@ -562,7 +563,7 @@ pub fn State.failed(mut s: State, why: Why, text: str) {
         .SheetIn => s.sheet_note = text.clone(),
         .Sample => if s.phase == Phase.Loading { s.phase = .Broken; s.trouble = text.clone() } else { s.saved = wrong(text) },
         .TakeIn | .Restore => {
-            s.restoring = false
+            if why is .Restore { s.restoring = false }
             s.files_note = text.clone()
             s.saved = wrong(text)
         },
